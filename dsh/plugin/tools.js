@@ -653,7 +653,8 @@ const progressTool = {
 }
 
 export const activeDefinitions = config => [...DEFINITIONS.filter(definition =>
-  config?.emulateAvailable !== false || definition.name !== 'eu4_emulate'),
+  (config?.emulateAvailable !== false || definition.name !== 'eu4_emulate') &&
+  (Boolean(config?.live?.capture) || !definition.live)),
   ...(config?.integrationCommit ? [progressTool] : [])]
 
 export function mountTools(ctx, config) {

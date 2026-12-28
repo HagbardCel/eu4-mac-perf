@@ -113,9 +113,9 @@ const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', 
   actual_layout: 'BGRA8', actual_origin: 'top_left' }
 
 test('eu4_trace constructs each execution configuration explicitly', async t => {
-  await assert.rejects(toolHarness(t).execute('eu4_trace', {
-    function: 'GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' }),
-  /operator-bound live launch envelope is absent/)
+  const offline = toolHarness(t)
+  assert.equal(offline.mounted.has('eu4_trace'), false)
+  assert.equal(offline.mounted.has('eu4_capture'), false)
   const capture = captureFixture({ exe: ['/original', 'exe-sha'],
     library: ['/approved', 'lib-sha'], placement: ['/placement.dylib', 'p'],
     isolate: ['/isolate.dylib', 'i'], window_probe: ['/probe', 'w'] },
@@ -279,8 +279,9 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
     root: '/candidate/.build', workspace: '/candidate' }
   const missing = toolHarness(t)
-  await assert.rejects(missing.execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
-  assert.equal(missing.operational.length, 1)
+  assert.equal(missing.mounted.has('eu4_capture'), false)
+  assert.equal(missing.mounted.has('eu4_trace'), false)
+  assert.equal(missing.operational.length, 0)
   const captureRouting = toolHarness(t, { live: { capture, candidateGl } })
   for (const [args, pattern] of [
     [{ request: '/outside' }, /candidate-relative/],
@@ -444,7 +445,10 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.deepEqual(definition.parameters.properties.operation.enum,
     ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees'])
   assert.deepEqual(definition.parameters.required, ['operation', 'target'])
-  assert.deepEqual(routing.mounted.get('eu4_trace').parameters.required, ['function', 'rva', 'mode'])
+  const liveRouting = toolHarness(t, { live: { capture: captureFixture() } })
+  assert.deepEqual(liveRouting.mounted.get('eu4_trace').parameters.required, ['function', 'rva', 'mode'])
+  assert.equal(routing.mounted.has('eu4_trace'), false)
+  assert.equal(routing.mounted.has('eu4_capture'), false)
   assert.match(definition.description, /symbol or 0x RVA/)
   assert.match(definition.description, /Ghidra pseudocode/)
   fs.writeFileSync(p('in'), '{}')
@@ -605,7 +609,10 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.equal(harness.spawned[0].env.EU4_RESEARCH_CORPUS, '/bound/static-corpus')
   const noEmulate = toolHarness(t, { emulateAvailable: false })
   assert.equal(noEmulate.mounted.has('eu4_emulate'), false)
-  assert.equal(noEmulate.mounted.size, 10)
+  assert.equal(noEmulate.mounted.size, 8)
+  const noEmulateLive = toolHarness(t, { emulateAvailable: false, live: { capture: captureFixture() } })
+  assert.equal(noEmulateLive.mounted.has('eu4_emulate'), false)
+  assert.equal(noEmulateLive.mounted.size, 10)
 })
 
 test('scientific results survive disagreement but not malformed execution', { timeout: 10_000 }, async t => {
@@ -927,9 +934,15 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.ok(settled.settlement.evidence.every(item => !('observations' in item) && !('keys' in item)))
   assert.ok(saved.settlement.results.every(item => Array.isArray(item.observations) && Array.isArray(item.keys)))
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion, proof).ok, true)
-  const reopened = scientificProgress(saved, () => {}).progress(resolveQuestion)
-  assert.equal(reopened.active.id, id)
-  assert.ok(reopened.active.results.every(item => !('observations' in item) && !('keys' in item)))
+  const nextState = structuredClone(saved)
+  const staleProgress = scientificProgress(nextState, value => { Object.assign(nextState, value) })
+  staleProgress.reconcile(() => false)
+  assert.equal(nextState.settlement.id, id)
+  assert.ok(nextState.settlement.invalidated.length > 0)
+  const openedAfterStale = staleProgress.progress(resolveQuestion)
+  assert.equal(openedAfterStale.ok, true)
+  assert.notEqual(openedAfterStale.active.id, id)
+  assert.equal(openedAfterStale.active.stage, 'og')
 
   // Deferring records the acquisition limit without crediting correspondence or unlocking Metal.
   const deferSaved = {}
@@ -1172,7 +1185,8 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
 
 test('the owner guard checks registration order, availability and job tools', async t => {
   const spillBase = path.join(scratch(t), 'dsh-spill-test')
-  const { h, flow } = await enteredSession(t, { goal: { id: 'goal-1', revision: 1, phase: 'active' }, spillRoot: spillBase })
+  const { h, flow } = await enteredSession(t, { goal: { id: 'goal-1', revision: 1, phase: 'active' },
+    spillRoot: spillBase, live: { capture: captureFixture() } })
   assert.equal(h.guards.length, 1, 'the session guard is the one authoritative admission guard')
   const guard = sessionGuard(h)
   const check = (name, args = {}) => guard({ agent: flow.agent, name, arguments: args })
@@ -2061,6 +2075,11 @@ test('settlement reconciliation selects exact records, runs on transitions only,
     return { h, flow: flowFor(h) }
   }
   const guard = (s, name, args) => sessionGuard(s.h)({ agent: s.flow.agent, name, arguments: args })
+  // 0) Offline session omits live tools and injects explicit offline-only notice.
+  const off = start({ live: undefined })
+  assert.equal(off.h.mounted.has('eu4_trace'), false)
+  assert.equal(off.h.mounted.has('eu4_capture'), false)
+  assert.match((await off.flow.admit(1)).messages[0].content[0].text, /offline-only/)
   // 1) Startup with valid A checks once across steps; launch-time integration drift notice does not claim invalid_provenance.
   validA = true; failProof = false; proofCalls = 0
   const s1 = start({ validatorDrift: { commit: '173b0e75' + '0'.repeat(32), integration: ['renderer/metal/backend.h'], candidate: [] } })
@@ -2085,25 +2104,33 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   // R05: invalid defer with no active question returns ordinary error without throwing internal reconciliation error.
   const badDef = await exec('eu4_progress', { action: 'defer', id: 'stale', reason: 'gap', dossier: 'docs/x.md' })
   assert.deepEqual([badDef.ok, badDef.detail], [false, 'Use the current investigation ID.'])
-  // 2) Defer B when A stays valid keeps A settled (evaluates A's records, not B's).
+  // 2) Defer B when A stays valid keeps A settled (no proof check on A during defer).
   proofCalls = 0
   const b1 = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } })
-  assert.equal(proofCalls, 1)
-  proofCalls = 0
+  assert.equal(proofCalls, 0)
   const d1 = await exec('eu4_progress', { action: 'defer', id: b1.active.id, reason: 'gap', dossier: 'docs/x.md' })
-  assert.deepEqual([d1.ok, d1.active, proofCalls, s1.h.launch().science.settlement.id], [true, null, 1, 'q-a'])
-  // 3) Open B while A is valid; then A becomes invalid; defer B reopens A immediately to stage 'og'.
+  assert.deepEqual([d1.ok, d1.active, proofCalls, s1.h.launch().science.settlement.id], [true, null, 0, 'q-a'])
+  // 3) Open B while A is valid; then A becomes invalid; defer B does NOT resurrect A into active.
   validA = true
   const b2 = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0xdef' } })
   validA = false; proofCalls = 0
   const d2 = await exec('eu4_progress', { action: 'defer', id: b2.active.id, reason: 'gap', dossier: 'docs/x.md' })
-  assert.deepEqual([d2.ok, d2.active.id, d2.active.stage, proofCalls, s1.h.launch().science.settlement],
-    [true, 'q-a', 'og', 1, undefined])
-  // 4) Startup with invalid A reopens A on Step 1; candidate drift notice names eu4_qualify rejection.
+  assert.deepEqual([d2.ok, d2.active, proofCalls, s1.h.launch().science.settlement.id],
+    [true, null, 0, 'q-a'])
+  // 4) Startup with invalid A records invalidated + rejection_reasons without resurrecting A; candidate drift notice names eu4_qualify rejection.
   validA = false; proofCalls = 0
   const s2 = start({ validatorDrift: { commit: '173b0e75' + '0'.repeat(32), integration: [], candidate: ['abi.h'] } })
-  assert.match((await s2.flow.admit(1)).messages[0].content[0].text, /q-a, stage og.*eu4_qualify will reject/)
+  assert.match((await s2.flow.admit(1)).messages[0].content[0].text, /earliest material gap.*eu4_qualify will reject/)
   assert.equal(proofCalls, 1)
+  assert.equal(s2.h.launch().science.questions.length, 0)
+  assert.equal(s2.h.launch().science.settlement.id, 'q-a')
+  assert.deepEqual(s2.h.launch().science.settlement.rejection_reasons, ['comparator changed'])
+  assert.match(guard(s2, 'update_goal', { action: 'complete' }), /no longer applicable.*comparator changed/)
+  const s2Exec = (name, args) => s2.h.mounted.get(name).execute(args, { agent: s2.flow.agent })
+  const s2Status = await s2Exec('eu4_progress', { action: 'status' })
+  assert.deepEqual([s2Status.active, s2Status.settlement.applicable, s2Status.settlement.rejection_reasons],
+    [null, false, ['comparator changed']])
+  assert.equal((await s2Exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0x123' } })).ok, true)
   // 5) R09: background job blocks cached reconciliation and goal completion until finished and re-verified.
   validA = true; proofCalls = 0
   const bg = start()
@@ -2115,9 +2142,10 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   validA = false
   bg.h.jobs[0].finishedAt = Date.now()
   assert.match(guard(bg, 'update_goal', { action: 'complete' }), /Reconcile/)
-  assert.match((await bg.flow.admit(1)).messages[0].content[0].text, /q-a, stage og/)
-  assert.deepEqual([proofCalls, bg.h.launch().science.settlement], [2, undefined])
-  assert.match(guard(bg, 'update_goal', { action: 'complete' }), /Settle/)
+  assert.equal((await bg.flow.admit(1)).kind, 'enter')
+  assert.deepEqual([proofCalls, bg.h.launch().science.questions.length, bg.h.launch().science.settlement.rejection_reasons],
+    [2, 0, ['comparator changed']])
+  assert.match(guard(bg, 'update_goal', { action: 'complete' }), /no longer applicable.*comparator changed/)
   // 6) R10: worker failure or incomplete/malformed proof responses fail operationally without invalidating A.
   for (const payload of [
     null,
@@ -2144,8 +2172,33 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
   }
   let writes = 0
   const science = scientificProgress(null, () => { writes += 1 })
-  // 1) Read-only status: zero mutation, zero persistence; og_only rejected off settle & on invalid O/G.
-  assert.deepEqual([science.progress({ action: 'status' }), writes], [{ ok: true, active: null, settlement: null, deferred: [] }, 0])
+  // 1) Read-only status: zero mutation, zero persistence; compact stress bound on large state.
+  assert.deepEqual([science.progress({ action: 'status' }), writes],
+    [{ ok: true, active: null, settlement: null, deferred_count: 0, deferred: [] }, 0])
+  const stressResults = Array.from({ length: 40 }, (_, i) => ({
+    id: `r-${i}`, question: 'q-stress', pair: 'gl/gl-live', reviewed: true,
+    disposition: 'exact', effects: ['clear-target-pixels'],
+    findings: [`long diagnostic finding ${'x'.repeat(240)}`],
+  }))
+  const stressState = {
+    version: 2,
+    questions: [{ id: 'q-stress', question: 'Q '.repeat(250), scope: resolveScope,
+      stage: 'og', effects: ['clear-target-pixels'], results: stressResults }],
+    settlement: { id: 's-stress', question: 'S '.repeat(200), scope: resolveScope,
+      stage: 'metal', effects: ['clear-target-pixels'], correspondence: 'ogm',
+      dossier: 'docs/clear.md', invalidated: ['O/G needs clear-target-pixels'],
+      rejection_reasons: ['gl-live library SHA differs from current build'],
+      results: stressResults.slice(0, 30) },
+    deferred: Array.from({ length: 32 }, (_, i) => ({
+      id: `def-${i}`, question: 'Deferred '.repeat(120), scope: resolveScope,
+      effects: ['clear-target-pixels'], reason: 'Reason '.repeat(120), dossier: 'docs/d.md',
+    })),
+  }
+  const stressStatus = scientificProgress(stressState, () => {}).progress({ action: 'status' })
+  assert.deepEqual([stressStatus.active.result_count, stressStatus.active.results.length,
+    stressStatus.settlement.applicable, stressStatus.settlement.result_count,
+    stressStatus.deferred_count, stressStatus.deferred.length], [40, 6, false, 30, 32, 5])
+  assert.ok(Buffer.byteLength(JSON.stringify(stressStatus), 'utf8') < 6 * 1024)
   assert.equal(science.progress({ ...resolveQuestion, og_only: true }).ok, false)
   const parentId = science.progress(resolveQuestion).active.id
   assert.equal(science.progress({ action: 'settle', id: parentId, og_only: true, dossier: 'docs/p.md' }, proof).ok, false)
@@ -2239,13 +2292,13 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
   assert.equal((await flow.admit(2)).kind, 'enter')
   assert.equal(h.launch().science.settlement.correspondence, 'og')
   assert.match(guard('update_goal', { action: 'complete' }), /O\/G correspondence only/)
-  // Invalid O/G reopens to stage 'og'; re-settled og_only allows next G question & blocks exploratory exact M.
+  // Invalid O/G marks og_only settlement non-applicable without resurrecting; next G question opens freely & blocks exploratory exact M.
   assert.equal(guard('edit', { file_path: 'renderer/a.c' }), undefined)
   ogValid = false
-  assert.match((await flow.admit(3)).messages[0].content[0].text, new RegExp(`${gId}, stage og`))
-  assert.equal(h.launch().science.settlement, undefined)
-  ogValid = true
-  assert.equal((await exec('eu4_progress', { action: 'settle', id: gId, og_only: true, dossier: 'docs/clear.md' })).ok, true)
+  assert.equal((await flow.admit(3)).kind, 'enter')
+  assert.equal(h.launch().science.questions.length, 0)
+  assert.deepEqual([h.launch().science.settlement.id, h.launch().science.settlement.rejection_reasons],
+    [gId, ['G changed']])
   const nextQ = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0x15e9db2' } })
   assert.deepEqual([nextQ.ok, nextQ.active.stage], [true, 'og'])
   assert.equal((await exec('eu4_trace', { mode: 'metal-live', function: '_GfxCreateRasterizerState', rva: '0x15e9db2', replacement: 'sym', explore: 'probe raster' })).ok, true)

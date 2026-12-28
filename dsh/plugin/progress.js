@@ -37,12 +37,26 @@ const normHex = value => {
     return '0x' + BigInt(value.trim()).toString(16)
   return null
 }
+const statusActive = q => q ? (() => {
+  const rows = q.results.filter(r => !r.stale)
+  return { id: q.id, question: q.question.length > 160 ? q.question.slice(0, 159) + '…' : q.question,
+    scope: q.scope, stage: q.stage, effects: q.effects,
+    ...(q.dependencies?.length ? { dependencies: q.dependencies.map(d => ({ id: d.id, scope: { entry: d.scope?.entry, caller: d.scope?.caller }, effects: d.effects })) } : {}),
+    result_count: rows.length, results: rows.slice(-6).map(({ id, pair, reviewed, disposition, effects, control, resolved }) =>
+      ({ id, pair, reviewed, disposition, effects, ...(control ? { control: true } : {}), ...(resolved ? { resolved: true } : {}) })) }
+})() : null
+const statusSettlement = s => s ? {
+  id: s.id, correspondence: s.correspondence ?? 'ogm',
+  ...(s.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}),
+  applicable: !s.invalidated?.length,
+  ...(s.invalidated?.length ? { invalidated: s.invalidated.slice(0, 8),
+    ...(s.rejection_reasons?.length ? { rejection_reasons: s.rejection_reasons.slice(0, 8) } : {}) } : {}),
+  dossier: s.dossier, scope: s.scope, effects: s.effects, result_count: s.results.filter(r => !r.stale).length,
+} : null
+
 const brief = (q, proof) => q ? { id: q.id, question: q.question, scope: q.scope, stage: q.stage,
   effects: q.effects, ...(q.dependencies?.length ? { dependencies: q.dependencies } : {}),
   results: q.results.filter(r => !r.stale).map(r => briefResult(r, proof)) } : null
-const briefSettlement = (s, proof) => s ? { ...brief(s, proof), correspondence: s.correspondence ?? 'ogm',
-  dossier: s.dossier, ...(s.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}) } : null
-
 function covered(question, proof, settled) {
   const valid = question.results.filter(record => !record.stale && !record.control && exact(record) && proof(record))
   const og = valid.filter(record => record.pair === OG)
@@ -76,46 +90,55 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
     persist(next)
     state = next
   }
-  function reopenIfInvalid(next, proof) {
-    if (active(next) || !next.settlement) return undefined
+  function reconcileSettlement(next, proof) {
+    if (active(next) || !next.settlement) return false
     if (proof?.evaluated instanceof Set) {
       const unevaluated = next.settlement.results.some(record =>
         !record.stale && exact(record) && !proof.evaluated.has(record.id))
       if (unevaluated) throw new Error('settlement proof check omitted retained records')
     }
-    if (!covered(next.settlement, proof, next.settlement.correspondence !== 'og').missing.length) return undefined
-    const reopened = next.settlement
-    reopened.stage = 'og'
-    next.questions.push(reopened)
-    delete next.settlement
-    return reopened
+    const { missing } = covered(next.settlement, proof, next.settlement.correspondence !== 'og')
+    const reasons = missing.length ? [...new Set(next.settlement.results
+      .filter(r => !r.stale && !r.control && exact(r)).map(r => proof?.reason?.(r)).filter(Boolean))] : []
+    if (JSON.stringify([next.settlement.invalidated ?? [], next.settlement.rejection_reasons ?? []]) ===
+        JSON.stringify([missing, reasons])) return false
+    if (missing.length) {
+      next.settlement.invalidated = missing
+      if (reasons.length) next.settlement.rejection_reasons = reasons
+      else delete next.settlement.rejection_reasons
+    } else { delete next.settlement.invalidated; delete next.settlement.rejection_reasons }
+    return true
   }
 
   return {
     current: () => active(state),
     settlement: () => state.settlement
       ? { id: state.settlement.id, results: state.settlement.results.length,
-          correspondence: state.settlement.correspondence ?? 'ogm' } : null,
+          correspondence: state.settlement.correspondence ?? 'ogm',
+          ...(state.settlement.invalidated?.length ? { invalidated: state.settlement.invalidated } : {}),
+          ...(state.settlement.rejection_reasons?.length ? { rejection_reasons: state.settlement.rejection_reasons } : {}) } : null,
     records(action) {
-      if (action === 'status') return []
-      if (action === 'defer')
-        return state.questions.length === 1 && state.settlement ? state.settlement.results : []
+      if (action === 'status' || action === 'defer') return []
       if (action === 'reconcile')
         return !active(state) && state.settlement ? state.settlement.results : []
-      return (active(state) ?? state.settlement)?.results ?? []
+      return active(state)?.results ?? []
     },
     reconcile(proof = () => false) {
       const next = structuredClone(state)
-      if (reopenIfInvalid(next, proof)) publish(next)
+      if (reconcileSettlement(next, proof)) publish(next)
       return active(state)
     },
     progress(args, proof = () => false) {
-      if (args.action === 'status') return { ok: true, active: brief(active(state)),
-        settlement: briefSettlement(state.settlement),
-        deferred: (state.deferred ?? []).map(({ id, question, scope, effects, reason, dossier }) =>
-          ({ id, question, scope, effects, reason, dossier })) }
+      if (args.action === 'status') {
+        const deferred = state.deferred ?? []
+        return { ok: true, active: statusActive(active(state)),
+          settlement: statusSettlement(state.settlement),
+          deferred_count: deferred.length,
+          deferred: deferred.slice(-5).map(({ id, scope, effects, dossier }) =>
+            ({ id, scope: { entry: scope?.entry, caller: scope?.caller }, effects, dossier })) }
+      }
       const next = structuredClone(state)
-      let question = active(next) ?? (['open', 'admit'].includes(args.action) ? reopenIfInvalid(next, proof) : undefined)
+      let question = active(next)
       const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state), proof), ...extra })
       if (args.og_only !== undefined && args.action !== 'settle')
         return answer(false, 'og_only applies only to settle.')
@@ -147,7 +170,6 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         next.questions.pop()
         const parent = active(next)
         if (parent) parent.stage = 'og'
-        else reopenIfInvalid(next, proof)
         const deferred = { id: question.id, question: question.question, scope: question.scope,
           effects: question.effects, reason: args.reason, dossier: args.dossier }
         next.deferred = [...(next.deferred ?? []).slice(-31), deferred]
@@ -228,7 +250,11 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
           parent.dependencies = [...(parent.dependencies ?? []).filter(item => !ids.has(item.id)), ...carried]
           parent.results = [...parent.results.filter(item => !ids.has(item.question)), ...question.results]
         }
-        else next.settlement = question
+        else {
+          delete question.invalidated
+          delete question.rejection_reasons
+          next.settlement = question
+        }
         publish(next)
         const evidence = question.results.filter(item =>
           !item.stale && exact(item) && proof(item) && (!ogOnly || item.pair === OG)).map(briefResult)

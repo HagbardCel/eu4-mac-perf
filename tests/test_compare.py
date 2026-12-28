@@ -635,7 +635,7 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(incomplete_result["disposition"], "incomparable")
 
         # Re-admission recomputes every identity and the exact pixel bytes.
-        lib = support.scratch(self, prefix="gpu-lib-") / "libeu4-gl-live.dylib"
+        lib = support.scratch(self, prefix="gpu-lib-").resolve() / "libeu4-gl-live.dylib"
         lib.write_bytes(b"candidate-library")
         actual["library_sha256"] = sha256_bytes(lib.read_bytes())
         exact = fc.gpu_effect_record(

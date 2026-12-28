@@ -160,16 +160,17 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
         target = root / "pinned.json"
         target.write_text(json.dumps({"sha256": sha256_file(paths["exe"]),
             "text_rva": {"start": "0x0", "end": "0x100000000"}}))
-        offline_argv = ["--workspace", str(paths["candidate"]), "--validator",
-                        str(paths["validator"]), "--validator-commit", "a" * 40]
+        base_argv = ["--workspace", str(paths["candidate"]), "--validator",
+                     str(paths["validator"]), "--validator-commit", "a" * 40]
+        offline_argv = base_argv + ["--offline"]
         live_bindings = dict(zip(
             ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
              "--live-window-probe", "--live-capture-lib"),
             (str(paths[k]) for k in ("exe", "place", "iso", "probe", "lib"))))
 
         def live_argv(*extra, omit=()):
-            return offline_argv + [item for flag, value in live_bindings.items()
-                                   if flag not in omit for item in (flag, value)] + list(extra)
+            return base_argv + [item for flag, value in live_bindings.items()
+                                if flag not in omit for item in (flag, value)] + list(extra)
 
         last = {}
 
@@ -292,8 +293,22 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"))
         self.assertNotEqual(combined["live"]["capture"]["candidate"]["path"],
                             combined["live"]["candidateGl"]["path"])
-        refused(offline_argv + ["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"],
-                "live bindings require")
+        for extra, message in (
+            (["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"], "live bindings require"),
+            (["--live-timeout", "120"], "live bindings require"),
+            (["--live-capture-mode", "gl"], "live bindings require"),
+            (["--offline", "--live-exe", str(paths["exe"])], "cannot be combined"),
+            (["--offline", "--live-timeout", "120"], "cannot be combined"),
+            (["--offline", "--live-capture-mode", "gl"], "cannot be combined"),
+            (["--offline", "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"], "cannot be combined"),
+        ):
+            with self.subTest(launch_mode=extra):
+                refused(base_argv + extra, message)
+        with (mock.patch.object(LAUNCHER, "resolve") as r, mock.patch.object(LAUNCHER, "hold_lock") as l,
+              mock.patch.object(LAUNCHER, "admit") as a, self.assertRaises(SystemExit) as caught):
+            LAUNCHER.main(base_argv)
+        self.assertIn("--offline", str(caught.exception))
+        for mocked in (r, l, a): mocked.assert_not_called()
         (paths["candidate"] / ".build").mkdir(exist_ok=True)
         (root / "outside.dylib").write_bytes(b"outside")
         (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")

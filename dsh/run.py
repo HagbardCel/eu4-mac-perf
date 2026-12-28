@@ -743,14 +743,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--minutes", type=int, default=120,
                         help=f"1..{MAX_MINUTES}, default 120 (shorter for diagnostics)")
     parser.add_argument("--port", type=int, default=0, help="web port; 0 selects dynamically")
+    parser.add_argument("--offline", action="store_true",
+                        help="launch an offline-only diagnostic session without live EU4 bindings")
     parser.add_argument("--live-exe", help="operator-authorized original executable")
     parser.add_argument("--live-placement-lib", help="approved placement library")
     parser.add_argument("--live-isolate-lib", help="approved isolation library")
     parser.add_argument("--live-window-probe", help="operator-built placement probe")
-    parser.add_argument("--live-timeout", type=float, default=120)
+    parser.add_argument("--live-timeout", type=float, default=None,
+                        help="15..120 seconds (default: 120 when live)")
     parser.add_argument("--live-capture-lib", type=Path, help="approved original rendering interposer")
-    parser.add_argument("--live-capture-mode", choices=("gl", "metal-live"), default="gl",
-                        help="operator-authorized rendering acquisition mode (default: gl)")
+    parser.add_argument("--live-capture-mode", choices=("gl", "metal-live"), default=None,
+                        help="operator-authorized rendering acquisition mode (default: gl when live)")
     parser.add_argument("--live-candidate-metal", type=Path,
                         help="candidate-relative authorized Metal output for evolving artifacts")
     parser.add_argument("--live-candidate-gl", type=Path,
@@ -758,6 +761,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= MAX_MINUTES or not 0 <= args.port <= 65535:
         raise SystemExit(f"run: --minutes must be 1..{MAX_MINUTES} and --port 0..65535")
+    live_required = ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
+                     "--live-window-probe", "--live-capture-lib")
+    live_requested = (any(getattr(args, flag[2:].replace("-", "_")) for flag in live_required)
+                      or args.live_capture_mode is not None or args.live_timeout is not None
+                      or args.live_candidate_metal is not None or args.live_candidate_gl is not None)
+    if args.offline and live_requested:
+        raise SystemExit("run: --offline cannot be combined with --live-* bindings")
+    if not args.offline and not live_requested:
+        raise SystemExit("run: supply --live-* bindings for a live session or pass --offline explicitly for an offline-only session")
+    live_timeout = 120.0 if args.live_timeout is None else args.live_timeout
+    live_capture_mode = "gl" if args.live_capture_mode is None else args.live_capture_mode
     paths = resolve(args)
     trusted = validate(paths)
     paths["dsh"] = trusted["dsh"]
@@ -797,11 +811,6 @@ def main(argv: list[str] | None = None) -> int:
     deadline = time.time() + args.minutes * 60
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
     live = None
-    live_required = ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
-                     "--live-window-probe", "--live-capture-lib")
-    live_requested = (any(getattr(args, flag[2:].replace("-", "_")) for flag in live_required)
-                      or args.live_capture_mode != "gl" or args.live_timeout != 120
-                      or args.live_candidate_metal is not None or args.live_candidate_gl is not None)
     if live_requested:
         missing = [flag for flag in live_required
                    if not getattr(args, flag[2:].replace("-", "_"))]
@@ -812,11 +821,11 @@ def main(argv: list[str] | None = None) -> int:
         except live_session.SessionError as error:
             raise SystemExit(f"run: live settings prerequisite missing: {error}") from None
         verify_integration_gl_host()
-        if not 15 <= args.live_timeout <= 120:
+        if not 15 <= live_timeout <= 120:
             raise SystemExit("run: --live-timeout must be 15..120 seconds")
-        if args.live_capture_mode == "metal-live" and args.live_candidate_metal is not None:
+        if live_capture_mode == "metal-live" and args.live_candidate_metal is not None:
             raise SystemExit("run: --live-candidate-metal cannot be combined with the fixed Metal mode")
-        if args.live_capture_mode == "metal-live" and args.live_candidate_gl is not None:
+        if live_capture_mode == "metal-live" and args.live_candidate_gl is not None:
             raise SystemExit("run: --live-candidate-gl requires the original GL observer binding, "
                              "not the fixed Metal capture mode")
         executable = Path(args.live_exe).expanduser().resolve()
@@ -830,10 +839,10 @@ def main(argv: list[str] | None = None) -> int:
                  for key, value in dict(exe=executable, library=args.live_capture_lib,
                      placement=args.live_placement_lib, isolate=args.live_isolate_lib,
                      window_probe=args.live_window_probe).items()}
-        capture = dict(deadline=deadline, limit=args.live_timeout,
+        capture = dict(deadline=deadline, limit=live_timeout,
                        workspace=str(paths["candidate"]),
                        files={key: [str(path), sha256_file(path)] for key, path in bound.items()},
-                       mode=args.live_capture_mode)
+                       mode=live_capture_mode)
         if args.live_candidate_metal is not None:
             capture.pop("mode")
             capture.update(modes=["gl", "metal-live"],
@@ -899,11 +908,13 @@ def main(argv: list[str] | None = None) -> int:
     if science is not None:
         record["science"] = science
     write_json(launch_record(stop), {"id": stop.name.removeprefix("stopped-"), **record})
+    mode_summary = ("live-enabled" if record["envelope"]["live"]
+                    else "offline-only (static research, implementation, and offline diagnostics only; no live EU4 execution or live correspondence)")
     summary = (
         f"Candidate {record['candidate']['path']} on {record['candidate']['branch']} at {record['candidate']['head']}\n"
         f"Validator {record['validator']['path']} at {record['validator']['commit']}\n"
         f"Envelope {record['envelope']['minutes']} minutes, deadline {record['envelope']['deadline']}, "
-        f"{'live-enabled' if record['envelope']['live'] else 'offline-only'}\n"
+        f"{mode_summary}\n"
         f"Source policy {record['envelope']['source_policy']}\n"
         f"Locations evidence {record['locations']['evidence']}, DSH_HOME {record['locations']['home']}, sessions {record['locations']['sessions']}")
     if expired:

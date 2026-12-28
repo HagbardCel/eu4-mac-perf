@@ -16,12 +16,14 @@ export function apply(ctx, config) {
     throw new Error('the EU4 plugin requires the launcher-bound session configuration')
   }
   const emulateAvailable = config?.emulateAvailable !== false
-  const session = createSession(ctx, native,
-    activeDefinitions({ emulateAvailable, integrationCommit: native.integrationCommit }).map(definition => definition.name))
+  const live = config?.live ?? null
+  const liveAvailable = Boolean(live?.capture)
+  const session = createSession(ctx, { ...native, liveAvailable },
+    activeDefinitions({ emulateAvailable, live, integrationCommit: native.integrationCommit }).map(definition => definition.name))
   mountTools(ctx, { python, validatorCommit, evidenceRoot, researchCorpus, qualifierEnvironment, session,
     diagnostics, acquisition: new RegExp(`^${acquisitionPattern}$`), emulateAvailable,
     roots: { candidate: native.workspace, integration: infra, validator },
-    live: config?.live ?? null, integrationCommit: native.integrationCommit,
+    live, integrationCommit: native.integrationCommit,
     reviewedContract: native.reviewedContract })
   return session
 }
