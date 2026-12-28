@@ -10,12 +10,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active approved ceiling is **70,760 LOC** (operator
-approved up to 70,760 LOC over the previous **70,601 LOC** PR #378 ceiling for
-PR #379). The PR #379 review-corrected branch currently measures **70,890 LOC**
-(+130 LOC above the approved 70,760 LOC ceiling); the 70,760 LOC ceiling remains
-binding until the operator approves an extension to **70,890 LOC** before merge.
-Earlier approved increases remain: 6,035 LOC for PR #378
+**Harness limits.** The active approved ceiling is **70,890 LOC** (operator
+approved +289 LOC over the previous **70,601 LOC** PR #378 ceiling for PR #379:
+initial approval to 70,760 LOC and final review-corrected approval to 70,890
+LOC). Earlier approved increases remain: 6,035 LOC for PR #378
 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378 including Window 10
 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
 (`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
@@ -78,11 +76,9 @@ harness LOC** from `ae386616`, **0** migration LOC, **0** temporary overlap):
 Harness **70,890 LOC** (`H_t`; **+289** net from `ae386616`, **+38** net from
 reviewed head `2577f237`, cumulative **+16,500** from B0 `54,390`; temporary
 overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
-**85,246 LOC** (`C_t`). The branch exceeds the previously approved **70,760
-LOC** ceiling by **130 LOC**; the existing 70,760 LOC ceiling remains binding
-and operator approval to **70,890 LOC** is required before merge. Documentation
-updates (`AGENTS.migration.md`, `dsh/README.md`, `docs/budget.md`) are outside
-the census.
+**85,246 LOC** (`C_t`). Operator approved the final **70,890 LOC** harness
+ceiling prior to merging PR #379. Documentation updates (`AGENTS.migration.md`,
+`dsh/README.md`, `docs/budget.md`) are outside the census.
 
 ### PR #378 initial GPU observations proposal
 
