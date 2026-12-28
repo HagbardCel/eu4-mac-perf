@@ -141,7 +141,13 @@ function candidate(value, name, config) {
 /** A model-supplied input may also name the one agent-readable diagnostic class. */
 function source(value, name, config, kind = 'file') {
   const prefix = 'evidence:'
-  if (!value.startsWith(prefix)) return candidate(value, name, config)
+  if (!value.startsWith(prefix)) {
+    try { return candidate(value, name, config) } catch (error) {
+      if (error instanceof ToolError)
+        throw new ToolError(`${name} must be a candidate-relative path inside the workspace or evidence:<path> (relative to research/)`)
+      throw error
+    }
+  }
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
   const refused = () => new ToolError(
@@ -395,6 +401,7 @@ export const DEFINITIONS = [
       + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
       + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
       + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. '
+      + 'For metal-live direct/selected captures past startup texture uploads, pass max_bytes: 2147483648. '
       + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
@@ -596,7 +603,7 @@ function parameterSchema(spec) {
 
 const progressTool = {
   name: 'eu4_progress',
-  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass id, reason and dossier to defer without credit.',
+  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass replace_effects: true with id, reason and non-empty effects on advance to replace unrecognized mistaken effect names without dropping established obligations or retained evidence. Pass id, reason and dossier to defer without credit.',
   parameters: {
     action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle', 'defer'], required: true },
     id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },
@@ -608,6 +615,7 @@ const progressTool = {
         ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
     } },
     effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
+    replace_effects: { type: 'boolean' },
     /* clear-target-pixels requires effect_occurrences for the executed _GfxClear
        boundary; unqualified diagnostic observations cannot advance. */
     changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },

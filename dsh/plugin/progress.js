@@ -56,8 +56,9 @@ function covered(question, proof, settled) {
     triangles.some(triple => triple.every(item => item.reviewed && supports(item, effect, id))))) }
 }
 
-export function scientificProgress(saved, persist) {
+export function scientificProgress(saved, persist, reviewedEffects = null) {
   let state = saved?.version === 2 ? structuredClone(saved) : { version: 2, questions: [] }
+  const recognizedEffects = new Set(Object.values(reviewedEffects ?? {}).flat())
   function publish(next) {
     persist(next)
     state = next
@@ -132,7 +133,24 @@ export function scientificProgress(saved, persist) {
         question.scope = scope
         question.reason = args.reason
       }
-      question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
+      const knownEffects = reviewedEffects && question.scope?.entry ? reviewedEffects[question.scope.entry] : null
+      if (args.replace_effects === true) {
+        if (args.action !== 'advance' || !label(args.reason) || !Array.isArray(args.effects) || !args.effects.length)
+          return answer(false, 'Replace effects on advance with a reason and non-empty effects.')
+        const removed = question.effects.filter(effect => !args.effects.includes(effect))
+        const represented = new Set(question.results.flatMap(record => record.effects ?? []))
+        if (removed.length && (!Array.isArray(knownEffects) ||
+            removed.some(effect => recognizedEffects.has(effect) || represented.has(effect))))
+          return answer(false, 'Replace effects only to correct unrecognized names that are not represented in retained evidence; use explicit deferral for limiting scope.')
+        question.effects = [...new Set(args.effects)]
+        question.reason = args.reason
+      } else {
+        question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
+      }
+      const warnings = Array.isArray(knownEffects) && Array.isArray(args.effects)
+        ? args.effects.filter(effect => !knownEffects.includes(effect)).map(effect =>
+          `effect '${effect}' is not in the reviewed comparator for ${question.scope.entry} (known: ${knownEffects.join(', ')}); verify before tracing unless using a candidate contract`)
+        : []
       if (args.changed && !label(args.reason)) return answer(false, 'Explain the consequential change.')
       let invalidated = false
       for (const record of question.results) {
@@ -169,7 +187,7 @@ export function scientificProgress(saved, persist) {
         ? 'This call marked prior comparisons stale. Record fresh comparisons, then retry without changed.'
         : 'Investigate the outstanding evidence.'
       return answer(['open', 'depend'].includes(args.action) || args.action === 'advance' && !missing.length,
-        missing.length ? detail : undefined, { missing })
+        missing.length ? detail : undefined, { missing, ...(warnings.length ? { warnings } : {}) })
     },
     observe(id, args, result, reviewed) {
       const question = active(state)

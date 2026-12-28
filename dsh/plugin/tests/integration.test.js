@@ -564,7 +564,7 @@ test('scientific tools route to their execution roots with confinement', async t
   await assert.rejects(routing.execute('eu4_translate', { input: 'in', out: '../evidence' }),
     /candidate-relative path/)
   await assert.rejects(routing.execute('eu4_compare', {
-    ...COMPARE, reference_manifest: '../evidence/q.json' }), /candidate-relative path/)
+    ...COMPARE, reference_manifest: '../evidence/q.json' }), /candidate-relative path.*evidence:<path>/)
   await assert.rejects(routing.execute('eu4_compare', {
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
@@ -950,6 +950,77 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(recovered.current(), undefined)
   assert.equal(deferSaved.state.deferred.length, 2)
   assert.equal(recovered.progress({ ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } }).ok, true)
+  const typo = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] })
+  const warned = typo.progress({ ...resolveQuestion, effects: ['legacy-typo'] })
+  assert.equal(warned.ok, true)
+  assert.match(warned.warnings?.[0] ?? '', /legacy-typo.*known-a/)
+  const typoId = warned.active.id
+  assert.equal(typo.progress({ action: 'advance', id: typoId, effects: [], replace_effects: true, reason: 'empty' }).ok, false)
+  assert.equal(typo.progress({ action: 'advance', id: typoId, effects: ['known-a'], replace_effects: true }).ok, false)
+  assert.equal(typo.progress({ ...resolveQuestion, effects: ['known-a'], replace_effects: true, reason: 'on open' }).ok, false)
+  const replaced = typo.progress({ action: 'advance', id: typoId, effects: ['known-a'], replace_effects: true, reason: 'fix typo' })
+  assert.deepEqual(replaced.active.effects, ['known-a'])
+  assert.equal(replaced.warnings, undefined)
+  // Refuse to drop recognized outstanding obligations merely to reduce scope.
+  const guarded = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a', 'known-b'] })
+  const guardedId = guarded.progress({ ...resolveQuestion, effects: ['known-a', 'known-b'] }).active.id
+  const refused = guarded.progress({ action: 'advance', id: guardedId, effects: ['known-a'],
+    replace_effects: true, reason: 'drop outstanding effect' })
+  assert.equal(refused.ok, false)
+  assert.deepEqual(refused.active.effects, ['known-a', 'known-b'])
+  // Refuse to remove an unrecognized effect represented in retained evidence.
+  const represented = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] })
+  const representedId = represented.progress({ ...resolveQuestion, effects: ['candidate-only'] }).active.id
+  represented.observe(representedId, {}, resolveResult('gl', 'gl-live', { effects: ['candidate-only'] }), true)
+  assert.equal(represented.progress({ action: 'advance', id: representedId, effects: ['known-a'],
+    replace_effects: true, reason: 'drop represented effect' }).ok, false)
+  assert.deepEqual(represented.current().effects, ['candidate-only'])
+  // Scope corrections cannot bypass protection of previously recognized obligations.
+  const shared = { '0x11': ['effect-a'], '0x22': ['effect-b'] }
+  const scopeA = { ...resolveScope, entry: '0x11' }
+  const scopeB = { ...resolveScope, entry: '0x22' }
+  const simultaneous = scientificProgress(null, () => {}, shared)
+  const simultaneousId = simultaneous.progress({
+    ...resolveQuestion, scope: scopeA, effects: ['effect-a'],
+  }).active.id
+  assert.equal(simultaneous.progress({
+    action: 'advance', id: simultaneousId, scope: scopeB, effects: ['effect-b'],
+    replace_effects: true, reason: 'retarget and rename',
+  }).ok, false)
+  assert.equal(simultaneous.current().scope.entry, '0x11')
+  assert.deepEqual(simultaneous.current().effects, ['effect-a'])
+  const separate = scientificProgress(null, () => {}, shared)
+  const separateId = separate.progress({
+    ...resolveQuestion, scope: scopeA, effects: ['effect-a'],
+  }).active.id
+  assert.equal(separate.progress({
+    action: 'advance', id: separateId, scope: scopeB, reason: 'retarget',
+  }).ok, false)
+  assert.equal(separate.current().scope.entry, '0x22')
+  assert.equal(separate.progress({
+    action: 'advance', id: separateId, effects: ['effect-b'],
+    replace_effects: true, reason: 'rename after retarget',
+  }).ok, false)
+  assert.deepEqual(separate.current().effects, ['effect-a'])
+  // Without a reviewed inventory, removal cannot be established as a name correction.
+  const unreviewed = scientificProgress(null, () => {})
+  const unreviewedId = unreviewed.progress({ ...resolveQuestion, effects: ['typo'] }).active.id
+  assert.equal(unreviewed.progress({ action: 'advance', id: unreviewedId, effects: ['known-a'],
+    replace_effects: true, reason: 'cannot verify' }).ok, false)
+  // Advisory check still allows genuinely new candidate-side effects without blocking.
+  const custom = typo.progress({ action: 'advance', id: typoId, effects: ['known-a', 'candidate-new'], replace_effects: true, reason: 'add candidate effect' })
+  assert.deepEqual(custom.active.effects, ['known-a', 'candidate-new'])
+  assert.match(custom.warnings?.[0] ?? '', /candidate-new/)
+  // Valid recorded evidence survives effect-name correction.
+  const keepEvidence = scientificProgress(null, () => {}, { [resolveScope.entry]: ['resolve-arguments'] })
+  const keId = keepEvidence.progress({ ...resolveQuestion, effects: ['typo'] }).active.id
+  keepEvidence.observe(keId, {}, resolveResult('gl', 'gl-live', { effects: ['resolve-arguments'] }), true)
+  const corrected = keepEvidence.progress({ action: 'advance', id: keId, effects: ['resolve-arguments'], replace_effects: true, reason: 'typo' }, proof)
+  assert.deepEqual([corrected.ok, corrected.active.stage, corrected.active.effects], [true, 'metal', ['resolve-arguments']])
+  const clean = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] }).progress({
+    ...resolveQuestion, effects: ['known-a'],
+  })
+  assert.equal(clean.warnings, undefined)
 })
 
 test('reviewed GPU effects enter the existing scientific progression state', async t => {

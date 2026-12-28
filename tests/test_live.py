@@ -260,6 +260,7 @@ class LiveMetalTests(unittest.TestCase):
 
         with (mock.patch.object(original_process, "TARGET", target),
               mock.patch.object(capture, "TARGET_PATH", target),
+              mock.patch.object(original_process.os, "kill", side_effect=support.fake_signal),
               mock.patch.object(original_process.subprocess, "Popen", side_effect=spawn_game),
               mock.patch.object(original_process.process, "run", side_effect=base_run),
               mock.patch.object(original_process.time, "monotonic", side_effect=lambda: clock[0]),

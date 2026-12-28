@@ -18,7 +18,9 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -1524,6 +1526,7 @@ class CaptureTests(unittest.TestCase):
                     loaded=(scenario != "missing_lsof"))
 
                 with (mock.patch.object(original_process, "TARGET", target),
+                      mock.patch.object(original_process.os, "kill", side_effect=support.fake_signal),
                       mock.patch.object(original_process.subprocess, "Popen", side_effect=make_game),
                       mock.patch.object(original_process.process, "run", side_effect=fake_run),
                       mock.patch.object(original_process.time, "sleep")):
@@ -2083,6 +2086,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                       mock.patch.object(capture, "TARGET_PATH", target)):
                     with (mock.patch.object(original_process.subprocess, "Popen",
                                             side_effect=spawn_game),
+                          mock.patch.object(original_process.os, "kill",
+                                            side_effect=support.fake_signal),
                           mock.patch.object(original_process.process, "run",
                                             side_effect=base_run),
                           mock.patch.object(original_process.time, "monotonic",
@@ -3555,3 +3560,81 @@ class PreparedReferenceResolverTests(unittest.TestCase):
                 capture.prepare(out, executable=f.exe, library=f.library,
                                 metal=True, prepared_programs="missing")
             self.assertFalse(out.exists())
+
+    def test_owner_sigkill_and_byte_limit_hint(self):
+        base = {"pid": 1234, "cleanup": {"started": True, "identity_mismatch": False,
+                                         "terminated": True, "reaped": True}}
+        for label, extra, expected in (
+            ("owner-sigterm", {"terminated_by_owner": True, "sigkill": False, "exit_code": -15, "signal": 15}, "terminated"),
+            ("owner-sigkill", {"terminated_by_owner": True, "sigkill": True, "exit_code": -9, "signal": 9}, "terminated"),
+            ("external-sigkill-unowned", {"terminated_by_owner": False, "sigkill": False, "exit_code": -9, "signal": 9}, "crash"),
+            ("external-sigkill-unflagged", {"terminated_by_owner": True, "sigkill": False, "exit_code": -9, "signal": 9}, "crash"),
+            ("external-sigkill-legacy", {"terminated_by_owner": True, "exit_code": -9, "signal": 9}, "crash"),
+            ("owner-sigsegv", {"terminated_by_owner": True, "sigkill": True, "exit_code": -11, "signal": 11}, "crash"),
+        ):
+            with self.subTest(case=label):
+                outcome, problems = original_process.launch_process_outcome(
+                    {**base, "cleanup": {**base["cleanup"], **extra}})
+                self.assertEqual(outcome, expected, problems)
+                self.assertEqual(bool(problems), expected != "terminated")
+        with self.assertRaisesRegex(capture.EvidenceError, r"byte_limit.*selection\.max_bytes"):
+            capture._verify_metal_workload(
+                support.scratch(self), {"workload_problem": "byte_limit"}, {}, [])
+
+        # Mocked signal delivery plus a real escalation cover the race and failure paths.
+        class StubGame:
+            def __init__(self, code=None, *, external_at_wait=None):
+                self.pid, self.code, self._waits, self._external = 424242, code, 0, external_at_wait
+            def poll(self):
+                return self.code
+            def wait(self, timeout=None):
+                self._waits += 1
+                if self._waits == 1:
+                    if self._external is not None:
+                        self.code = self._external
+                    raise subprocess.TimeoutExpired("stub", timeout)
+                return self.code
+
+        def settle_game(game):
+            out = support.scratch(self, prefix="settle-sigkill-")
+            receipt = original_process._settle(
+                out, game, {"pid": game.pid}, lambda: False, None,
+                time.monotonic() + 10.0, "test", finalize=lambda _: None)
+            return receipt["cleanup"], original_process.launch_process_outcome(receipt)
+
+        raced = StubGame(external_at_wait=-9)
+        with mock.patch.object(original_process.os, "kill", return_value=None) as signal_kill:
+            cleanup, (outcome, problems) = settle_game(raced)
+        self.assertEqual([call.args[1] for call in signal_kill.call_args_list], [signal.SIGTERM])
+        self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
+
+        lost_kill = StubGame()
+        def kill_failed(_, sig):
+            if sig == signal.SIGTERM:
+                return None
+            lost_kill.code = -9
+            raise ProcessLookupError()
+        with mock.patch.object(original_process.os, "kill", side_effect=kill_failed) as signal_kill:
+            cleanup, (outcome, problems) = settle_game(lost_kill)
+        self.assertEqual([call.args[1] for call in signal_kill.call_args_list],
+                         [signal.SIGTERM, signal.SIGKILL])
+        self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
+
+        with subprocess.Popen(
+            [sys.executable, "-c",
+             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+             "print('r', flush=True); time.sleep(30)"],
+            stdout=subprocess.PIPE, text=True) as escalated:
+            try:
+                self.assertEqual(escalated.stdout.readline().strip(), "r")
+                with mock.patch.object(original_process, "TERMINATION_GRACE", 0.2), \
+                        mock.patch.object(original_process.os, "kill", wraps=os.kill) as signal_kill:
+                    cleanup, (outcome, problems) = settle_game(escalated)
+            finally:
+                if escalated.poll() is None:
+                    escalated.kill()
+                    escalated.wait()
+        self.assertEqual([call.args[1] for call in signal_kill.call_args_list],
+                         [signal.SIGTERM, signal.SIGKILL])
+        self.assertEqual((cleanup["terminated_by_owner"], cleanup["sigkill"], cleanup["signal"], outcome),
+                         (True, True, 9, "terminated"), (cleanup, problems))

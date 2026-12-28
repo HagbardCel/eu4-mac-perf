@@ -252,7 +252,7 @@ export function createSession(ctx, config, scientific = []) {
       failOperational(owner, { tool: 'scientific continuation', request: {}, failure: error.message })
       throw new ToolError('scientific continuation could not persist its investigation', true)
     }
-  })
+  }, config.reviewedEffects ?? null)
   let contextKey, compacted
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational, idleRounds = 0

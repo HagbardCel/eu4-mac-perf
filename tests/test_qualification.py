@@ -399,6 +399,14 @@ except PermissionError: print('child-denied')
                                             "trusted interface"):
                     qualify.materialise(candidate, commit, support.scratch(self))
                 path.write_text(original)
+        for header in interfaces[:2]:
+            (candidate / header).write_text(
+                (candidate / header).read_text() + "\n/* multi */\n")
+        commit = self.commit(candidate, "redefine multiple trusted interfaces")
+        with self.assertRaises(qualify.QualificationProblem) as multi:
+            qualify.materialise(candidate, commit, support.scratch(self))
+        for header in interfaces[:2]:
+            self.assertIn(header, str(multi.exception))
 
     def test_json_summary_cli_contract(self):
         output = support.scratch(self)

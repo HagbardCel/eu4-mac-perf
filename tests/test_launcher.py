@@ -472,7 +472,7 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 "      - id: skill-filesystem\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["skill-filesystem"],
                 "      - id: skill-filesystem\n        name: '@deepseek-ai/dsh-skill-filesystem'\n        disabled: false\n"),
              "preset-standard.skill-filesystem must be disabled"),
-            ("tamper-compaction", composed_preset.replace("thresholdRatio: 0.22", "thresholdRatio: 0.8"),
+            ("tamper-compaction", composed_preset.replace("thresholdRatio: 0.28", "thresholdRatio: 0.8"),
              "bounded compaction-basic policy"),
             ("re-enable-pruner", composed_preset.replace(
                 "          - id: tool-result-pruner\n" + LAUNCHER.TOOL_RESULT_PRUNER_BLOCK,
@@ -515,3 +515,27 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             with mock.patch.object(LAUNCHER.replay_tool, "replay",
                                    return_value={"ok": True, "execution": "completed", "exit_code": 0}):
                 LAUNCHER.verify_integration_gl_host(host)
+
+    def test_verify_validator_abi_warns_without_blocking_drift(self):
+        root = support.scratch(self).resolve()
+        integration, validator, candidate = (root / n for n in ("integration", "validator", "candidate"))
+        for d in (integration, validator, candidate):
+            (d / "validation").mkdir(parents=True)
+            (d / "validation/qualify.py").write_text('TRUSTED_ABI = ("abi.h",)\n', encoding="utf-8")
+            (d / "abi.h").write_text("v1\n", encoding="utf-8")
+        with mock.patch.object(LAUNCHER, "ROOT", integration):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40)
+            self.assertEqual(buf.getvalue(), "")
+            (candidate / "abi.h").write_text("cand-ext\n", encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40)
+            self.assertIn("Warning: candidate TRUSTED_ABI differs", buf.getvalue())
+            (integration / "abi.h").write_text("v2\n", encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40)
+            self.assertIn("drifts from integration checkout", buf.getvalue())
+            self.assertIn("abi.h", buf.getvalue())
