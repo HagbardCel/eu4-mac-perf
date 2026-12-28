@@ -263,6 +263,8 @@ class RenderingTests(unittest.TestCase):
                 (0, "unsupported", {}, r"exit code 0 disagrees"),
                 (4, "failed", {"workload_admission": True}, r"failed during admission"),
                 (4, "failed", {"capture_admission": True}, r"failed during admission"),
+                (0, ["completed"], {}, r"unrecognizable"),
+                (0, {"status": "completed"}, {}, r"unrecognizable"),
             ):
                 with self.subTest(exit_code=code, execution=status, kw=kw):
                     with mock.patch("tools.replay.process.run", side_effect=lambda cmd, *, timeout,

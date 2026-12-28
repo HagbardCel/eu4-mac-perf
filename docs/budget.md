@@ -12,9 +12,9 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 
 **Harness limits.** The active approved ceiling is **70,760 LOC** (operator
 approved up to 70,760 LOC over the previous **70,601 LOC** PR #378 ceiling for
-PR #379). The PR #379 review-corrected branch currently measures **70,887 LOC**
-(+127 LOC above the approved 70,760 LOC ceiling); the 70,760 LOC ceiling remains
-binding until the operator approves an extension to **70,887 LOC** before merge.
+PR #379). The PR #379 review-corrected branch currently measures **70,890 LOC**
+(+130 LOC above the approved 70,760 LOC ceiling); the 70,760 LOC ceiling remains
+binding until the operator approves an extension to **70,890 LOC** before merge.
 Earlier approved increases remain: 6,035 LOC for PR #378
 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378 including Window 10
 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
@@ -30,7 +30,7 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 ### Window 12 harness remediation (PR #379, review-corrected 2026-12-28)
 
 Addresses the issues diagnosed from autonomous Window 12 (`session-6a236ab3`,
-candidate `d34240e`) plus PR #379 review findings F1–F5 and R1–R2 (**+286 net
+candidate `d34240e`) plus PR #379 review findings F1–F5 and R1–R2 (**+289 net
 harness LOC** from `ae386616`, **0** migration LOC, **0** temporary overlap):
 
 - **F1, F4 & R1 — Pre-execution GL observation guard, host exit-code contract & serialized-byte stream bounding (`tools/replay.py`, `tests/support.py`):**
@@ -66,21 +66,21 @@ harness LOC** from `ae386616`, **0** migration LOC, **0** temporary overlap):
 
 | Role / Responsibility | Added from `ae386616` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — Replay observation guard, exit contract & byte-bounded streams (`tools/replay.py`) | 60 | 6 | +54 |
+| Harness — Replay observation guard, exit contract & byte-bounded streams (`tools/replay.py`) | 61 | 6 | +55 |
 | Harness — Symmetric GL/Metal capture operational classification (`tools/capture.py`) | 5 | 1 | +4 |
 | Harness — Positive live launcher host preflight (`dsh/run.py`) | 19 | 1 | +18 |
 | Harness — Distinct proof-rejection diagnostics (`validation/function_compare.py`) | 56 | 13 | +43 |
 | Harness — DSH progress/tool diagnostics (`dsh/plugin/{progress,tools}.js`) | 23 | 12 | +11 |
-| Harness — Spilled-stream consumer & parameterized controls (`tests/support.py`, `tests/test_{rendering,capture,launcher,trace}.py`, `dsh/plugin/tests/integration.test.js`) | 168 | 12 | +156 |
-| **Total Harness (ΔH)** | **331** | **45** | **+286** |
+| Harness — Spilled-stream consumer & parameterized controls (`tests/support.py`, `tests/test_{rendering,capture,launcher,trace}.py`, `dsh/plugin/tests/integration.test.js`) | 170 | 12 | +158 |
+| **Total Harness (ΔH)** | **334** | **45** | **+289** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **70,887 LOC** (`H_t`; **+286** net from `ae386616`, **+35** net from
-reviewed head `2577f237`, cumulative **+16,497** from B0 `54,390`; temporary
+Harness **70,890 LOC** (`H_t`; **+289** net from `ae386616`, **+38** net from
+reviewed head `2577f237`, cumulative **+16,500** from B0 `54,390`; temporary
 overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
-**85,243 LOC** (`C_t`). The branch exceeds the previously approved **70,760
-LOC** ceiling by **127 LOC**; the existing 70,760 LOC ceiling remains binding
-and operator approval to **70,887 LOC** is required before merge. Documentation
+**85,246 LOC** (`C_t`). The branch exceeds the previously approved **70,760
+LOC** ceiling by **130 LOC**; the existing 70,760 LOC ceiling remains binding
+and operator approval to **70,890 LOC** is required before merge. Documentation
 updates (`AGENTS.migration.md`, `dsh/README.md`, `docs/budget.md`) are outside
 the census.
 

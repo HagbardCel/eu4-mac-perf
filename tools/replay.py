@@ -167,7 +167,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     except (OSError, ValueError) as error:
         raise ReplayUnavailable(f"the replay host execution report is invalid: {error}") from error
     execution = report.get("execution") if isinstance(report, dict) else None
-    if execution not in _EXECUTION_EXIT_CODES or not isinstance(report.get("reason"), str):
+    if (not isinstance(execution, str) or execution not in _EXECUTION_EXIT_CODES
+            or not isinstance(report.get("reason"), str)):
         raise ReplayUnavailable("the replay host execution report is unrecognizable")
     if completed.returncode < 0:
         raise ReplayUnavailable(
