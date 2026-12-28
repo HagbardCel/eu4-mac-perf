@@ -28,7 +28,8 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 class ReplayUnavailable(EvidenceError): pass
 
 _OBSERVATION = re.compile(r"([0-9]+):(?:([0-9]+)|texture:([0-9]+):([0-9]+)|(destination))")
-_UINT32_MAX = 2**32 - 1
+_UNSCHEDULED_OBSERVED = re.compile(r"observed-[0-9]+-(?:restore|post)\.bgra")
+_MAX_INLINE_STDOUT, _MAX_UNSCHEDULED_OBSERVED, _UINT32_MAX = 128_000, 32, 2**32 - 1
 
 
 def parse_observation(value: str) -> tuple:
@@ -103,6 +104,13 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             completed = process.run(command, timeout=timeout)
         except OSError as error:
             raise ReplayUnavailable(f"host invocation failed: {error}") from error
+        pruned_observed = 0
+        if backend == "gl" and not (observations or capture_admission or workload_admission):
+            unscheduled = [p for p in out_dir.iterdir() if p.is_file() and _UNSCHEDULED_OBSERVED.fullmatch(p.name)]
+            if len(unscheduled) > _MAX_UNSCHEDULED_OBSERVED:
+                for p in unscheduled:
+                    p.unlink(missing_ok=True)
+                pruned_observed = len(unscheduled)
         manifest_path = out_dir / "observations.json"
         if manifest_path.is_file():
             try:
@@ -117,7 +125,9 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
                     f"the replay host observation manifest is invalid: {error}") from error
     report_path = out_dir / "execution.json"
     if not report_path.is_file():
-        raise ReplayUnavailable("the replay host produced no execution report")
+        detail = completed.stderr.strip()
+        suffix = f" (exit {completed.returncode}" + (f": {detail[:240]}" if detail else "") + ")"
+        raise ReplayUnavailable(f"the replay host produced no execution report{suffix}")
     try:
         report = json.loads(report_path.read_text())
     except (OSError, ValueError) as error:
@@ -127,8 +137,19 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             or not isinstance(report.get("reason"), str):
         raise ReplayUnavailable("the replay host execution report is unrecognizable")
     report["exit_code"] = completed.returncode
-    report["stdout"] = completed.stdout
-    report["stderr"] = completed.stderr.strip()
+    if len(completed.stdout) > _MAX_INLINE_STDOUT:
+        stdout_path = out_dir / "observations.jsonl"
+        stdout_path.write_text(completed.stdout, encoding="utf-8")
+        report["stdout"] = completed.stdout[:4096]
+        report["stdout_file"] = str(stdout_path)
+        report["stdout_bytes"] = len(completed.stdout)
+        report["stdout_truncated"] = True
+    else:
+        report["stdout"] = completed.stdout
+    if pruned_observed:
+        report["pruned_unscheduled_observations"] = pruned_observed
+    stderr = completed.stderr.strip()
+    report["stderr"] = stderr[:8192] if len(stderr) > 8192 else stderr
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     report.update(provenance)
     if stop_after is not None:

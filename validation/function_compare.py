@@ -3807,8 +3807,10 @@ def compare_retained(reference: Path | str, candidate: Path | str, *,
     return result
 
 
-def progress_proof(plan: dict) -> list[str]:
+def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[str]:
     from tools import trace
+
+    note = (lambda rid, reason: rejected.__setitem__(rid, reason)) if rejected is not None else (lambda _r, _m: None)
 
     workspace = Path(plan["workspace"])
     if (artifacts.source(str(REPO_ROOT))["head"] != plan["revision"]
@@ -3837,23 +3839,40 @@ def progress_proof(plan: dict) -> list[str]:
 
     applicable = []
     for record in plan["records"]:
+        rid = record["id"]
         try:
             if (isinstance(record.get("observations"), list) and
                     any(isinstance(item, dict) and item.get("kind") == "gpu"
                         for item in record["observations"])):
                 if _gpu_progress_admissible(record, plan):
-                    applicable.append(record["id"])
+                    applicable.append(rid)
+                else:
+                    note(rid, "GPU effect evidence is not admissible for current contract/binaries")
                 continue
             contract = plan["reviewedContract"] if record["reviewed"] else candidate_contract
-            if record["contract"] != contract or record["reviewed"] and record["revision"] != plan["revision"]:
+            if record["contract"] != contract:
+                note(rid, f"{'reviewed' if record['reviewed'] else 'candidate'} comparator contract SHA changed")
+                continue
+            if record["reviewed"] and record["revision"] != plan["revision"]:
+                note(rid, "reviewed comparator revision changed")
                 continue
             items = record["observations"]
             admitted = admit_pair(items)
-            if admitted is None or any(
-                    item["mode"] != "gl" and (libraries.get(item["mode"]) != item["library_sha256"]
-                                              or (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]
-                                              or (got["source"] or {}).get("build_current") is not True)
-                    for got, item in zip(admitted, items)):
+            if admitted is None:
+                note(rid, "observation identity or acquisition no longer admitted")
+                continue
+            mismatch = next((
+                f"{item['mode']} " + (
+                    "library SHA differs from current build" if libraries.get(item["mode"]) != item["library_sha256"]
+                    else "request library SHA mismatch" if (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]
+                    else "observation build_current is false")
+                for got, item in zip(admitted, items)
+                if item["mode"] != "gl" and (
+                    libraries.get(item["mode"]) != item["library_sha256"]
+                    or (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]
+                    or (got["source"] or {}).get("build_current") is not True)), None)
+            if mismatch:
+                note(rid, mismatch)
                 continue
             if not record["reviewed"]:
                 control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
@@ -3861,11 +3880,13 @@ def progress_proof(plan: dict) -> list[str]:
                         or control["identity"]["contract_sha256"] != record["contract"]
                         or not record["effects"] or not set(record["effects"]) <= set(control.get("failed_effects", ()))
                         or admit_pair([control["identity"][s] for s in ("reference", "candidate")], items[0]["entry"]) is None):
+                    note(rid, "provisional negative control no longer satisfies contract")
                     continue
-            applicable.append(record["id"])
+            applicable.append(rid)
         except trace.TracePrerequisiteError:
             raise
-        except (trace.TraceError, EvidenceError, OSError, ValueError, KeyError, TypeError):
+        except (trace.TraceError, EvidenceError, OSError, ValueError, KeyError, TypeError) as exc:
+            note(rid, f"proof error: {type(exc).__name__}")
             continue
     return applicable
 
@@ -3877,7 +3898,9 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 2 and argv[0] == "--progress":
-        print(json.dumps({"disposition": "exact", "applicable": progress_proof(json.loads(argv[1]))}))
+        rejected: dict[str, str] = {}
+        applicable = progress_proof(json.loads(argv[1]), rejected)
+        print(json.dumps({"disposition": "exact", "applicable": applicable, "rejected": rejected}))
         return 0
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("--reference", required=True, type=Path)

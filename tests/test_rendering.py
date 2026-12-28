@@ -228,6 +228,35 @@ class RenderingTests(unittest.TestCase):
             with self.assertRaises(unittest.SkipTest):
                 self._require_sprite()
 
+    def test_replay_bounds_stdout_prunes_unscheduled_dumps_and_reports_stderr(self):
+        fixture = support.FIXTURES / "tiny-gl"
+        fake_host = support.scratch(self, prefix="fake-host-") / "eu4-gl-host"
+        fake_host.write_bytes(b"host")
+        out_big = support.scratch(self, prefix="replay-big-")
+        big_stdout = '{"phase":"post"}\n' * 10000
+
+        def fake_run(command, *, timeout):
+            dest = Path(command[command.index("--out") + 1])
+            (dest / "execution.json").write_text('{"execution":"completed","reason":""}')
+            (dest / "result.bgra").write_bytes(b"\0" * 16)
+            for idx in range(20):
+                for phase in ("restore", "post"):
+                    (dest / f"observed-{idx}-{phase}.bgra").write_bytes(b"\0" * 16)
+            return subprocess.CompletedProcess(command, 0, big_stdout, "")
+
+        with mock.patch("tools.replay.artifacts.source", return_value={"head": "0" * 40}):
+            with mock.patch("tools.replay.process.run", return_value=subprocess.CompletedProcess(
+                    [str(fake_host)], 2, "", "unknown mode\n")):
+                with self.assertRaisesRegex(ReplayUnavailable, r"exit 2: unknown mode"):
+                    replay("gl", fixture, support.scratch(self), binary=fake_host)
+            with mock.patch("tools.replay.process.run", side_effect=fake_run):
+                report = replay("gl", fixture, out_big, binary=fake_host)
+        self.assertEqual((report["ok"], report["stdout_truncated"], report["stdout_bytes"],
+                          report["pruned_unscheduled_observations"]), (True, True, len(big_stdout), 40))
+        self.assertLessEqual(len(report["stdout"]), 4096)
+        self.assertEqual(Path(report["stdout_file"]).read_text(), big_stdout)
+        self.assertTrue((out_big / "result.bgra").is_file() and not list(out_big.glob("observed-*.bgra")))
+
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
         from validation import qualify

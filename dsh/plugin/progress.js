@@ -24,14 +24,15 @@ const matches = (scope, item) => {
 const active = state => state.questions.at(-1)
 const observationKey = item => JSON.stringify([item.acquisition, item.observation_sha256,
   item.invocation_kind === 'effect' ? ['effect', item.effect_occurrence] : item.invocation])
-const briefResult = r => ({ id: r.id, question: r.question, pair: r.pair, reviewed: r.reviewed,
+const briefResult = (r, proof) => ({ id: r.id, question: r.question, pair: r.pair, reviewed: r.reviewed,
   disposition: r.disposition, effects: r.effects,
   ...(r.control ? { control: r.control } : {}),
   ...(r.resolved ? { resolved: r.resolved } : {}),
-  ...(r.findings?.length ? { findings: r.findings } : {}) })
-const brief = q => q ? { id: q.id, question: q.question, scope: q.scope, stage: q.stage,
+  ...(r.findings?.length ? { findings: r.findings } : {}),
+  ...(proof?.reason?.(r) ? { inapplicable: proof.reason(r) } : {}) })
+const brief = (q, proof) => q ? { id: q.id, question: q.question, scope: q.scope, stage: q.stage,
   effects: q.effects, ...(q.dependencies?.length ? { dependencies: q.dependencies } : {}),
-  results: q.results.filter(r => !r.stale).map(briefResult) } : null
+  results: q.results.filter(r => !r.stale).map(r => briefResult(r, proof)) } : null
 
 function covered(question, proof, settled) {
   const valid = question.results.filter(record => !record.stale && !record.control && exact(record) && proof(record))
@@ -68,7 +69,7 @@ export function scientificProgress(saved, persist) {
     progress(args, proof = () => false) {
       const next = structuredClone(state)
       let question = active(next)
-      const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state)), ...extra })
+      const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state), proof), ...extra })
       if (!question && next.settlement && covered(next.settlement, proof, true).missing.length) {
         question = next.settlement
         question.stage = 'og'

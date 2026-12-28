@@ -1882,14 +1882,20 @@ class ProducerVerifierTests(unittest.TestCase):
         with (retained_trace(evidence),
               mock.patch.object(fc.artifacts, "source", return_value={"head": rev}),
               mock.patch.object(fc.artifacts, "_git_observation", return_value="")):
-            self.assertEqual(fc.progress_proof(plan), ["rev-ok", "cand-ok"])
+            rejected: dict[str, str] = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), ["rev-ok", "cand-ok"])
+            self.assertIn("stale-acq", rejected)
+            self.assertIn("build_current", rejected["stale-acq"])
+            self.assertIn("cand-no-ctrl", rejected)
             # R15: editing Metal-only source invalidates M but leaves G fresh and applicable.
             time.sleep(0.02); m_src.write_text("m2")
             self.assertEqual((artifacts.build_current(g_lib), artifacts.build_current(m_lib)), (True, False))
             self.assertEqual(fc.progress_proof(plan), ["rev-ok", "cand-ok"])
             # R12: editing G source without rebuild invalidates G even while binary bytes stay identical.
             time.sleep(0.02); g_src.write_bytes(b"v2")
-            self.assertEqual(fc.progress_proof(plan), [])
+            rejected = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertIn("gl-live library SHA", rejected["rev-ok"])
             # R12: rebuilding G changes binary digest and keeps old observation invalid.
             subprocess.check_call([ninja, g_lib.name], cwd=build, stdout=subprocess.DEVNULL)
             self.assertEqual(fc.progress_proof(plan), [])

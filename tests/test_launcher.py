@@ -189,6 +189,7 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                     sandbox_profile=mock.Mock(return_value="(version 1)"),
                     compiler_environment=mock.Mock(return_value={}),
                     run_once=mock.Mock(return_value=""),
+                    verify_integration_gl_host=mock.Mock(),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
                   mock.patch.object(LAUNCHER.live_session.original_process,
                                     "DEFAULT_SETTINGS", settings),
@@ -491,3 +492,20 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 with self.assertRaisesRegex(SystemExit, message):
                     LAUNCHER.compose({"profile": profile, "dsh": Path(dsh_bin)}, env)
         (home / "cordis.patch.yml").unlink()
+
+    def test_verify_integration_gl_host_refuses_missing_stale_and_old_mode(self):
+        host = support.scratch(self).resolve() / "eu4-gl-host"
+        with self.assertRaisesRegex(SystemExit, "missing"):
+            LAUNCHER.verify_integration_gl_host(host)
+        host.write_bytes(b"host")
+        with mock.patch.object(LAUNCHER.artifacts, "build_current", return_value=False):
+            with self.assertRaisesRegex(SystemExit, "stale"):
+                LAUNCHER.verify_integration_gl_host(host)
+        with mock.patch.object(LAUNCHER.artifacts, "build_current", return_value=True):
+            with mock.patch.object(LAUNCHER.bounded_run, "run", return_value=subprocess.CompletedProcess(
+                    [str(host)], 2, "", "unknown mode\n")):
+                with self.assertRaisesRegex(SystemExit, "validate-workload"):
+                    LAUNCHER.verify_integration_gl_host(host)
+            with mock.patch.object(LAUNCHER.bounded_run, "run", return_value=subprocess.CompletedProcess(
+                    [str(host)], 4, "", "cannot write execution.json\n")):
+                LAUNCHER.verify_integration_gl_host(host)

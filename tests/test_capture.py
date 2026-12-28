@@ -1884,6 +1884,27 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertIn("trusted GL host", " ".join(all_problems(result)))
                 self.assertFalse(missing.exists())
 
+    def test_metal_workload_replay_unavailable_is_operational(self):
+        raw = support.scratch(self, prefix="metal-replay-unavail-")
+        request = {"executable": {"path": "/exe", "sha256": "a" * 64},
+                   "library": {"path": "/lib", "sha256": "b" * 64},
+                   "mode": "metal-live", "selection": {"caller_rva": 1, "max_bytes": 1024}}
+        report_file = raw / "milestone-report.json"
+        report_file.write_text(json.dumps({"handoff_verified": True, "status": "initialized"}))
+        (raw / "metal-live-config.json").write_text(json.dumps(
+            original_process._metal_live_config(report_file, request)))
+        launch = {"pid": 7, "exited": True, "exit_code": 0, "metal_report_sha256": sha256_file(report_file)}
+        evaluation = {"ok": True, "operational": {"problems": [], "process_outcome": "terminated"},
+                      "scientific": {"status": "initialized", "problems": [], "diagnostics": []}, "observed": {}}
+        with (mock.patch.object(capture, "_launch_document", return_value=(launch, None)),
+              mock.patch.object(capture, "_restoration_state", return_value=(True, [])),
+              mock.patch.object(original_process, "evaluate_metal_observation", return_value=evaluation),
+              mock.patch.object(capture, "_verify_metal_workload",
+                                side_effect=capture.ReplayUnavailable("no report (exit 2: unknown mode)"))):
+            result = capture._verify_metal(raw, request, "a" * 64, [])
+        self.assertEqual((result["ok"], result["operational"]["ok"], result["scientific"]["problems"]), (False, False, []))
+        self.assertIn("unknown mode", " ".join(result["operational"]["problems"]))
+
     def test_metal_direct_large_submission_window_is_safe(self):
         host_binary = support.build("x86_64") / "eu4-live-host"
         if not host_binary.is_file():
