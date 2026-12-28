@@ -150,11 +150,10 @@ function source(value, name, config, kind = 'file') {
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
   const path = resolve(base, relativePath)
   if (!inside(base, path)) throw refused()
-  let resolved
+  let resolved, stats
   try {
     resolved = realpathSync(path)
-    const admitted = kind === 'directory' ? statSync(resolved).isDirectory() : statSync(resolved).isFile()
-    if (!admitted) throw refused()
+    stats = statSync(resolved)
   } catch (error) {
     if (error instanceof ToolError) throw error
     if (invalidPath(error)) throw refused()
@@ -165,6 +164,12 @@ function source(value, name, config, kind = 'file') {
   const member = relative(realBase, resolved)
   if (config.acquisition && !config.acquisition.test(member.split(sep)[0])
       && !config.diagnostics.some(root => inside(resolve(realBase, root), resolved))) throw refused()
+  const admitted = kind === 'directory' ? stats.isDirectory() : stats.isFile()
+  if (!admitted) {
+    if (kind === 'directory' && stats.isFile())
+      throw new ToolError(`${name} must name an admitted diagnostic reference directory, not a file (omit trailing filename like /workload.json)`)
+    throw refused()
+  }
   if (kind === 'directory') verifyEvidenceTree(resolved, realBase, refused)
   return path
 }
@@ -238,10 +243,12 @@ export const DEFINITIONS = [
       + 'or evidence:<path>; fresh out; optional program, observations). Development, not qualification; mismatches are scientific.',
     parameters: {
       backend: { type: 'string', enum: ['gl', 'metal'], required: true },
-      input: { type: 'string', required: true }, out: { type: 'string', required: true },
-      program: { type: 'string', description: 'Derived Metal program artifact.' },
+      input: { type: 'string', required: true,
+        description: 'Candidate-relative or evidence:<path> workload directory (not workload.json).' },
+      out: { type: 'string', required: true },
+      program: { type: 'string', description: 'Derived Metal program.json file (e.g. .build/translated/program.json).' },
       observations: { type: 'array', items: { type: 'string' },
-        description: 'Ordered operation:target, operation:texture:index:level or operation:destination observations.' },
+        description: 'Ordered operation:target, operation:texture:index:level or operation:destination observations (for multi-draw GL replay, pass e.g. ["<last-op>:0"] to avoid per-draw dumps).' },
       stop_after: { type: 'integer', description: 'Execute through this zero-based operation.' },
       timeout: { type: 'number' },
     },
@@ -697,8 +704,11 @@ async function invoke(ctx, config, definition, args, exec) {
       revision: config.integrationCommit, reviewedContract: config.reviewedContract }
     const proofWorker = { name: 'eu4_live_compare', proof: true, privileged: true, module: 'validation.function_compare',
       root: () => config.roots.integration, argv: () => ['--progress', JSON.stringify(plan)] }
-    const applicable = new Set(records.length ? (await invoke(ctx, config, proofWorker, {}, exec)).applicable : [])
+    const proofResult = records.length ? await invoke(ctx, config, proofWorker, {}, exec) : { applicable: [], rejected: {} }
+    const applicable = new Set(proofResult.applicable)
+    const rejected = proofResult.rejected ?? {}
     const proof = record => applicable.has(record.id)
+    proof.reason = record => rejected[record.id]
     signal.throwIfAborted()
     if (definition === progressTool) return science.progress(args, proof)
     const allowed = science.progress({ action: 'admit' }, proof)

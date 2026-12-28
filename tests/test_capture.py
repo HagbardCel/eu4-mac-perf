@@ -836,7 +836,7 @@ class CaptureTests(unittest.TestCase):
         support.write_workload(variant, workload)
         for source, resource_count in [(directory, 1), (variant, 2)]:
             output, result, _ = support.replay_run(self, "gl", source)
-            post = json.loads(result["stdout"].splitlines()[-1])["rendering"]
+            post = json.loads(support.replay_stdout(result).splitlines()[-1])["rendering"]
             self.assertEqual(len(post["textures"]), resource_count)
             self.assertEqual(len({b["texture"] for b in post["texture_bindings"]}), resource_count)
             self.assertEqual((output / "result.bgra").read_bytes(),
@@ -1883,6 +1883,44 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertTrue(result["operational"]["settled"])
                 self.assertIn("trusted GL host", " ".join(all_problems(result)))
                 self.assertFalse(missing.exists())
+
+    def test_workload_replay_unavailable_is_operational_across_modes(self):
+        # Metal workload admission host failure -> operational.
+        raw = support.scratch(self, prefix="metal-replay-unavail-")
+        request = {"executable": {"path": "/exe", "sha256": "a" * 64},
+                   "library": {"path": "/lib", "sha256": "b" * 64},
+                   "mode": "metal-live", "selection": {"caller_rva": 1, "max_bytes": 1024}}
+        report_file = raw / "milestone-report.json"
+        report_file.write_text(json.dumps({"handoff_verified": True, "status": "initialized"}))
+        (raw / "metal-live-config.json").write_text(json.dumps(
+            original_process._metal_live_config(report_file, request)))
+        launch = {"pid": 7, "exited": True, "exit_code": 0, "metal_report_sha256": sha256_file(report_file)}
+        evaluation = {"ok": True, "operational": {"problems": [], "process_outcome": "terminated"},
+                      "scientific": {"status": "initialized", "problems": [], "diagnostics": []}, "observed": {}}
+        with (mock.patch.object(capture, "_launch_document", return_value=(launch, None)),
+              mock.patch.object(capture, "_restoration_state", return_value=(True, [])),
+              mock.patch.object(original_process, "evaluate_metal_observation", return_value=evaluation),
+              mock.patch.object(capture, "_verify_metal_workload",
+                                side_effect=capture.ReplayUnavailable("no report (exit -11)"))):
+            result = capture._verify_metal(raw, request, "a" * 64, [])
+        self.assertEqual((result["ok"], result["operational"]["ok"], result["scientific"]["problems"]), (False, False, []))
+        self.assertIn("exit -11", " ".join(result["operational"]["problems"]))
+        # Original / reconstructed GL capture admission host failure -> operational.
+        gl_raw = support.scratch(self, prefix="gl-replay-unavail-")
+        gl_req = {"format": 1, "executable": {"path": "/exe", "sha256": "c" * 64},
+                  "library": {"path": "/obs", "sha256": "d" * 64},
+                  "selection": {"caller_rva": 1, "max_bytes": 1024}}
+        (gl_raw / "request.json").write_text(json.dumps(gl_req))
+        (gl_raw / "observation.json").write_text(json.dumps(
+            {"format": 1, "status": "complete", "projection": "complete",
+             "request_sha256": sha256_file(gl_raw / "request.json"), "artifacts": [], "submissions": []}))
+        with (mock.patch.object(capture, "_verify_observation"),
+              mock.patch.object(capture, "_verify_workload",
+                                side_effect=capture.ReplayUnavailable("no report (exit -11)"))):
+            gl_result = capture.verify(gl_raw)
+        self.assertEqual((gl_result["ok"], gl_result["operational"]["ok"], gl_result["scientific"]["problems"]),
+                         (False, False, []))
+        self.assertIn("exit -11", " ".join(gl_result["operational"]["problems"]))
 
     def test_metal_direct_large_submission_window_is_safe(self):
         host_binary = support.build("x86_64") / "eu4-live-host"

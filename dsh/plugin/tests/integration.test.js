@@ -527,6 +527,11 @@ test('scientific tools route to their execution roots with confinement', async t
     out: '.build/evidence-translate' })
   assert.deepEqual(lastArgv(), ['--input',
     path.join(routing.evidence, 'research', 'workload'), '--out', p('.build/evidence-translate')])
+  fs.writeFileSync(path.join(routing.evidence, 'research', 'workload', 'workload.json'), '{}')
+  await assert.rejects(routing.execute('eu4_replay', {
+    backend: 'gl', input: 'evidence:workload/workload.json', out: '.build/file-replay',
+  }), /directory, not a file/)
+  fs.rmSync(path.join(routing.evidence, 'research', 'workload', 'workload.json'))
   // A nested symlink out of the admitted diagnostic tree is refused.
   fs.mkdirSync(path.join(routing.evidence, 'workloads'))
   fs.writeFileSync(path.join(routing.evidence, 'workloads', 'protected.bin'), 'protected')
@@ -1025,7 +1030,9 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
     const obs = resolveResult('gl', 'gl-live', { disposition: contradict && spec.cwd === INFRA ? 'divergent' : 'exact' })
     if (outOfScope) obs.identity.reference.entry = '0x999'
     return settledWorker(index < 0 ? obs :
-      { disposition: 'exact', applicable: JSON.parse(spec.argv[index + 1]).records.filter(() => applicable).map(record => record.id) },
+      { disposition: 'exact',
+        applicable: JSON.parse(spec.argv[index + 1]).records.filter(() => applicable).map(record => record.id),
+        rejected: applicable ? {} : Object.fromEntries(JSON.parse(spec.argv[index + 1]).records.map(r => [r.id, 'gl-live library SHA differs from current build'])) },
     { exitCode: 0, signal: null })()
   }
   const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker,
@@ -1072,6 +1079,9 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
   await invoke('eu4_live_compare', { ...comparison, out: '.build/fresh-comparison' })
   assert.equal((await invoke('eu4_progress', advance)).ok, true)
   applicable = false
+  const blockedProgress = await invoke('eu4_progress', advance)
+  assert.equal(blockedProgress.ok, false)
+  assert.match(blockedProgress.active.results[0].inapplicable, /gl-live library SHA/)
   await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /O\/G/)
   assert.equal(h.launch().science.questions[0].stage, 'og')
   contradict = true

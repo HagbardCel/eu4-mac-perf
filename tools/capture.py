@@ -20,7 +20,7 @@ from tools.evidence import (EvidenceError, admit_output, admitted_output_file, l
                             sha256_file, verified_file)
 from tools import candidate as artifacts
 from tools import live_session, original_process
-from tools.replay import executable as replay_executable, replay
+from tools.replay import ReplayUnavailable, executable as replay_executable, replay
 from tools.workload_view import view, _relations
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -555,6 +555,8 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                     "frames" in selection or observation.get("artifacts")):
                 _verify_diagnostic(directory, observation, observation.get("artifacts", []),
                                    selection.get("max_bytes", 256 * 2**20))
+        except ReplayUnavailable as error:
+            operational.append(f"GL capture verification host unavailable: {error}")
         except CAPTURE_RECORD_ERRORS as error:
             scientific.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     process = observation.get("process") if isinstance(observation, dict) and \
@@ -978,6 +980,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                              executable_sha256=request["executable"]["sha256"],
                              library_sha256=(request.get("library") or {}).get("sha256"),
                              launch_sha256=sha256_bytes(live_session.json_bytes(launch)))
+        except ReplayUnavailable as error:
+            operational.append(f"Metal presentation verification host unavailable: {error}")
         except CAPTURE_RECORD_ERRORS as error:
             scientific.append(f"Metal presentation evidence: {error}")
     scientific_status = evaluation["scientific"]["status"] if evaluation else "missing_receipt"

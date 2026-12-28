@@ -10,12 +10,12 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active ceiling is **70,601 LOC**, ratcheted to the
-final measured PR #378 corrective census. The operator approved an extension
-to at most **70,650 LOC** for completing PR #378 (6,084 LOC above the previous
-64,566 LOC ceiling); the measured implementation required 6,035 LOC above that
-ceiling. Earlier approved increases remain: 1,506 LOC from 63,060 for PR #378,
-including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
+**Harness limits.** The active approved ceiling is **70,890 LOC** (operator
+approved +289 LOC over the previous **70,601 LOC** PR #378 ceiling for PR #379:
+initial approval to 70,760 LOC and final review-corrected approval to 70,890
+LOC). Earlier approved increases remain: 6,035 LOC for PR #378
+(64,566 → 70,601), 1,506 LOC from 63,060 for PR #378 including Window 10
+tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
 (`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
 other work. Preserve historical records. Report any breach and resolve it
 before further growth. Promotion and merge require compliance with the
@@ -24,6 +24,61 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 12 harness remediation (PR #379, review-corrected 2026-12-28)
+
+Addresses the issues diagnosed from autonomous Window 12 (`session-6a236ab3`,
+candidate `d34240e`) plus PR #379 review findings F1–F5 and R1–R2 (**+289 net
+harness LOC** from `ae386616`, **0** migration LOC, **0** temporary overlap):
+
+- **F1, F4 & R1 — Pre-execution GL observation guard, host exit-code contract & serialized-byte stream bounding (`tools/replay.py`, `tests/support.py`):**
+  Refuses unscheduled multi-draw GL replay (`> 16` draws without `observations`)
+  before invoking the native host with a correctable request error suggesting
+  explicit observation boundaries (retiring post-execution dump pruning while
+  leaving `validation/host.mm` and `TYPED_FIXTURE_SOURCES` untouched). Enforces
+  the native host's exit-code/status contract (`completed=0`, `invalid_input=2`,
+  `unsupported=3`, `failed=4`), rejecting signal terminations and mismatched
+  exit/status combinations as `ReplayUnavailable`, treating `failed` during
+  capture/workload admission as operational while preserving `invalid_input` /
+  `unsupported` admission outcomes and ordinary diagnostic `failed` reports.
+  Bounds `stdout` (128 KiB) and `stderr` (16 KiB) by actual JSON-serialized
+  UTF-8 byte length, spills oversized streams to `observations.jsonl` /
+  `stderr.txt` with exact UTF-8 `*_bytes` and bounded `*_preview`, sets
+  `stdout`/`stderr` to `""` when spilled so JSONL consumers never read torn
+  lines, updates all JSONL consumers (`replay_posts`, `test_rendering`,
+  `test_capture`) to read spilled output via `replay_stdout()`, and surfaces
+  host exit code and stderr when `execution.json` is absent.
+- **F2 & F3 — Positive integration host preflight & symmetric operational classification (`dsh/run.py`, `tools/capture.py`):**
+  Verifies `ROOT/.build/arm64/eu4-gl-host` exists, is Ninja `build_current`,
+  and passes `validate-workload` against `tests/fixtures/tiny-gl` via canonical
+  `tools.replay.replay()` before launching a live session. Classifies
+  `ReplayUnavailable` consistently as an operational failure across original
+  GL, reconstructed GL, and Metal capture verification.
+- **F5 — Accurate proof-rejection & path diagnostics (`validation/function_compare.py`, `dsh/plugin/{progress,tools}.js`):**
+  Evaluates each library/observation/control predicate once and distinguishes
+  missing library, stale build, SHA mismatch, non-current observation build,
+  contract/revision change, and missing/invalid negative control in `rejected`
+  and `eu4_progress` (`inapplicable`). Clarifies directory-vs-file errors for
+  `evidence:` paths and documents `observations` and `program.json` in
+  `eu4_replay`.
+
+| Role / Responsibility | Added from `ae386616` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Replay observation guard, exit contract & byte-bounded streams (`tools/replay.py`) | 61 | 6 | +55 |
+| Harness — Symmetric GL/Metal capture operational classification (`tools/capture.py`) | 5 | 1 | +4 |
+| Harness — Positive live launcher host preflight (`dsh/run.py`) | 19 | 1 | +18 |
+| Harness — Distinct proof-rejection diagnostics (`validation/function_compare.py`) | 56 | 13 | +43 |
+| Harness — DSH progress/tool diagnostics (`dsh/plugin/{progress,tools}.js`) | 23 | 12 | +11 |
+| Harness — Spilled-stream consumer & parameterized controls (`tests/support.py`, `tests/test_{rendering,capture,launcher,trace}.py`, `dsh/plugin/tests/integration.test.js`) | 170 | 12 | +158 |
+| **Total Harness (ΔH)** | **334** | **45** | **+289** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **70,890 LOC** (`H_t`; **+289** net from `ae386616`, **+38** net from
+reviewed head `2577f237`, cumulative **+16,500** from B0 `54,390`; temporary
+overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
+**85,246 LOC** (`C_t`). Operator approved the final **70,890 LOC** harness
+ceiling prior to merging PR #379. Documentation updates (`AGENTS.migration.md`,
+`dsh/README.md`, `docs/budget.md`) are outside the census.
 
 ### PR #378 initial GPU observations proposal
 

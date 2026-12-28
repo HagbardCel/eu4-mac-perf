@@ -28,7 +28,47 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 class ReplayUnavailable(EvidenceError): pass
 
 _OBSERVATION = re.compile(r"([0-9]+):(?:([0-9]+)|texture:([0-9]+):([0-9]+)|(destination))")
+_EXECUTION_EXIT_CODES = {"completed": 0, "invalid_input": 2, "unsupported": 3, "failed": 4}
+_MAX_UNSCHEDULED_GL_DRAWS = 16
+_MAX_INLINE_STDOUT_BYTES = 128_000
+_MAX_INLINE_STDERR_BYTES = 16_000
+_PREVIEW_CHARS = 340  # <= 4,082 JSON-serialized bytes even for astral Unicode
 _UINT32_MAX = 2**32 - 1
+
+
+def _store_stream(report: dict, key: str, text: str, out_dir: Path,
+                  filename: str, limit: int) -> None:
+    if len(json.dumps(text).encode("utf-8")) > limit:
+        path = out_dir / filename
+        path.write_text(text, encoding="utf-8")
+        report.update({key: "", f"{key}_preview": text[:_PREVIEW_CHARS],
+                       f"{key}_file": str(path),
+                       f"{key}_bytes": len(text.encode("utf-8")),
+                       f"{key}_truncated": True})
+    else:
+        report[key] = text
+
+
+def _check_unscheduled_gl_draws(workload_path: Path, stop_after: int | None) -> None:
+    try:
+        doc = json.loads(workload_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    ops = doc.get("operations") if isinstance(doc, dict) else None
+    if not isinstance(ops, list):
+        return
+    if type(stop_after) is int and stop_after >= 0:
+        ops = ops[:stop_after + 1]
+    draws = [(i, op) for i, op in enumerate(ops) if isinstance(op, dict) and op.get("kind") == "draw"]
+    if len(draws) <= _MAX_UNSCHEDULED_GL_DRAWS:
+        return
+    last_op, last_draw = draws[-1]
+    targets = doc.get("targets") if isinstance(doc.get("targets"), list) else []
+    target_idx = next((i for i, t in enumerate(targets)
+                       if isinstance(t, dict) and t.get("id") == last_draw.get("target")), 0)
+    raise EvidenceError(
+        f"OpenGL replay of {len(draws)} draws without observations exceeds the unscheduled limit "
+        f"({_MAX_UNSCHEDULED_GL_DRAWS}); pass observations (e.g. ['{last_op}:{target_idx}'])")
 
 
 def parse_observation(value: str) -> tuple:
@@ -89,6 +129,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             (out_dir / "execution.json").write_text(
                 json.dumps(report, indent=2, sort_keys=True))
             return report
+        if backend == "gl" and not (observations or capture_admission or workload_admission):
+            _check_unscheduled_gl_draws(prepared.path / "workload.json", stop_after)
         command = [str(binary), "--input", str(prepared.path),
                    "--out", str(out_dir), "--mode", mode]
         if program is not None:
@@ -117,18 +159,31 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
                     f"the replay host observation manifest is invalid: {error}") from error
     report_path = out_dir / "execution.json"
     if not report_path.is_file():
-        raise ReplayUnavailable("the replay host produced no execution report")
+        detail = completed.stderr.strip()
+        suffix = f" (exit {completed.returncode}" + (f": {detail[:240]}" if detail else "") + ")"
+        raise ReplayUnavailable(f"the replay host produced no execution report{suffix}")
     try:
         report = json.loads(report_path.read_text())
     except (OSError, ValueError) as error:
         raise ReplayUnavailable(f"the replay host execution report is invalid: {error}") from error
-    if not isinstance(report, dict) or report.get("execution") not in (
-            "completed", "unsupported", "invalid_input", "failed") \
-            or not isinstance(report.get("reason"), str):
+    execution = report.get("execution") if isinstance(report, dict) else None
+    if (not isinstance(execution, str) or execution not in _EXECUTION_EXIT_CODES
+            or not isinstance(report.get("reason"), str)):
         raise ReplayUnavailable("the replay host execution report is unrecognizable")
+    if completed.returncode < 0:
+        raise ReplayUnavailable(
+            f"the replay host terminated by signal {-completed.returncode} after reporting {execution}")
+    if completed.returncode != _EXECUTION_EXIT_CODES[execution]:
+        raise ReplayUnavailable(
+            f"the replay host exit code {completed.returncode} disagrees with execution status {execution}")
+    if execution == "failed" and (capture_admission or workload_admission):
+        detail = report["reason"] or completed.stderr.strip() or "execution failed"
+        raise ReplayUnavailable(f"the replay host failed during admission: {detail}")
     report["exit_code"] = completed.returncode
-    report["stdout"] = completed.stdout
-    report["stderr"] = completed.stderr.strip()
+    _store_stream(report, "stdout", completed.stdout, out_dir,
+                  "observations.jsonl", _MAX_INLINE_STDOUT_BYTES)
+    _store_stream(report, "stderr", completed.stderr.strip(), out_dir,
+                  "stderr.txt", _MAX_INLINE_STDERR_BYTES)
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     report.update(provenance)
     if stop_after is not None:

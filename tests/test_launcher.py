@@ -189,6 +189,7 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                     sandbox_profile=mock.Mock(return_value="(version 1)"),
                     compiler_environment=mock.Mock(return_value={}),
                     run_once=mock.Mock(return_value=""),
+                    verify_integration_gl_host=mock.Mock(),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
                   mock.patch.object(LAUNCHER.live_session.original_process,
                                     "DEFAULT_SETTINGS", settings),
@@ -491,3 +492,26 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 with self.assertRaisesRegex(SystemExit, message):
                     LAUNCHER.compose({"profile": profile, "dsh": Path(dsh_bin)}, env)
         (home / "cordis.patch.yml").unlink()
+
+    def test_verify_integration_gl_host_refuses_missing_stale_and_broken_hosts(self):
+        host = support.scratch(self).resolve() / "eu4-gl-host"
+        with self.assertRaisesRegex(SystemExit, "missing"):
+            LAUNCHER.verify_integration_gl_host(host)
+        host.write_bytes(b"host")
+        with mock.patch.object(LAUNCHER.artifacts, "build_current", return_value=False):
+            with self.assertRaisesRegex(SystemExit, "stale"):
+                LAUNCHER.verify_integration_gl_host(host)
+        with mock.patch.object(LAUNCHER.artifacts, "build_current", return_value=True):
+            for label, effect, pattern in (
+                ("crash", LAUNCHER.replay_tool.ReplayUnavailable("no execution report (exit -11)"), "exit -11"),
+                ("unknown-mode", LAUNCHER.replay_tool.ReplayUnavailable("no execution report (exit 2: unknown mode)"), "unknown mode"),
+                ("invalid-report", {"ok": False, "execution": "failed", "reason": "dyld failure", "exit_code": 4}, "dyld failure"),
+            ):
+                with self.subTest(case=label):
+                    kw = {"side_effect": effect} if isinstance(effect, Exception) else {"return_value": effect}
+                    with mock.patch.object(LAUNCHER.replay_tool, "replay", **kw):
+                        with self.assertRaisesRegex(SystemExit, pattern):
+                            LAUNCHER.verify_integration_gl_host(host)
+            with mock.patch.object(LAUNCHER.replay_tool, "replay",
+                                   return_value={"ok": True, "execution": "completed", "exit_code": 0}):
+                LAUNCHER.verify_integration_gl_host(host)

@@ -1882,17 +1882,29 @@ class ProducerVerifierTests(unittest.TestCase):
         with (retained_trace(evidence),
               mock.patch.object(fc.artifacts, "source", return_value={"head": rev}),
               mock.patch.object(fc.artifacts, "_git_observation", return_value="")):
-            self.assertEqual(fc.progress_proof(plan), ["rev-ok", "cand-ok"])
+            rejected: dict[str, str] = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), ["rev-ok", "cand-ok"])
+            self.assertIn("non-current build", rejected["stale-acq"])
+            self.assertIn("control is missing", rejected["cand-no-ctrl"])
             # R15: editing Metal-only source invalidates M but leaves G fresh and applicable.
             time.sleep(0.02); m_src.write_text("m2")
             self.assertEqual((artifacts.build_current(g_lib), artifacts.build_current(m_lib)), (True, False))
             self.assertEqual(fc.progress_proof(plan), ["rev-ok", "cand-ok"])
-            # R12: editing G source without rebuild invalidates G even while binary bytes stay identical.
+            # R12: editing G source without rebuild reports stale build (not SHA mismatch).
             time.sleep(0.02); g_src.write_bytes(b"v2")
-            self.assertEqual(fc.progress_proof(plan), [])
-            # R12: rebuilding G changes binary digest and keeps old observation invalid.
+            rejected = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertIn("build is stale", rejected["rev-ok"])
+            # R12: rebuilding G changes binary digest and reports SHA mismatch.
             subprocess.check_call([ninja, g_lib.name], cwd=build, stdout=subprocess.DEVNULL)
-            self.assertEqual(fc.progress_proof(plan), [])
+            rejected = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertIn("library SHA differs", rejected["rev-ok"])
+            # Missing library reports missing (not SHA mismatch).
+            g_lib.unlink()
+            rejected = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertIn("library is missing", rejected["rev-ok"])
             # Restore fresh matching G binary and exercise R13 control rejections.
             g_src.write_bytes(g_bytes)
             subprocess.check_call([ninja, g_lib.name], cwd=build, stdout=subprocess.DEVNULL)
@@ -1902,11 +1914,15 @@ class ProducerVerifierTests(unittest.TestCase):
                     lambda d: d["identity"]["candidate"].update(entry="0x123")):
                 mutated = copy.deepcopy(cmp_neg); mutate(mutated)
                 control_file.write_text(json.dumps(mutated))
-                self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
+                rejected = {}
+                self.assertEqual(fc.progress_proof(plan, rejected), ["rev-ok"])
+                self.assertIn("control no longer satisfies", rejected["cand-ok"])
             control_file.write_text(json.dumps(cmp_neg))
             # R13: modified or symlinked candidate comparator refuses provisional while keeping reviewed applicable.
             cand_contract.write_bytes(b"changed-comparator")
-            self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
+            rejected = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), ["rev-ok"])
+            self.assertIn("contract SHA changed", rejected["cand-ok"])
             cand_contract.unlink(); cand_contract.symlink_to(g_src)
             self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
             cand_contract.unlink(); cand_contract.write_bytes(b"candidate-comparator")

@@ -101,7 +101,7 @@ GOAL = (f"/goal Drive the autonomous native Metal migration of authentic EU4 def
         "exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
-from tools import evidence as evidence_store, live_session, process as bounded_run, research  # noqa: E402
+from tools import candidate as artifacts, evidence as evidence_store, live_session, process as bounded_run, replay as replay_tool, research  # noqa: E402
 from tools.evidence import sha256_file  # noqa: E402
 
 
@@ -615,6 +615,23 @@ def compose(paths: dict, environment: dict) -> None:
         raise SystemExit("run: preset-standard.compaction must disable tool-result-pruner")
 
 
+def verify_integration_gl_host(host: Path | None = None) -> None:
+    binary = (host or (ROOT / ".build/arm64/eu4-gl-host")).resolve()
+    if not binary.is_file() or not artifacts.build_current(binary):
+        state = "stale" if binary.is_file() else "missing"
+        raise SystemExit(f"run: integration eu4-gl-host is {state}: {binary}; rebuild .build/arm64")
+    fixture = ROOT / "tests/fixtures/tiny-gl"
+    try:
+        with tempfile.TemporaryDirectory(prefix="eu4-host-preflight-") as output:
+            status = replay_tool.replay("gl", fixture, Path(output), binary=binary,
+                                        timeout=10, workload_admission=True)
+    except (evidence_store.EvidenceError, OSError, TimeoutError, ValueError) as error:
+        raise SystemExit(f"run: integration eu4-gl-host validate-workload preflight failed: {error}") from None
+    if not status.get("ok"):
+        detail = status.get("reason") or status.get("stderr") or f"exit {status.get('exit_code')}"
+        raise SystemExit(f"run: integration eu4-gl-host validate-workload failed ({detail}); rebuild .build/arm64")
+
+
 def same_artifact(first: str, second: str) -> bool:
     if normalize("NFC", first).casefold() == normalize("NFC", second).casefold(): return True
     try: return os.path.exists(first) and os.path.exists(second) and os.path.samefile(first, second)
@@ -727,6 +744,7 @@ def main(argv: list[str] | None = None) -> int:
             live_session.require_settings()
         except live_session.SessionError as error:
             raise SystemExit(f"run: live settings prerequisite missing: {error}") from None
+        verify_integration_gl_host()
         if not 15 <= args.live_timeout <= 120:
             raise SystemExit("run: --live-timeout must be 15..120 seconds")
         if args.live_capture_mode == "metal-live" and args.live_candidate_metal is not None:

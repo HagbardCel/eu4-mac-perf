@@ -279,7 +279,9 @@ or resume, automate the browser or add a supervisor.
    through recovery before proceeding. Keep the same shallow store and
    workspace path, even after an operational interruption.
 2. If trusted tooling changed, use the updated integration checkout for the
-   launcher, plugin and privileged tools. Candidate-side diagnostics run from
+   launcher, plugin and privileged tools, and rebuild both Release architectures
+   there (`cmake --build .build/arm64 && cmake --build .build/x86_64`) so the
+   integration `eu4-gl-host` stays current for live workload preflight. Candidate-side diagnostics run from
    the workspace. Apply only needed reviewed changes there as ordinary linear
    maintenance commits **outside DSH**, after settlement. For overlapping edits,
    reconcile the relevant hunks against the retained implementation. Avoid
@@ -287,6 +289,19 @@ or resume, automate the browser or add a supervisor.
    Rebuild affected outputs and reacquire affected observations before credit.
    Verify the previous settled SHA is still an ancestor and inspect the diff.
    Admission checks the full isolated chain again.
+   Periodically prune large obsolete diagnostic directories under the ignored
+   candidate `.build/` (preserving `.build/arm64`, `.build/x86_64`,
+   `.build/.sandbox-*`, and any `.build/` negative-control path still referenced
+   by `controls` in the active launch record); never delete retained evidence
+   under `$EU4_EVIDENCE_ROOT/research/`.
+   When a harness update changes the reviewed comparator revision or contract
+   SHA (invalidating proof applicability for a settled or active investigation
+   such as `_GfxInitializeTexture`), resume that investigation on the next
+   window without restarting it, discarding retained acquisitions, or reseeding
+   the candidate: re-evaluate retained authentic acquisitions with the updated
+   reviewed comparator wherever their binary identities and provenance remain
+   applicable, repeat live acquisitions only where necessary, and reconcile
+   `docs/status.md` with the recovered native scientific state.
 3. Launch on the settled head (or its reconciled descendant) with a newly
    authorized window. A fresh DSH session is required because the owner guard
    rejects prior user messages. Native history remains available for inspection.
