@@ -667,11 +667,13 @@ summary, `eu4_trace`-ready request selectors, lifecycle, optional Metal report
 summary with `present_count` and `tail_events`, and bounded paged
 invocations), a retained `metal-capture` (`dsh-metal-*` or `dsh-metal-*/metal-live`,
 including receipt header up to 4 MiB or `omitted` if larger, report header with
-`ops_executed`/`caller_rva`/`init_witness`/`tail_events`, and paged `events`
+`ops_executed`/`caller_rva`/`init_witness`/`direct_observation`/`direct_window`/`direct_failed`/`tail_events`, and paged `events`
 supporting negative `offset` for tail slicing), a retained `gl-capture`
 (`dsh-capture-*` or `dsh-capture-*/acquisition`), or a `prepared-association`
 (`association.json` and paged confined `program.json` summaries) from declared
-metadata without reading workload or shader payload bodies;
+metadata without reading workload or shader payload bodies; individual capture
+inspections also include a bounded declared `workload` summary (`declared: true`,
+never read during broad discovery; omitted safely if oversized or invalid);
 other directories return a correctable exit-2 request refusal. With no input it
 enumerates admitted evidence; under autonomous confinement (`EU4_AGENT_EVIDENCE`)
 it suppresses inaccessible protected collections and orders `research` entries
@@ -785,6 +787,10 @@ reports `invalid_provenance`). The sandbox prepends the operator-controlled Pyth
 
 ### Scientific progress
 
+Use `eu4_progress` `{"action":"status"}` to inspect the active investigation,
+latest settlement (with `correspondence`: `"og"` or `"ogm"`), and deferred list
+read-only with no mutation or proof-worker invocation.
+
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `effects`, and `scope` with `entry`, `caller` and `invocations` keyed by
 `gl`, `gl-live` and `metal-live`. For example:
@@ -795,18 +801,37 @@ Use `eu4_progress open` for one material scientific gap. Supply `question`,
 
 Use the returned `id` for `depend`, `advance` and `settle`. A dependency
 also takes a question, scope, effects and a causal `reason` with a research
-or evidence reference. `advance` checks relevant O/G results. `settle` checks
-O/G, G/M and O/M results and takes the `dossier` reference. Add new effect
-obligations through `effects`. Confirm that the comparator can evaluate the
-named effects from the available observations. For consequential edits, send
-`changed` (`gl`, `metal` or `contract`) with `reason` before recording fresh
-comparisons. Retrying `advance` with `changed` marks the fresh comparisons
-stale again. After recording them, send `advance` with the investigation ID.
-The Metal invocation may be omitted at opening. Supply `scope` and `reason`
-with `advance` or `settle` to refine correspondence. Completed dependencies
-contribute their effect evidence to the parent. Each effect uses corresponding
-O/G/M observations. A question may require different observations for different
-effects.
+or evidence reference. `advance` checks relevant O/G results. Once `advance`
+reaches `stage: "metal"` and G/M + O/M comparisons are recorded, call `settle`
+directly with `dossier` (no redundant second `advance` needed). Pass
+`og_only: true` on `settle` to close an O/G-verified investigation
+(`correspondence: "og"`, `metal_correspondence: "unestablished"`) during
+G-focused work without requiring Metal comparisons; record remaining Metal
+obligations in dossiers and `docs/status.md` (since `state.settlement` holds
+only the latest root settlement). `update_goal(complete)` refuses mission
+completion when the latest root settlement is `correspondence: "og"`, without
+blocking O/G settlement, checkpoints, expiry, or subsequent investigations. A
+nested `og_only` dependency contributes O/G evidence to its parent, while full
+O/G/M parent settlement still requires full triangles for that dependency.
+`settle` (without `og_only`) checks O/G, G/M and O/M results and takes the
+`dossier` reference. Add new effect obligations through `effects`. Confirm that
+the comparator can evaluate the named effects from the available observations.
+For consequential edits, send `changed` (`gl`, `metal` or `contract`) with
+`reason` before recording fresh comparisons. Retrying `advance` with `changed`
+marks the fresh comparisons stale again. After recording them, send `advance`
+with the investigation ID. The Metal invocation may be omitted at opening.
+Supply `scope` and `reason` with `advance` or `settle` to refine
+correspondence. Completed dependencies contribute their effect evidence to the
+parent. Each effect uses corresponding O/G/M observations. A question may
+require different observations for different effects.
+
+A verified GL/G capture (`isolated: true`, `loaded: true`, clean owned
+termination, verified display restoration) that reaches its `deadline` or exits
+cleanly before observing the requested boundary preserves `stopping_reason` and
+returns `operational.ok: true`, `ok: false`, and `scientific.status: "incomplete"`
+instead of terminating the session. Missing isolation/libraries, crashes,
+nonzero exits, cancellation, uncertain reaping, failed restoration, and
+present-but-malformed observations remain strictly rejected.
 
 Scientific transitions are independent of Git checkpoints. The launch record
 carries the active question and its parents. Progression re-admits retained
@@ -823,8 +848,11 @@ source-to-binary association recorded as unverified.
 Discrepancies reopen when the evidence that resolved them loses applicability.
 Necessary dependencies keep their effect obligations attached to the parent
 until settlement. If a dependency loses applicability, revisit it using its
-original scope. Normal Metal traces and captures recheck active O/G evidence.
-Pass `explore` with a concrete question for experimental Metal work.
+original scope. Normal Metal traces and captures must match the active `stage: "metal"`
+investigation's scope (entry RVA and caller when specified) and recheck active
+O/G evidence. Pass `explore` with a concrete diagnostic question concerning
+existing Metal behavior; exploratory observations cannot record exact Metal
+comparisons or bypass scientific progression requirements.
 
 `eu4_live_compare` diagnostically compares two retained acquisitions under the
 correspondence and effect contract: original against reconstructed GL, original

@@ -611,7 +611,7 @@ export function createSession(ctx, config, scientific = []) {
           const drift = validatorDriftNotice()
           const text = (current
             ? `Active scientific investigation: ${current.question} (${current.id}, stage ${current.stage}). Use eu4_progress and compare the required effects: ${current.effects.join(', ')}.`
-            : 'Use eu4_progress open for the earliest material gap in scientific evidence.') + (drift ? ` ${drift}` : '')
+            : 'Use eu4_progress status to inspect state or eu4_progress open for the earliest material gap in scientific evidence.') + (drift ? ` ${drift}` : '')
           return { ...decision, messages: [...(decision.messages ?? []), { id: randomUUID(), role: 'user',
             source: { kind: 'eu4-science', form: 'snapshot', sections: [{ name: 'eu4-science', text }] },
             content: [{ type: 'text', text }] }] }
@@ -634,6 +634,8 @@ export function createSession(ctx, config, scientific = []) {
     if (name === 'update_goal' && args.action === 'complete') {
       if (science?.current())
         return 'Settle the active scientific investigation before requesting goal completion.'
+      if (science?.settlement()?.correspondence === 'og')
+        return 'The latest settled investigation established O/G correspondence only; Metal correspondence remains unestablished for mission completion.'
       if (science?.settlement() && proofCheck
           && (activeJobs().length > 0 || settlementKey() !== checkedSettlementKey))
         return activeJobs().length > 0

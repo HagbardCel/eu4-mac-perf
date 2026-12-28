@@ -10,9 +10,11 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator-approved Window 13 PR 2 ceiling is **71,181
-LOC** (+167 over PR #381's earlier **71,014 LOC** ceiling, +291 over PR #379's
-**70,890 LOC**). The final PR #382 head carries corrected PR #381 (`74575700`,
+**Harness limits.** The operator-approved Window 15 provisional ceiling is
+**71,480 LOC** (measured **71,473 LOC**, **7 below** the ceiling; **+297**
+over PR #383's `71,176 LOC` at `7f0cbb80` and Window 13 PR 2's **71,181 LOC**
+ceiling). Reconcile the final ceiling to the exact justified growth before
+merge. The final PR #382 head carries corrected PR #381 (`74575700`,
 71,180 LOC, 1 below the ceiling), the reviewed PR #380 consolidation
 (`76c3dc41`, 70,401 LOC), and the capture changes (70,733 LOC, 448 below the
 ceiling). Every promoted revision is below the approved ceiling.
@@ -27,6 +29,68 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 15 harness, progression & ergonomics remediation (`redevelopment`, 2026-12-28)
+
+Addresses the issues diagnosed from autonomous Window 15 (`session-b01cee50`,
+candidate `93422ee → 048c0fd`; integration base `7f0cbb80`; **+297 net harness
+LOC**, **0** migration LOC, **0** temporary overlap, **7 LOC below** the
+conditionally approved provisional **71,480 LOC** ceiling):
+
+- **GL capture deadline scientific classification (`tools/original_process.py`, `tools/capture.py`):**
+  Preserves `stopping_reason` (`"deadline"`/`"exited"`) and `failure=None` when
+  `run_capture()` finishes without observation under verified isolation, loaded
+  libraries, and clean exit (never cancelled). In `_verify()`, marks genuinely
+  absent observations (`observation_absent == True`) under clean
+  `"deadline"`/`"exited"` with no operational errors as `scientific.status = "incomplete"`
+  (`operational.ok = True`, `ok = False`), while keeping present-but-malformed or
+  identity-inconsistent observations distinct and keeping missing isolation/libraries,
+  crashes, nonzero exits, cancellation, uncertain reaping, and restoration
+  failures strictly operational. Retained `dsh-capture-pw2npv52` is untouched.
+- **General `og_only` settlement, read-only `status` & scope-matched Metal admission (`dsh/plugin/{progress,tools,session}.js`):**
+  Extends `covered()` to distinguish O/G-only from full O/G/M correspondence and
+  `reviewed` provenance, adds `og_only: true` on `settle` (`correspondence: "og"`,
+  `metal_correspondence: "unestablished"`; nested `og_only` dependencies retain
+  full O/G/M obligations for parent settlement), reconciles `reopenIfInvalid()`
+  against each settlement's correspondence level, adds zero-mutation/no-proof-worker
+  `action: "status"`, scope-matches normal `eu4_trace`/`eu4_capture` `metal-live`
+  admission to the active `stage: "metal"` investigation (`explore` retained for
+  concrete existing-Metal diagnostics), and refuses `update_goal(complete)` when
+  the latest root settlement is `correspondence: "og"` (without affecting O/G
+  settlement, checkpoints, expiry, or opening subsequent investigations).
+- **Bounded `eu4_inspect` direct-Metal & declared workload metadata (`tools/evidence.py`):**
+  Exposes `direct_observation`, `direct_window`, and `direct_failed` in
+  `METAL_REPORT_FIELDS`, consolidates `_format_workload_summary()`, and attaches
+  bounded admitted `workload` summaries (`declared: True`, safe `omitted` fallback)
+  to individual `inspect_metal_capture`/`inspect_gl_capture` calls only (never
+  during `inventory()` discovery).
+- **Parameterized positive & negative controls (`tests/test_{capture,evidence}.py`, `dsh/plugin/tests/integration.test.js`):**
+  Covers 26 table-driven `gl`/`gl-live` incomplete-vs-operational scenarios,
+  `direct_*` and bounded/invalid/symlinked/oversized `workload.json` inspection,
+  `inventory()` isolation, `eu4_progress status`, `og_only` settlement/reopen/checkpoint/`update_goal(complete)`
+  refusal, nested dependency full transition, scope-matched normal Metal admission,
+  and exploratory diagnostic boundaries.
+
+| Role / Responsibility | Added from `7f0cbb80` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — GL capture deadline scientific classification (`tools/original_process.py`, `tools/capture.py`) | 13 | 2 | +11 |
+| Harness — `eu4_progress` `og_only`/`status`, scope-matched admission & `update_goal(complete)` check (`dsh/plugin/{progress,tools,session}.js`) | 74 | 16 | +58 |
+| Harness — `eu4_inspect` direct fields & bounded declared workload summary (`tools/evidence.py`) | 27 | 15 | +12 |
+| Harness — Parameterized positive & negative controls (`tests/test_{capture,evidence}.py`, `dsh/plugin/tests/integration.test.js`) | 218 | 2 | +216 |
+| **Total Harness (ΔH)** | **332** | **35** | **+297** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **71,473 LOC** (`H_t`; **+297** from `7f0cbb80` `71,176`, **7** below
+the provisional `71,480` ceiling, cumulative **+17,083** from B0 `54,390`;
+temporary overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
+**85,829 LOC** (`C_t`). Documentation (`AGENTS.migration.md` at 11,923 bytes ≤
+12 KiB rendered, `dsh/README.md`, `docs/budget.md`) is outside the census.
+Zero `TRUSTED_ABI` files modified.
+
+Verification (integration checkout):
+- **Builds:** both Release architectures current (`ninja: no work to do.`).
+- **Python suite:** `python3.14 -m unittest discover -s tests` passed **371 tests (367 passed, 4 skipped GHIDRA/JAVA-dependent, 0 failures, 0 errors, 249.1 s)**.
+- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js` passed **34/34** (including 12 KiB instruction-loader check and new `og_only`/checkpoint/`status`/admission test).
 
 ### Window 14 harness, adapter and ergonomics remediation (PR #383, `harness/window14-remediation`, 2026-12-28)
 

@@ -1623,6 +1623,91 @@ class CaptureTests(unittest.TestCase):
                     elif scenario == "cancelled":
                         self.assertEqual(receipt["failure"], "capture cancelled")
 
+    def test_gl_capture_verified_incomplete_vs_operational(self):
+        """Verified GL/G deadline or clean exit is scientific incomplete; failures stay operational."""
+        # name -> (poll_rc, placed, loaded, cancelled, obs_body)
+        bad_id = json.dumps({"pid": 99999, "request_sha256": "0" * 64,
+                             "status": "complete", "process": {"library_sha256": "0" * 64}})
+        cases = {
+            "deadline_sigterm": (None, True, True, False, None),
+            "deadline_exit0": (0, True, True, False, None),
+            "deadline_owner_sigkill": (None, True, True, False, None),
+            "clean_exit0": (0, True, True, False, None),
+            "deadline_no_isolation": (None, False, True, False, None),
+            "deadline_no_loaded": (None, True, False, False, None),
+            "natural_crash": (-signal.SIGSEGV, True, True, False, None),
+            "nonzero_exit": (5, True, True, False, None),
+            "cancelled": (None, True, True, True, None),
+            "uncertain_reaping": (None, True, True, False, None),
+            "failed_restoration": (None, True, True, False, None),
+            "malformed_observation": (None, True, True, False, "{bad"),
+            "identity_inconsistent_observation": (None, True, True, False, bad_id),
+        }
+        positive = {"deadline_sigterm", "deadline_exit0", "deadline_owner_sigkill", "clean_exit0"}
+        for mode in ("gl", "gl-live"):
+            for name, (poll_rc, placed, loaded, is_cancel, obs_body) in cases.items():
+                with self.subTest(mode=mode, scenario=name):
+                    scratch = support.scratch(self, prefix=f"gl-inc-{mode}-{name}-").resolve()
+                    exe, lib, place, iso, target, out, _settings, prepared, request = (
+                        support.mock_process_fixture(scratch, library_name="libcapture.dylib", blobs=True))
+                    cand = None
+                    prepared.update(format=1, selection={"start_clear": 1, "caller_rva": 0x15ea552})
+                    if mode == "gl-live":
+                        cand = scratch / "libeu4-gl-live.dylib"
+                        cand.write_bytes(b"candidate-gl")
+                        prepared.update(mode="gl-live", observer=prepared["library"], site="clear",
+                                        library={"path": str(cand), "sha256": sha256_file(cand)})
+                    (out / "request.json").write_text(json.dumps(prepared))
+                    clock = [0.0]
+                    base_run = support.fake_process_run(lib, place, iso, placed=placed, loaded=loaded)
+                    fake_run = lambda cmd, **kw: (
+                        (res := base_run(cmd, **kw)),
+                        setattr(res, "stdout", res.stdout + (
+                            f"n{cand}\n" if cmd[0] == "/usr/sbin/lsof" and cand and loaded else "")),
+                        res)[2]
+                    fake_kill = lambda p, s: None if (name == "deadline_owner_sigkill" and s == signal.SIGTERM) else support.fake_signal(p, s)
+                    spawn = lambda *a, **k: support.FakeGame(
+                        42424,
+                        on_poll=lambda g: poll_rc if (poll_rc is not None and g.polls >= 2) else g.code,
+                        on_init=(lambda: (out / "observation.json").write_text(obs_body)) if obs_body else None)
+                    with (mock.patch.object(original_process, "TARGET", target),
+                          mock.patch.object(original_process.os, "kill", side_effect=fake_kill),
+                          mock.patch.object(original_process.subprocess, "Popen", side_effect=spawn),
+                          mock.patch.object(original_process.process, "run", side_effect=fake_run),
+                          mock.patch.object(original_process.time, "monotonic", side_effect=lambda: clock[0]),
+                          mock.patch.object(original_process.time, "sleep", side_effect=lambda _s=None: clock.__setitem__(0, clock[0] + 10.0))):
+                        receipt = original_process.run_capture(
+                            request, out, executable=exe, library=lib, candidate=cand, duration=30,
+                            lease_fds=(1,), cancelled=(lambda: True) if is_cancel else None)
+                    if name == "uncertain_reaping":
+                        receipt["cleanup"]["reaped"] = False
+                        (out / "launch-receipt.json").write_text(json.dumps(receipt))
+                    restored = name != "failed_restoration"
+                    (out / "display-restoration.json").write_text(json.dumps(
+                        {"restored": restored, "primary": {"restored": restored}, "cancelled": False}))
+                    verdict = capture.verify(out)
+                    self.assertFalse(verdict["ok"], verdict)
+                    if name in positive:
+                        expected = "exited" if name in ("clean_exit0", "deadline_exit0") else "deadline"
+                        self.assertEqual((receipt["failure"], receipt["stopping_reason"], receipt["ok"]),
+                                         (None, expected, False), receipt)
+                        self.assertEqual((verdict["operational"]["ok"], verdict["operational"]["settled"],
+                                          verdict["scientific"]["status"]), (True, True, "incomplete"), verdict)
+                        self.assertTrue(any("boundary was not reached" in p for p in verdict["scientific"]["problems"]))
+                    else:
+                        self.assertFalse(any("boundary was not reached" in p for p in verdict["scientific"]["problems"]))
+                        if name == "malformed_observation":
+                            self.assertEqual(verdict["scientific"]["status"], "missing", verdict)
+                            self.assertTrue(any("unreadable" in p for p in verdict["scientific"]["problems"]))
+                        else:
+                            self.assertFalse(verdict["operational"]["ok"], verdict)
+                        if name in ("deadline_no_isolation", "deadline_no_loaded"):
+                            self.assertIn("did not finalize", receipt["failure"] or "")
+                        elif name == "cancelled":
+                            self.assertEqual(receipt["failure"], "capture cancelled")
+                        elif name == "failed_restoration":
+                            self.assertFalse(verdict["operational"]["settled"], verdict)
+
 
 class CaptureRoleRoutingTests(unittest.TestCase):
     """O/G/M capture routing, activation, snapshots and operator identities."""
