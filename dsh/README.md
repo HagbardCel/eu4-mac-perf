@@ -210,16 +210,23 @@ registration table in `renderer/live/eu4_gl_live.cpp` (select with
 symbol and update its existing row in `renderer/live/eu4_metal_live.mm`, rebuild
 the admitted candidate libraries, and use `eu4_capture` (`gl-live`) or
 `eu4_trace` (`gl-live`/`metal-live`) with the explicit site, function, exact
-entry RVA and replacement symbol. For comparison, add one function-specific
-entry to `LIVE_CONTRACTS` in `validation/function_compare.py` reusing the shared
-live-pair provenance, identity, invocation and effect comparison helpers; do
-not add a second observer, comparator, emulator or function registry. The
-review-corrected extension demonstration added `_GfxCreateBlendState`
-(`0x15e9d11`) by reusing `gfx_create_blend_state` and the generic create-state
-comparator: authentic O, G and M traces were observed, and the dedicated
-`eu4_live_compare` CLI returned `exact` for O/G, G/M and O/M (with padding byte
-`0x03` explicitly excluded). A synthetic comparison fixture alone does not
-establish authentic execution.
+entry RVA and replacement symbol. For comparison, add one `LiveContract`
+record to `LIVE_CONTRACTS` in `validation/function_compare.py`: declare its normalizer over the shared
+`Invocation`/`RegionPair` access, its required semantic evaluator, its CPU
+effects, any contract-declared `diagnose_inputs` and any supplemental
+`gpu_effect`. Reuse the shared pointer-role, preservation,
+snapshot, identity, field-comparison and result helpers; do not add another
+observer, comparator, parser, emulator or function registry. Add the
+independently authored positive and material-negative fixtures with the shared
+`make_live_state`, `memory_region` and `patch_memory` helpers in
+`tests/test_trace.py`; preserve distinct scientific controls and explicit
+`failed_effects` where the contract establishes them. The consolidated
+`_GfxCreateDepthStencilState`/`_GfxCreateBlendState` creation records and the
+`_GfxSetDepthStencilState` snapshot record show the two ordinary extension
+patterns (shared create-state evaluator; small setter callback plus shared
+snapshot semantics). An authentic O/G/M trace and the dedicated
+`eu4_live_compare` CLI establish the observed result; a synthetic fixture alone
+does not establish authentic execution.
 
 ### Canonical live-enabled session
 
@@ -459,7 +466,7 @@ experiment is:
 ```
 
 The `_GfxSetPrimitiveType` trace selectors omit inputs required by the
-`_GfxSetVertexBuffers` comparator in `validation/function_compare.py`; use the
+`_GfxSetVertexBuffers` contract in `validation/function_compare.py`; use the
 complete O/G vertex-binding selectors above for function comparison. Exit-only
 memory is selected with `name@exit=source:offset:size[:indirect]`; other memory
 selectors capture both entry and exit.

@@ -600,6 +600,7 @@ struct Transaction {
     NSMutableDictionary *images = [NSMutableDictionary dictionary];
     int directory = -1;
     const void *context;
+    CGLShareGroupObj share_group = NULL;
     uint64_t thread = 0;
     uint64_t start_ms;
     bool forwarding = false;
@@ -619,6 +620,7 @@ static void start(Transaction &tx, void *caller) {
     tx.start_ms = monotonic_ms();
     tx.acquisition.byte_limit = g_config.max_bytes;
     tx.context = CGLGetCurrentContext();
+    tx.share_group = tx.context ? CGLGetShareGroup((CGLContextObj)tx.context) : NULL;
     pthread_threadid_np(NULL, &tx.thread);
     tx.directory = open(g_config.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     NSData *request = tx.directory < 0 ? nil : read_relative(tx.directory, @"request.json");
@@ -1025,26 +1027,52 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
 }
 
 static bool reanchor_empty_transaction(Transaction &tx, CGLContextObj current,
-                                       uint64_t thread, NSOpenGLContext *cocoa) {
-    if (!g_config.frames || tx.failure || tx.forwarding || !current ||
-        tx.submissions.count != 0 || tx.frames != 0 || current == tx.context) {
+                                       uint64_t thread) {
+    if (!g_config.frames || tx.failure || tx.forwarding || !current || tx.frames != 0 ||
+        current == tx.context)
         return false;
-    }
+    if (tx.acquisition.operations.count != 0 || tx.artifacts.count != 0)
+        return false;
+    const NSUInteger dropped = tx.submissions.count;
+    const bool empty = dropped == 0 && tx.lifecycle.count == 0 && !tx.drawable_needs_clear;
+    if (!empty && !g_config.startup)
+        return false;
+    const CGLShareGroupObj new_share = CGLGetShareGroup(current);
+    if (tx.share_group == NULL || new_share == NULL || tx.share_group == new_share)
+        return false;
     tx.context = current;
+    tx.share_group = new_share;
     tx.thread = thread;
-    [tx.lifecycle removeAllObjects];
-    [tx.acquisition.generations removeAllObjects];
-    [tx.acquisition.cpu_texture_writes removeAllObjects];
-    [tx.acquisition.opaque_texture_writes removeAllObjects];
+    if (dropped != 0) {
+        [tx.submissions removeAllObjects];
+        NSUInteger prior = [tx.report[@"skipped_startup_probe_submissions"] unsignedIntegerValue];
+        tx.report[@"skipped_startup_probe_submissions"] = @(prior + dropped);
+    }
+    tx.unrepresented = nil;
+    tx.projection_valid = true;
     tx.metadata_bytes = 0;
+    [tx.lifecycle removeAllObjects];
+    [tx.observations removeAllObjects];
+    [tx.images removeAllObjects];
+    tx.acquisition = Eu4GlAcquisition();
+    tx.acquisition.byte_limit = g_config.max_bytes;
+    if (!empty) {
+        tx.drawable_needs_clear = true;
+        tx.report[@"skipped_startup_drawable_invalidated"] = @YES;
+    }
+    [tx.report removeObjectForKey:@"context"];
+    [tx.report removeObjectForKey:@"context_class"];
+    if (NSThread.isMainThread) {
+        NSOpenGLContext *cocoa = [NSOpenGLContext currentContext];
+        if (cocoa && cocoa.CGLContextObj == current)
+            tx.report[@"context_class"] = NSStringFromClass(cocoa.class);
+    }
     tx.report[@"thread"] = @(tx.thread);
-    if (cocoa) tx.report[@"context_class"] = NSStringFromClass(cocoa.class);
     tx.report[@"activated_context"] = [NSString stringWithFormat:@"%p", tx.context];
     NSUInteger skipped = [tx.report[@"skipped_startup_contexts"] unsignedIntegerValue];
     tx.report[@"skipped_startup_contexts"] = @(skipped + 1);
     return true;
 }
-
 static void observe_activation(NSOpenGLContext *context, SEL selector) {
     g_current(context, selector);
     CGLContextObj current = CGLGetCurrentContext();
@@ -1063,7 +1091,7 @@ static void observe_activation(NSOpenGLContext *context, SEL selector) {
         } else if (tx) {
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
-            @autoreleasepool { reanchor_empty_transaction(*tx, current, thread, context); }
+            @autoreleasepool { reanchor_empty_transaction(*tx, current, thread); }
         }
     }
     pthread_mutex_unlock(&g_transaction_lock);
@@ -1169,11 +1197,12 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         uint64_t thread = 0;
         pthread_threadid_np(NULL, &thread);
         CGLContextObj current = CGLGetCurrentContext();
-        reanchor_empty_transaction(tx, current, thread, nil);
+        reanchor_empty_transaction(tx, current, thread);
         if (thread != tx.thread || current != tx.context) {
             if (!tx.failure) {
                 tx.status = @"incomplete";
                 tx.failure = @"context_or_thread_changed";
+                if (!tx.forwarding) close_transaction();
             }
             pthread_mutex_unlock(&g_transaction_lock);
             g_recursing = 0;
@@ -1491,13 +1520,16 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
             CGLContextObj current = CGLGetCurrentContext();
-            reanchor_empty_transaction(tx, current, thread, nil);
+            reanchor_empty_transaction(tx, current, thread);
             if (thread != tx.thread || current != tx.context) {
                 tx.status = @"incomplete";
                 tx.failure = @"resource_context_or_thread_changed";
                 tx.report[@"resource_conflict"] = @{@"thread": @(thread),
-                    @"context": [NSString stringWithFormat:@"%p", current], @"kind": kind,
-                    @"name": @(name), @"action": action};
+                    @"context": [NSString stringWithFormat:@"%p", current],
+                    @"previous_context": [NSString stringWithFormat:@"%p", tx.context],
+                    @"share_group_distinct": @(tx.share_group && current &&
+                        tx.share_group != CGLGetShareGroup(current)),
+                    @"kind": kind, @"name": @(name), @"action": action};
             } else {
                 if ([kind isEqual:@"texture"] && ![action isEqual:@"delete"] &&
                     eu4_gl_target_texture(&tx.acquisition, name)) {

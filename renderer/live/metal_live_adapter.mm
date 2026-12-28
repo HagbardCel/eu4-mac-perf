@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "adapter_metal_common.h"
+#include "../draw_semantics.h"
 #include "metal/shader_translate.h"
 #include "engine/gfx_draw.hpp"
 #include "process_identity.h"
@@ -122,6 +123,7 @@ struct MetalWorkloadCapture : Eu4CanonicalCapture {
     NSMutableArray *buffer_ids = [NSMutableArray array];
     NSMutableArray *texture_ids = [NSMutableArray array];
     NSMutableArray *observations = [NSMutableArray array];
+    NSString *deferred_problem = nil;
 };
 
 struct Eu4LiveMetalAdapter;
@@ -211,7 +213,31 @@ bool reserve_record(std::vector<Record> &records) noexcept {
     }
 }
 
+bool direct_single_clear_pending(const Eu4LiveMetalAdapter *a) {
+    return a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+           a->capture.direct_clear &&
+           (!a->capture.direct_has_submissions || a->capture.direct_submissions == 1) &&
+           !a->direct_active && !a->direct_completed;
+}
+
 void capture_problem(Eu4LiveMetalAdapter *a, NSString *problem) {
+    // Defer pre-window overflow inside the single journal error owner so a
+    // full-color single clear can project its minimal workload; partial,
+    // masked, and multi-submission captures still fail closed.
+    if (a->journal && direct_single_clear_pending(a) &&
+        ([problem isEqual:@"byte_limit"] ||
+         [problem isEqual:@"predecessor operation limit"])) {
+        auto &j = *a->journal;
+        if (!j.deferred_problem) {
+            j.deferred_problem = problem;
+            [j.payloads removeAllObjects];
+            [j.resources removeAllObjects];
+            [j.operations removeAllObjects];
+            j.bytes = 0;
+        }
+        j.projection_error = nil;
+        return;
+    }
     if (a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
         !a->direct_completed) {
         a->report.direct_failed = true;
@@ -283,6 +309,8 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         return;
     }
     NSString *name = numbered(@"texture", index);
+    [j.texture_ids addObject:name];
+    if (j.deferred_problem != nil) return;
     NSMutableArray *levels = [NSMutableArray array];
     for (size_t i = 0; i < texture.level_count; ++i) {
         const auto &level = texture.levels[i];
@@ -320,7 +348,6 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         }
         [levels addObject:record];
     }
-    [j.texture_ids addObject:name];
     [j.textures addObject:@{@"id": name, @"target": @(texture.target),
         @"base_level": @(texture.base_level), @"max_level": @(texture.max_level), @"levels": levels}];
 }
@@ -329,9 +356,16 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
                      const Eu4MetalProgram *program_meta) {
     if (!a->journal) return;
     auto &j = *a->journal;
+    if (index != j.programs.count) {
+        capture_problem(a, @"program identity is outside the capture");
+        return;
+    }
+    NSString *program_id = numbered(@"program", index);
+    [j.programs addObject:@{@"id": program_id}];
+    if (j.deferred_problem != nil) return;
     NSString *vertex = capture_payload(j, numbered(@"vertex", index), source.vertex);
     NSString *fragment = capture_payload(j, numbered(@"fragment", index), source.fragment);
-    if (!vertex || !fragment || index != j.programs.count) {
+    if (!vertex || !fragment) {
         capture_problem(a, j.projection_error ?: @"program identity is outside the capture");
         return;
     }
@@ -354,15 +388,15 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
         [samplers addObject:@{@"name": text(sampler.name), @"unit": @(unit),
                               @"flip_v": @(sampler.flip_v ? YES : NO)}];
     }
-    [j.programs addObject:@{@"id": numbered(@"program", index),
+    j.programs[(NSUInteger)index] = @{@"id": program_id,
         @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment},
-        @"translation": @{@"attributes": attributes, @"samplers": samplers}}];
+        @"translation": @{@"attributes": attributes, @"samplers": samplers}};
 }
-
 void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
                        const Eu4MetalProgram *resolved) {
     if (!a->journal) return;
     auto &j = *a->journal;
+    if (j.deferred_problem != nil) return;
     const uint32_t operation_limit =
         a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT
             ? 100000u : a->capture.workload_operations;
@@ -1201,9 +1235,12 @@ Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
     if (adapter->journal) {
         auto &j = *adapter->journal;
         NSString *id_ = numbered(@"buffer", index);
-        if (index != j.buffer_ids.count || !capture_payload(j, id_, payload))
+        if (index != j.buffer_ids.count)
+            capture_problem(adapter, @"buffer allocation is outside the capture");
+        else if (j.deferred_problem == nil && !capture_payload(j, id_, payload))
             capture_problem(adapter, j.projection_error ?: @"buffer allocation is outside the capture");
-        else [j.buffer_ids addObject:id_];
+        if (adapter->journal && index == adapter->journal->buffer_ids.count)
+            [adapter->journal->buffer_ids addObject:id_];
     }
     *out_index = index;
     return EU4_OK;
@@ -1862,7 +1899,8 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
                                "direct observation has no retained workload journal");
     }
     auto &journal = *adapter->journal;
-    if (journal.operations.count == 0) {
+    if (journal.operations.count == 0 &&
+        !(op.kind == EU4_OP_CLEAR && journal.deferred_problem != nil)) {
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                "direct observation has no submitted operation");
     }
@@ -1938,17 +1976,24 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
     }
     const bool default_clear = op.kind == EU4_OP_CLEAR &&
         target == adapter->default_target;
+    Eu4Target target_definition = {};
+    bool target_present = (NSUInteger)target < journal.targets.count;
+    if (target_present) {
+        NSDictionary *description = journal.targets[(NSUInteger)target];
+        target_definition.width = [description[@"width"] unsignedIntValue];
+        target_definition.height = [description[@"height"] unsignedIntValue];
+        target_definition.depth_bits = [description[@"depth_bits"] unsignedIntValue];
+        target_definition.stencil_bits = [description[@"stencil_bits"] unsignedIntValue];
+        NSArray *color_bits = description[@"color_bits"];
+        for (NSUInteger i = 0; i < 4 && i < color_bits.count; i++)
+            target_definition.color_bits[i] = [color_bits[i] unsignedIntValue];
+    }
     const bool full_color_clear = op.kind == EU4_OP_CLEAR &&
         adapter->direct_window_count == 1 && op.value.clear.state.gl_captured &&
-        (op.value.clear.mask & EU4_CLEAR_COLOR) != 0 &&
-        op.value.clear.state.color_mask[0] && op.value.clear.state.color_mask[1] &&
-        op.value.clear.state.color_mask[2] && op.value.clear.state.color_mask[3] &&
-        (!op.value.clear.state.scissor ||
-         (op.value.clear.state.scissor_box[0] <= 0 &&
-          op.value.clear.state.scissor_box[1] <= 0 &&
-          op.value.clear.state.scissor_box[0] + op.value.clear.state.scissor_box[2] >= (int32_t)width &&
-          op.value.clear.state.scissor_box[1] + op.value.clear.state.scissor_box[3] >= (int32_t)height));
-    if (full_color_clear && (NSUInteger)target < journal.targets.count) {
+        target_present &&
+        (eu4_gfx_effective_clear_aspects(&target_definition,
+                                         &op.value.clear) & EU4_ASPECT_COLOR) != 0;
+    if (full_color_clear) {
         NSDictionary *selected = journal.targets[(NSUInteger)target];
         NSMutableDictionary *minimal = [selected mutableCopy];
         minimal[@"id"] = @"target-0";
@@ -1976,8 +2021,15 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
         [journal.payloads removeAllObjects];
         [journal.operations setArray:@[canonical_clear(op.value.clear, @"target-0")]];
         journal.bytes = 0;
+        journal.deferred_problem = nil;
         adapter->direct_window_start = 0;
         target = output_target = 0;
+    }
+    if (journal.deferred_problem != nil) {
+        NSString *problem = journal.deferred_problem;
+        capture_problem(adapter, problem);
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               problem.UTF8String);
     }
     if (!eu4_retained_bytes_fit(adapter->capture.max_bytes,
                                 adapter->captured_bytes + bytes, journal.bytes)) {
@@ -2059,7 +2111,7 @@ Eu4Status direct_record_submission(Eu4LiveMetalAdapter *adapter,
         adapter->direct_active = true;
         adapter->direct_window_count = 1;
         adapter->direct_window_caller = caller_rva;
-        adapter->direct_window_start = adapter->journal
+        adapter->direct_window_start = (adapter->journal && adapter->journal->operations.count > 0)
             ? (uint32_t)(adapter->journal->operations.count - 1) : 0;
     } else if (submission) {
         adapter->direct_window_count++;

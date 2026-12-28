@@ -393,6 +393,54 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((failed["status"], failed["reason"], failed["frame_count"]),
                          ("incomplete", "presentation_continuity_unestablished", 1))
 
+        # A non-empty startup probe in a distinct CGL share group reanchors
+        # only after invalidating the drawable; shared-share-group probes fail
+        # closed and a missing defining clear remains unsupported.
+        probe_glend = self.prepare(frames=1, startup=1, max_operations=8)
+        self.render(control="startup-msaa", environment={
+            **capture.runtime_environment(probe_glend), "EU4_TEST_STARTUP_PROBE": "glend"})
+        reanchored = self.report(probe_glend)
+        self.assertEqual((reanchored["status"], reanchored["projection"], reanchored["frame_count"]),
+                         ("complete", "complete", 1))
+        self.assertEqual(reanchored.get("skipped_startup_contexts"), 1)
+        self.assertEqual(reanchored.get("skipped_startup_probe_submissions"), 1)
+        self.assertTrue(reanchored.get("skipped_startup_drawable_invalidated"))
+        self.assertTrue(capture.verify(probe_glend)["ok"])
+
+        for mode, expected_status, expected_reason in (
+            ("shared-glend", "incomplete", "context_or_thread_changed"),
+            ("noclear-glend", "unsupported", "drawable_continuity_unrepresented"),
+        ):
+            with self.subTest(probe_mode=mode):
+                probe_bad = self.prepare(frames=1, startup=1, max_operations=8)
+                self.render(control="startup-msaa", environment={
+                    **capture.runtime_environment(probe_bad), "EU4_TEST_STARTUP_PROBE": mode})
+                rejected = self.report(probe_bad)
+                self.assertEqual(rejected["status"], expected_status, rejected)
+                self.assertIn(expected_reason, rejected["reason"], rejected)
+                self.assertFalse(capture.verify(probe_bad)["ok"])
+
+    def test_startup_resource_failure_discards_partial_canonical_state(self):
+        def acquire(probe=None):
+            directory = self.prepare(frames=1, startup=1, max_operations=8)
+            environment = capture.runtime_environment(directory)
+            if probe is not None:
+                environment = {**environment, "EU4_TEST_STARTUP_PROBE": probe}
+            self.render(control="startup-msaa", environment=environment)
+            return directory
+
+        baseline = acquire()
+        failed = acquire("resource-fail")
+        report = self.report(failed)
+        self.assertEqual((report["status"], report["projection"], report["frame_count"]),
+                         ("complete", "complete", 1))
+        self.assertEqual(report.get("skipped_startup_contexts"), 1)
+        self.assertEqual(report.get("skipped_startup_probe_submissions"), 1)
+        self.assertTrue(report.get("skipped_startup_drawable_invalidated"))
+        self.assertTrue(capture.verify(failed)["ok"])
+        self.assertEqual(json.loads((failed / "workload.json").read_text()),
+                         json.loads((baseline / "workload.json").read_text()))
+
     def test_native_unselected_startup_swap_retains_both_requested_engine_frames(self):
         binary = support.direct(self, "x86_64")
         observer = support.capture_library(self)
@@ -1993,6 +2041,58 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual([operation["kind"] for operation in workload["operations"]],
                          ["clear"])
         self.assertEqual(workload["resources"], [])
+
+        # Full-color single clears project a minimal replayable workload across
+        # buffer, texture, target-after-overflow, and predecessor-op overflows;
+        # partial, masked, and multi-submission requests must still fail closed.
+        cases = (
+            ("full-buffer-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_HISTORY_BYTES": "4000"}, None),
+            ("full-texture-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_TEXTURE_BYTES": "4000"}, None),
+            ("full-program-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_PROGRAM_BYTES": "4000"}, None),
+            ("target-after-overflow", "D,C", 1, None,
+             {"EU4_TEST_METAL_TEXTURE_BYTES": "4000", "EU4_TEST_METAL_CLEAR_TARGET_AFTER_OVERFLOW": "1"}, None),
+            ("predecessor-op-limit", "C", 1, None, {"EU4_TEST_METAL_HISTORY_FRAMES": "100000"}, None),
+            ("partial-clear-over-budget", "L,D,S", 1, 0x1234, {"EU4_TEST_METAL_HISTORY_BYTES": "4000"}, "byte_limit"),
+            ("masked-clear-over-budget", "L,D,M", 1, 0x1234, {"EU4_TEST_METAL_HISTORY_BYTES": "4000"}, "byte_limit"),
+            ("multi-submission-over-budget", "D,C,D", 2, None, {"EU4_TEST_METAL_HISTORY_BYTES": "4000"}, "byte_limit"),
+        )
+        for label, seq, subs, caller_sel, extra_env, err_text in cases:
+            with self.subTest(case=label):
+                out = support.scratch(self, prefix=f"metal-direct-{label}-")
+                kw = {"caller_rva": caller_sel} if caller_sel is not None else {}
+                req = capture.prepare(out, executable=native, library=native, metal=True,
+                                      start_clear=1, submissions=subs, max_bytes=2340, **kw)
+                cfg = out / "metal-live-config.json"
+                cfg.write_text(json.dumps(
+                    original_process._metal_live_config(out / "milestone-report.json", req)))
+                res = subprocess.run(
+                    [str(native)], capture_output=True, text=True, timeout=60,
+                    env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(cfg),
+                             EU4_TEST_METAL_SEQUENCE=seq, EU4_TEST_METAL_CALLER="0x1234",
+                             **extra_env))
+                if err_text is not None:
+                    if res.returncode != 0:
+                        self.assertIn(err_text, res.stderr)
+                    else:
+                        rep = json.loads((out / "milestone-report.json").read_text())
+                        self.assertTrue(rep.get("direct_failed"), rep)
+                        self.assertEqual(rep.get("workload_problem"), err_text, rep)
+                    self.assertFalse((out / "workload.json").exists())
+                    self.assertFalse((out / "observations.json").exists())
+                    self.assertEqual(list(out.glob("observed-*.bgra")), [])
+                    continue
+                self.assertEqual(res.returncode, 0, res.stderr)
+                rep = json.loads((out / "milestone-report.json").read_text())
+                self.assertFalse(rep.get("direct_failed"), rep)
+                workload = json.loads((out / "workload.json").read_text())
+                self.assertEqual([op["kind"] for op in workload["operations"]], ["clear"])
+                self.assertEqual(workload["resources"], [])
+                obs = json.loads((out / "observations.json").read_text())
+                for backend in ("gl", "metal"):
+                    replayed, _, _ = support.replay_run(self, backend, out, observations=[(0, 0)])
+                    actual = json.loads((replayed / "observations.json").read_text())
+                    diff = compare_observations(obs, actual, reference_dir=out, candidate_dir=replayed)
+                    self.assertTrue(diff["exact"], (label, backend, diff))
 
     def test_metal_direct_rejects_non_array_uniform_padding(self):
         host_binary = support.build("x86_64") / "eu4-live-host"

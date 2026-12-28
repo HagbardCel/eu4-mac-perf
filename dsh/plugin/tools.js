@@ -401,7 +401,7 @@ export const DEFINITIONS = [
       + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
       + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
       + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. '
-      + 'For metal-live direct/selected captures past startup texture uploads, pass max_bytes: 2147483648. '
+      + 'For multi-submission or partial-clear metal-live captures past startup uploads, pass max_bytes: 2147483648 if needed. '
       + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },

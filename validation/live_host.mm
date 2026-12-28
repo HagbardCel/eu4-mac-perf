@@ -3759,7 +3759,8 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
         return fail(4);
     eu4_live_metal_set_backbuffer_size(adapter, backbuffer_width, backbuffer_height);
     uint32_t target = EU4_NO_TARGET;
-    if (std::getenv("EU4_TEST_METAL_CLEAR_TARGET") != nullptr) {
+    if (std::getenv("EU4_TEST_METAL_CLEAR_TARGET") != nullptr &&
+        std::getenv("EU4_TEST_METAL_CLEAR_TARGET_AFTER_OVERFLOW") == nullptr) {
         uint8_t target_header[0x44] = {};
         uint32_t target_texture = EU4_NO_TEXTURE_INDEX;
         if (eu4_live_metal_create_render_target_texture(
@@ -3780,6 +3781,14 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
           "void main() { gl_FragColor = UNIFORM0; }\n"
         : "#version 120\nuniform vec4 UNIFORM0[6];\n"
           "void main() { gl_FragColor = UNIFORM0[0] + UNIFORM0[5]; }\n";
+    const uint64_t program_bytes = fixture_env_hex("EU4_TEST_METAL_PROGRAM_BYTES", 0);
+    if (program_bytes > (1u << 20)) return fail(12);
+    std::string vertex_text = vertex_source;
+    std::string fragment_text = fragment_source;
+    if (program_bytes > vertex_text.size())
+        vertex_text.append(program_bytes - vertex_text.size(), ' ');
+    if (program_bytes > fragment_text.size())
+        fragment_text.append(program_bytes - fragment_text.size(), ' ');
     Eu4ShaderAttributeInput attr_in = {};
     std::snprintf(attr_in.name, sizeof attr_in.name, "in_POSITION");
     attr_in.components = 2;
@@ -3789,10 +3798,10 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     if (eu4_live_metal_reserve_shader(adapter, &sh_slot, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_publish_shader(adapter, sh_slot, shader_header, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_add_stage(adapter, shader_header, true,
-            reinterpret_cast<const uint8_t *>(vertex_source), std::strlen(vertex_source),
+            reinterpret_cast<const uint8_t *>(vertex_text.data()), vertex_text.size(),
             digest, sizeof digest, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_add_stage(adapter, shader_header, false,
-            reinterpret_cast<const uint8_t *>(fragment_source), std::strlen(fragment_source),
+            reinterpret_cast<const uint8_t *>(fragment_text.data()), fragment_text.size(),
             digest, sizeof digest, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_translate_link(adapter, shader_header, &attr_in, 1,
             &program, reason, sizeof reason) != EU4_OK)
@@ -3805,7 +3814,15 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     const float vertices[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
     const uint16_t indices[3] = {0, 1, 2};
     const uint64_t history_bytes = fixture_env_hex("EU4_TEST_METAL_HISTORY_BYTES", 0);
-    if (history_bytes > (1u << 20)) return fail(12);
+    const uint64_t texture_bytes = fixture_env_hex("EU4_TEST_METAL_TEXTURE_BYTES", 0);
+    const uint64_t history_frames = fixture_env_hex("EU4_TEST_METAL_HISTORY_FRAMES", 0);
+    const bool target_after_overflow = std::getenv("EU4_TEST_METAL_CLEAR_TARGET_AFTER_OVERFLOW") != nullptr;
+    if (history_bytes > (1u << 20) || texture_bytes > (1u << 20) || history_frames > 100005)
+        return fail(12);
+    if (target_after_overflow) {
+        if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK)
+            return fail(4);
+    }
     std::vector<uint8_t> vertex_payload(sizeof vertices + history_bytes, 0);
     std::memcpy(vertex_payload.data(), vertices, sizeof vertices);
     uint8_t vertex_header[12] = {}, index_header[12] = {};
@@ -3817,6 +3834,34 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
             Eu4Bytes{reinterpret_cast<const uint8_t *>(indices), sizeof indices}, true,
             &index_index, reason, sizeof reason) != EU4_OK)
         return fail(6);
+    if (texture_bytes > 0) {
+        const uint32_t tex_w = static_cast<uint32_t>((texture_bytes + 3u) / 4u);
+        std::vector<uint8_t> tex_pixels(static_cast<size_t>(tex_w) * 4u, 0x5au);
+        Eu4TextureLevel tex_level = {};
+        tex_level.width = tex_w;
+        tex_level.height = 1;
+        tex_level.internal_format = 0x8058u;
+        tex_level.layout = EU4_LAYOUT_BGRA8;
+        tex_level.row_stride = tex_w * 4u;
+        tex_level.data = {tex_pixels.data(), tex_pixels.size()};
+        Eu4Texture big_tex = {};
+        big_tex.target = 0x0de1u;
+        big_tex.levels = &tex_level;
+        big_tex.level_count = 1;
+        uint8_t big_tex_header[0x44] = {};
+        uint32_t big_tex_index = EU4_NO_TEXTURE_INDEX;
+        if (eu4_live_metal_create_texture(adapter, big_tex_header, &big_tex, false,
+                                          &big_tex_index, reason, sizeof reason) != EU4_OK)
+            return fail(6);
+    }
+    if (target_after_overflow) {
+        uint8_t target_header[0x44] = {};
+        uint32_t target_texture = EU4_NO_TEXTURE_INDEX;
+        if (eu4_live_metal_create_render_target_texture(
+                adapter, target_header, backbuffer_width, backbuffer_height,
+                0x8058u, 0, &target_texture, &target, reason, sizeof reason) != EU4_OK)
+            return fail(4);
+    }
     Eu4Attribute attribute = {};
     attribute.location = 0;
     std::snprintf(attribute.name, sizeof attribute.name, "in_POSITION");
@@ -3896,12 +3941,31 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
                 adapter, &seed, seed_caller, nullptr, reason, sizeof reason) != EU4_OK)
             return fail(10);
     }
+    if (history_frames > 0) {
+        Eu4Operation frame_op = {};
+        frame_op.kind = EU4_OP_FRAME;
+        for (uint64_t i = 0; i < history_frames; ++i) {
+            if (eu4_live_metal_submit_op_at_program(
+                    adapter, &frame_op, caller, nullptr, reason, sizeof reason) != EU4_OK)
+                return fail(10);
+        }
+    }
     for (const char *cursor = sequence ? sequence : ""; *cursor; ++cursor) {
         const char op = *cursor;
         Eu4Status status = EU4_OK;
-        if (op == 'C' || op == 'L') {
+        if (op == 'C' || op == 'L' || op == 'S' || op == 'M') {
+            Eu4Operation selected_clear = clear;
+            if (op == 'S') {
+                selected_clear.value.clear.state.scissor = true;
+                selected_clear.value.clear.state.scissor_box[0] = 0;
+                selected_clear.value.clear.state.scissor_box[1] = 0;
+                selected_clear.value.clear.state.scissor_box[2] = 1;
+                selected_clear.value.clear.state.scissor_box[3] = 1;
+            } else if (op == 'M') {
+                selected_clear.value.clear.state.color_mask[1] = 0;
+            }
             status = eu4_live_metal_submit_op_at_program(
-                adapter, &clear, op == 'L' && caller != 1 ? 1 : caller, nullptr,
+                adapter, &selected_clear, op == 'L' && caller != 1 ? 1 : caller, nullptr,
                 reason, sizeof reason);
         } else if (op == 'D' || op == 'I') {
             draw.value.draw.draw.indexed = op == 'I';

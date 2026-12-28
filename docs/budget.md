@@ -10,12 +10,12 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The prior approved PR #381 ceiling before review fixes
-was **71,014 LOC** (+124 over PR #379's **70,890 LOC**). The review-corrected
-PR #381 working head measures **71,180 LOC** (+166 net from `c138c2a4`,
-primarily direct `_settle()` signal attribution and constrained `eu4_progress`
-`replace_effects` correction controls; within the active **71,181 LOC**
-ceiling with 1 LOC headroom).
+**Harness limits.** The operator-approved Window 13 PR 2 ceiling is **71,181
+LOC** (+167 over PR #381's earlier **71,014 LOC** ceiling, +291 over PR #379's
+**70,890 LOC**). The final PR #382 head carries corrected PR #381 (`74575700`,
+71,180 LOC, 1 below the ceiling), the reviewed PR #380 consolidation
+(`76c3dc41`, 70,401 LOC), and the capture changes (70,733 LOC, 448 below the
+ceiling). Every promoted revision is below the approved ceiling.
 Earlier approved increases remain: +289 LOC for PR #379 (70,601 → 70,890),
 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378
 including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
@@ -27,6 +27,145 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 13 stack capture and Metal remediation (PR #382, stacked on PR #380, 2026-12-28)
+
+`harness/window13-capture-fixes` is stacked on corrected PR #381
+(`74575700`); its history includes the reviewed PR #380 consolidation
+(`76c3dc41`) followed by the capture changes. The capture stage adds **+308
+net harness LOC** from `76c3dc41`; the final branch head also carries corrected
+PR #381's **+24 LOC** signal-attribution fix (**0** migration LOC, **0**
+temporary overlap):
+
+- **F1 / R3 / R4 — Startup context reanchor (`tools/capture/gl_interpose.mm`, `tests/direct_workload.mm`, `tests/test_capture.py`):** Reanchors only
+  across distinct CGL share groups and never after canonical operations or
+  retained artifacts. Truly empty transactions reanchor without a clear
+  requirement; non-empty discarded startup probes invalidate the drawable and
+  require a full defining clear or another supported full-extent transfer.
+  Removal of the NSView isolation mechanism makes the policy authoritative and
+  simpler. Permitted reanchoring resets the entire `Eu4GlAcquisition` object,
+  restores the configured byte limit, clears old context observation metadata
+  (`report["context"]` and `report["context_class"]`) and discards old
+  lifecycle/observation state while preserving request identity, timing and
+  skipped-context counters. The new resource-failure control creates partial
+  canonical resource state before the first operation and verifies that the
+  next permitted context produces exactly the baseline workload.
+- **F5 / R5 — Consolidated deferred Metal overflow and clear semantics (`renderer/live/metal_live_adapter.mm`, `validation/live_host.mm`, `tests/test_capture.py`, `dsh/plugin/tools.js`):** Consolidates deferred
+  `"byte_limit"` and `"predecessor operation limit"` handling in
+  `capture_problem()`, registers allocation identities once across deferred
+  payload serialization, reuses `eu4_gfx_effective_clear_aspects()` with the
+  captured target descriptor in the direct-clear path, and removes blanket
+  single-clear `max_bytes` guidance. Controls cover oversized buffer, texture
+  and program payloads, texture-backed targets allocated after overflow,
+  100,000 predecessor operations, partial/masked/multi-submission refusals and
+  exact GL/Metal replay of projected workloads.
+
+| Role / Responsibility | Added from `76c3dc41` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Positive share-group startup reset and context metadata (`tools/capture/gl_interpose.mm`) | 47 | 15 | +32 |
+| Harness — Consolidated overflow, shared clear semantics and single resource registration (`renderer/live/metal_live_adapter.mm`) | 70 | 18 | +52 |
+| Harness — Remove blanket single-clear `max_bytes` hint (`dsh/plugin/tools.js`) | 1 | 1 | 0 |
+| Harness — Startup reset and capture regression controls (`tests/direct_workload.mm`, `tests/test_capture.py`, `validation/live_host.mm`) | 237 | 13 | +224 |
+| **Total Harness (ΔH)** | **355** | **47** | **+308** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **70,733 LOC** (`H_t`; **+332** from `76c3dc41`, **−157** from
+redevelopment `2d68989d` `70,890`, **448** below the approved `71,181`
+ceiling, cumulative **+16,343** from B0 `54,390`; temporary overlap **0**),
+migration **14,356 LOC** (`M_t`, informational), total **85,089 LOC** (`C_t`).
+The capture-stage table is +355/-47 = +308 from `76c3dc41`; the final branch
+diff including the corrected PR #381 signal-attribution commit is +417/-85 =
++332.
+
+Authentic reacquisitions against the corrected builds:
+
+- **GL startup failure:** `dsh-capture-dwbdy1bz`, using the read-only pinned
+  capture library `window13-339a466f` (`31e1560e…`), completed with 3 skipped
+  startup contexts, 1 skipped startup probe submission, drawable invalidation,
+  and exact GL/Metal replay of the retained 1728×1117 frame (1,930,176 /
+  1,930,176 pixels). Pin: `/Users/fabian/eu4-science/operator/window13-339a466f/libeu4-gl-capture-31e1560e17a3d282f732e41d10d3143e51d6bd7f7fb20ddcb5e77e034465b071.dylib`.
+- **Metal direct-clear budget failure:** `dsh-metal-zmxeqhk9`, using candidate
+  library `1eb3f105…`, retained the single-clear workload without
+  `direct_failed`; GL and Metal replays both matched the retained 629×286
+  observation exactly (179,894 / 179,894 pixels).
+
+Verification (final stack): both Release architectures built; `eu4-live-host`
+reported **410/414 checks, 0 failures**; the full Python suite passed **367
+tests, 4 skipped** (GHIDRA/JAVA-dependent); DSH integration passed **32
+tests**; no obsolete comparator, fixture helper, compatibility layer or
+temporary characterization artifact remains.
+
+### Shared live function validation consolidation (PR #380, stacked on PR #381, 2026-12-28)
+
+`harness/shared-function-validation` is stacked directly on
+`harness/window13-remediation` (`03f0cd9e`, corrected PR #381) and consolidates
+all 25 live CPU contracts in `validation/function_compare.py` into shared
+`Invocation`/`RegionPair` observation access, shared semantic primitives
+(typed decoding, write sets, preservation, identity-word projection, field
+comparison, snapshot semantics, effective counts and shader layout), and one
+`LiveContract` registry with `compare_live()` as the common path and
+`compare_retained()` as the public entry point. CPU effects derive from
+contract declarations; the three supplemental GPU associations derive from the
+same registry while GPU evaluation, progress and pixel authorities remain
+separate. The obsolete `LIVE_EFFECTS`, per-function `compare_*` wrappers and
+duplicate fixtures were removed; contract declarations and comparison semantics
+remain in the digest-covered comparator file. The reviewed-effect bindings
+introduced by Window 13 PR 1 now derive from the contract registry in
+`dsh/run.py`, preserving the same effect names. No acquisition, evidence,
+progression, qualification, native host or validator behavior was changed;
+migration LOC are unchanged and temporary overlap is zero.
+
+Review corrections C1–C4 made the contract evaluator mandatory, removed the
+redundant registry `fields` declarations, inlined the single-use
+`require_register()` forwarding, removed the unused RVA from normalized
+metadata, reused `nonzero=True` for repeated register checks, added the
+correlated zero-handle control for `_GfxSetBlendState` alongside the valid
+null-RSI case, and reused `_comparison_result()` in evaluators whose result
+semantics already matched it.
+
+| Responsibility | Before | Added | Removed | Net |
+| --- | ---: | ---: | ---: | ---: |
+| Shared comparator infrastructure | 281 | 392 | 100 | +292 |
+| Individual function contracts | 2,761 | 1,491 | 2,210 | -719 |
+| Common testing fixtures | 0 | 73 | 0 | +73 |
+| Specific semantic regression tests | 2,918 | 1,455 | 1,858 | -403 |
+| Other maintained source | 65,196 | 3 | 1 | +2 |
+| **Total harness** | **71,156** | **3,414** | **4,169** | **-755** |
+| **Migration** | **14,356** | **0** | **0** | **0** |
+
+The census uses the [reproducible census](#reproducing-the-census) at
+`03f0cd9e` and the working tree: harness **70,401 LOC** (`H_t`; **-755**,
+**755** below the approved **71,181 LOC** ceiling; temporary overlap **0**),
+migration **14,356 LOC** unchanged (informational), total **84,757 LOC**
+(`C_t`). Gross additions/removals are responsibility-local line changes
+(relocated or reclassified lines count in both responsibilities); the raw
+changed-file diff is +3,615/-4,370. The measured reduction is 95 LOC less than
+the lower bound of the 850-1,400 range: retained function-specific normalizers
+and evaluators (including texture initialization, clear, rasterizer and
+render-target special transitions) remain in "Individual function contracts"
+(-719 net), the shared infrastructure adds +292 LOC, and all distinct semantic
+regression controls remain in the consolidated test section (-403 net). No
+semantic control, padding exclusion or `failed_effects` classification was
+removed to fit the estimate.
+
+Temporary characterization used the baseline comparator from `2d68989d`
+(`83ed8e6c…`; unchanged through PR #382) loaded outside the maintained source
+tree and the current contract fixtures. It exercised **84,161 cases** over all
+25 contracts and the three O/G, G/M and O/M directions, including byte-level
+entry/exit memory mutations on either side, register mutations, missing
+observations, inconsistent pointer identities, and correlated zero-register /
+zero-address controls. Dispositions agreed in all 84,161 cases (0 mismatches);
+54 same-disposition cases differed only in diagnostic wording, with identical
+excluded offsets and failed-effect classifications. The targeted correlated
+null-handle control agrees with the baseline as `incomplete` for both null and
+non-null RSI state shapes, while the valid null-RSI descriptor remains exact.
+The baseline file, characterization script and generated observations were not
+committed.
+
+Verification (working tree, 2026-12-28): `tests.test_trace` passes all 135
+comparator/fixture controls; the final stacked verification is recorded in
+PR #382 after restacking. No live EU4 session or qualification run was launched
+by this PR.
 
 ### Window 13 harness remediation PR #381 review fixes F2–F4 and R1–R2 (2026-12-28)
 

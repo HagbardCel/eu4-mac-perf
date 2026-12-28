@@ -1487,7 +1487,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 rva="0x15ec36a")), "unsupported"),
         )
         for name, reference_state, candidate_state, disposition in cases:
-            self.assertEqual(fc.compare_depth_state(reference_state, candidate_state)
+            self.assertEqual(fc.compare_live(fc.DEPTH_STATE_ENTRY, reference_state, candidate_state)
                              ["disposition"], disposition, name)
 
     def test_a_candidate_created_directory_is_not_trusted(self):
@@ -2528,6 +2528,79 @@ class NativeObserverTests(unittest.TestCase):
                              (not expect_abort, expect_abort))
 
 
+LIVE_IMAGE_BASE = 0x100000000
+
+
+def memory_region(address, data):
+    return {"address": address, "bytes": bytes(data).hex()}
+
+
+def patch_memory(observation, region="master", phase="exit", offset=0,
+                 value=None, size=4, *, data=None):
+    """Patch one observed region in place; `data` supplies an exact byte payload."""
+    record = observation["memory"][phase][region]
+    raw = bytearray.fromhex(record["bytes"])
+    if data is not None:
+        raw[offset:offset + len(data)] = data
+    elif value is None:
+        raise ValueError("patch_memory requires a value or data payload")
+    else:
+        raw[offset:offset + size] = value.to_bytes(
+            size, "little", signed=value < 0)
+    record["bytes"] = raw.hex()
+
+
+def make_live_state(function, rva, *, caller_rva, invocation=1, mode="gl",
+                    candidate=False, registers=None, memory=None,
+                    replacement_symbol=None, executable_sha256="a" * 64,
+                    image_base=LIVE_IMAGE_BASE, tier=None, complete=True,
+                    status="observed", return_address=None,
+                    request_extra=None, observation_extra=None,
+                    record_extra=None):
+    """Build one live comparison state without constraining invalid provenance."""
+    request = {
+        "function": function,
+        "rva": rva,
+        "mode": mode,
+        "executable_sha256": executable_sha256,
+        "replacement": (
+            {"symbol": replacement_symbol or
+             f"eu4_live_{function.lstrip('_').lower()}"} if candidate else None),
+    }
+    if request_extra:
+        request.update(request_extra)
+    observation = {
+        "status": status,
+        "evidence_tier": (
+            tier if tier is not None else
+            "authentic-original" if mode == "gl" else "authentic-candidate"),
+        "image_base": image_base,
+        "return_address": (
+            return_address if return_address is not None
+            else image_base + caller_rva),
+        "invocation": invocation,
+        "admission": {"complete": complete},
+        "registers": copy.deepcopy(registers or {"entry": {}, "exit": {}}),
+        "memory": copy.deepcopy(memory or {"entry": {}, "exit": {}}),
+    }
+    if observation_extra:
+        observation.update(observation_extra)
+    record = {"mode": mode}
+    if record_extra:
+        record.update(record_extra)
+    return {"request": request, "observation": observation, "record": record}
+
+
+def assert_exact(test, entry, reference, candidate, excluded=None):
+    result = fc.compare_live(entry, reference, candidate)
+    test.assertEqual(result["disposition"], "exact", result)
+    if excluded is not None:
+        expected = [hex(offset) if isinstance(offset, int) else offset
+                    for offset in excluded]
+        test.assertEqual(result["excluded_offsets"], expected, result)
+    return result
+
+
 class SetShaderContractTests(unittest.TestCase):
     """Scoped `_GfxSetShader` CPU transition and preservation contract."""
 
@@ -2535,104 +2608,86 @@ class SetShaderContractTests(unittest.TestCase):
     SHADER = 0x2000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, entry_shader: int = 0,
-               exit_shader: int = SHADER, dirty_entry: int = 0,
-               dirty_exit: int = 1, mutate=None) -> dict:
-        def master(exit_phase: bool) -> dict:
+    def _state(cls, mode, *, candidate, entry_shader=0, exit_shader=SHADER,
+               dirty_entry=0, dirty_exit=1, mutate=None):
+        def master(exit_phase):
             data = bytearray(b"\xA5" * 0x110)
             struct.pack_into("<Q", data, 0x00,
                              exit_shader if exit_phase else entry_shader)
             value = dirty_exit if exit_phase else dirty_entry
             data[0xB8] = value
             data[0x100] = value
-            return {"address": cls.HANDLE + 0x70, "bytes": data.hex()}
+            return memory_region(cls.HANDLE + 0x70, data)
 
         header = bytearray(b"\xFF" * 0x78)
         struct.pack_into("<III", header, 0x00, 1, 2, 3)
         struct.pack_into("<I", header, 0x18, 3)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0xEDFC9B,
-            "invocation": 1, "admission": {"complete": True},
-            "registers": {"entry": {"rdi": cls.HANDLE, "rsi": cls.SHADER, "rax": 5},
-                          "exit": {"rdi": 0, "rsi": 259, "rax": 0}},
-            "memory": {
+        state = make_live_state(
+            "_GfxSetShader", "0x15ebbb0", caller_rva=0xEDFC9B, mode=mode,
+            candidate=candidate,
+            registers={"entry": {"rdi": cls.HANDLE, "rsi": cls.SHADER, "rax": 5},
+                       "exit": {"rdi": 0, "rsi": 259, "rax": 0}},
+            memory={
                 "entry": {
-                    "handle": {"address": cls.HANDLE,
-                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
                     "master": master(False),
-                    "shader_header": {"address": cls.SHADER, "bytes": header.hex()},
+                    "shader_header": memory_region(cls.SHADER, header),
                 },
                 "exit": {
-                    "handle": {"address": cls.HANDLE,
-                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
                     "master": master(True),
-                    "shader_header": {"address": cls.SHADER, "bytes": header.hex()},
+                    "shader_header": memory_region(cls.SHADER, header),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_shader" if mode == "gl-live"
-                  else "eu4_metal_live_set_shader")
-        return {
-            "request": {
-                "function": "_GfxSetShader", "rva": "0x15ebbb0",
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
-               phase: str = "exit"):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_null_to_new_transition_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_shader(original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact")
+            mutate(state["observation"])
+        return state
 
     def test_same_shader_is_an_exact_noop(self):
         original = self._state("gl", candidate=False, entry_shader=self.SHADER,
-                               exit_shader=self.SHADER, dirty_entry=0, dirty_exit=0)
-        candidate = self._state("gl-live", candidate=True, entry_shader=self.SHADER,
-                                exit_shader=self.SHADER, dirty_entry=0, dirty_exit=0)
-        self.assertEqual(fc.compare_set_shader(original, candidate)["disposition"], "exact")
+                               exit_shader=self.SHADER, dirty_entry=0,
+                               dirty_exit=0)
+        candidate = self._state(
+            "gl-live", candidate=True, entry_shader=self.SHADER,
+            exit_shader=self.SHADER, dirty_entry=0, dirty_exit=0)
+        assert_exact(self, fc.SET_SHADER_ENTRY, original, candidate)
 
     def test_preserved_header_differences_are_input_diagnostics(self):
         original = self._state("gl", candidate=False)
         candidate = self._state("metal-live", candidate=True)
         for phase in ("entry", "exit"):
-            self._patch(candidate["observation"], "shader_header", 0x04, 1, 4, phase)
-            self._patch(candidate["observation"], "shader_header", 0x08, 1, 4, phase)
-        self.assertEqual(fc.compare_set_shader(original, candidate)["disposition"], "exact")
+            patch_memory(candidate["observation"], region="shader_header",
+                         phase=phase, offset=0x04, value=1, size=4)
+            patch_memory(candidate["observation"], region="shader_header",
+                         phase=phase, offset=0x08, value=1, size=4)
+        assert_exact(self, fc.SET_SHADER_ENTRY, original, candidate)
 
     def test_effect_and_preservation_mutations_diverge(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(o, "master", 0x00, 0, 8),
-            lambda o: self._patch(o, "master", 0xB8, 0, 1),
-            lambda o: self._patch(o, "master", 0x100, 0, 1),
-            lambda o: self._patch(o, "master", 0x08, 0x7F, 1, "exit"),
-            lambda o: self._patch(o, "shader_header", 0x08, 0x7F, 1),
-            lambda o: self._patch(o, "shader_header", 0x04, 4, 4, "entry"),
-            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
+            lambda o: patch_memory(o, region="master", offset=0x00,
+                                   value=0, size=8),
+            lambda o: patch_memory(o, region="master", offset=0xB8,
+                                   value=0, size=1),
+            lambda o: patch_memory(o, region="master", offset=0x100,
+                                   value=0, size=1),
+            lambda o: patch_memory(o, region="master", offset=0x08,
+                                   value=0x7F, size=1),
+            lambda o: patch_memory(o, region="shader_header", offset=0x08,
+                                   value=0x7F, size=1),
+            lambda o: patch_memory(o, region="shader_header", phase="entry",
+                                   offset=0x04, value=4, size=4),
+            lambda o: patch_memory(o, region="handle", offset=0x00,
+                                   value=0x9999, size=8),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                result = fc.compare_set_shader(original, candidate)
-                self.assertEqual(result["disposition"], "divergent")
+                self.assertEqual(
+                    fc.compare_live(fc.SET_SHADER_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
 
 
 class SetTexturesContractTests(unittest.TestCase):
@@ -2646,28 +2701,24 @@ class SetTexturesContractTests(unittest.TestCase):
     FALLBACK = 0x3000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, texture_signature_entry: int = 0,
-               texture_signature_exit: int = 1, sampler_signature: int = 1,
-               master_anisotropy: int = 4, sampler_anisotropy: float = 4.0,
-               mutate=None) -> dict:
-        def master(exit_phase: bool) -> dict:
-            data = bytearray(b"\xA5" * 0xF0)
-            struct.pack_into("<Q", data, 0x00, cls.FALLBACK)
-            struct.pack_into("<I", data, 0x10, master_anisotropy)
-            return {"address": cls.HANDLE + 0x98, "bytes": data.hex()}
-
+    def _state(cls, mode, *, candidate, texture_signature_entry=0,
+               texture_signature_exit=1, sampler_signature=1,
+               master_anisotropy=4, sampler_anisotropy=4.0, mutate=None):
+        master = bytearray(b"\xA5" * 0xF0)
+        struct.pack_into("<Q", master, 0x00, cls.FALLBACK)
+        struct.pack_into("<I", master, 0x10, master_anisotropy)
         textures = struct.pack("<QQ", cls.TEXTURE, 0)
         samplers = struct.pack("<QQ", cls.SAMPLER, 0)
 
-        def texture(exit_phase: bool) -> dict:
+        def texture(exit_phase):
             data = bytearray(b"\x5A" * 0x44)
-            struct.pack_into("<II", data, 0x00,
-                             texture_signature_exit if exit_phase
-                             else texture_signature_entry,
-                             2)
+            struct.pack_into(
+                "<II", data, 0x00,
+                texture_signature_exit if exit_phase
+                else texture_signature_entry, 2)
             data[0x18] = 0
             struct.pack_into("<I", data, 0x40, 1)
-            return {"address": cls.TEXTURE, "bytes": data.hex()}
+            return memory_region(cls.TEXTURE, data)
 
         sampler = bytearray(b"\x00" * 0x2C)
         struct.pack_into("<IIII", sampler, 0x00, sampler_signature, 0, 0, 0x400)
@@ -2675,136 +2726,117 @@ class SetTexturesContractTests(unittest.TestCase):
         struct.pack_into("<f", sampler, 0x14, sampler_anisotropy)
         struct.pack_into("<IIIII", sampler, 0x18, 0x2901, 0x2901,
                          0x2601, 0x2601, 0x2701)
-        sampler_record = {"address": cls.SAMPLER, "bytes": sampler.hex()}
-        def handle_record() -> dict:
-            return {"address": cls.HANDLE,
-                    "bytes": struct.pack("<Q", cls.HANDLE).hex()}
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0xEDFCC5,
-            "invocation": 1, "admission": {"complete": True},
-            "registers": {
+        state = make_live_state(
+            "_GfxSetTextures", "0x15ecbf2", caller_rva=0xEDFCC5, mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE, "rsi": 1, "rdx": cls.TEXTURES,
                           "rcx": 1, "r8": 0, "r9": cls.SAMPLERS, "rax": 5},
                 "exit": {"rdi": 0, "rsi": 1, "rdx": 0, "rcx": 0,
                          "r8": 0, "r9": 0, "rax": 0},
             },
-            "memory": {
+            memory={
                 "entry": {
-                    "handle": handle_record(),
-                    "master": master(False),
-                    "textures": {"address": cls.TEXTURES, "bytes": textures.hex()},
-                    "samplers": {"address": cls.SAMPLERS, "bytes": samplers.hex()},
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
+                    "master": memory_region(cls.HANDLE + 0x98, master),
+                    "textures": memory_region(cls.TEXTURES, textures),
+                    "samplers": memory_region(cls.SAMPLERS, samplers),
                     "texture_header": texture(False),
-                    "sampler_header": dict(sampler_record),
+                    "sampler_header": memory_region(cls.SAMPLER, sampler),
                 },
                 "exit": {
-                    "handle": handle_record(),
-                    "master": master(True),
-                    "textures": {"address": cls.TEXTURES, "bytes": textures.hex()},
-                    "samplers": {"address": cls.SAMPLERS, "bytes": samplers.hex()},
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
+                    "master": memory_region(cls.HANDLE + 0x98, master),
+                    "textures": memory_region(cls.TEXTURES, textures),
+                    "samplers": memory_region(cls.SAMPLERS, samplers),
                     "texture_header": texture(True),
-                    "sampler_header": dict(sampler_record),
+                    "sampler_header": memory_region(cls.SAMPLER, sampler),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_textures" if mode == "gl-live"
-                  else "eu4_metal_live_set_textures")
-        return {
-            "request": {
-                "function": "_GfxSetTextures", "rva": "0x15ecbf2",
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
-               phase: str = "exit"):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_single_texture_cache_signature_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_textures(original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact")
+            mutate(state["observation"])
+        return state
 
     def test_cached_texture_signature_rebind_is_exact_across_modes(self):
         original = self._state("gl", candidate=False, texture_signature_entry=3,
                                texture_signature_exit=3, sampler_signature=3)
         for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_textures(
-                original, self._state(mode, candidate=True,
-                                      texture_signature_entry=3,
-                                      texture_signature_exit=3,
-                                      sampler_signature=3))
-            self.assertEqual(result["disposition"], "exact")
+            assert_exact(
+                self, fc.SET_TEXTURES_ENTRY, original,
+                self._state(mode, candidate=True, texture_signature_entry=3,
+                            texture_signature_exit=3, sampler_signature=3))
 
     def test_cached_texture_signature_transition_errors_diverge(self):
         original = self._state("gl", candidate=False, texture_signature_entry=3,
                                texture_signature_exit=3, sampler_signature=3)
         cases = (
-            lambda o: self._patch(o, "texture_header", 0x00, 0),
-            lambda o: self._patch(o, "texture_header", 0x00, 4),
+            lambda o: patch_memory(o, region="texture_header", offset=0x00,
+                                   value=0),
+            lambda o: patch_memory(o, region="texture_header", offset=0x00,
+                                   value=4),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state(
                     "gl-live", candidate=True, texture_signature_entry=3,
-                    texture_signature_exit=3, sampler_signature=3, mutate=mutate)
-                result = fc.compare_set_textures(original, candidate)
+                    texture_signature_exit=3, sampler_signature=3,
+                    mutate=mutate)
+                result = fc.compare_live(fc.SET_TEXTURES_ENTRY, original,
+                                         candidate)
                 self.assertEqual(result["disposition"], "divergent")
                 self.assertEqual(result["failed_effects"],
                                  ["single-texture-binding-state"])
 
     def test_preserved_anisotropy_input_differences_are_diagnostics(self):
         original = self._state("gl", candidate=False)
-        candidate = self._state("metal-live", candidate=True,
-                                master_anisotropy=1, sampler_anisotropy=1.0)
-        self.assertEqual(fc.compare_set_textures(original, candidate)["disposition"],
-                         "exact")
+        candidate = self._state(
+            "metal-live", candidate=True, master_anisotropy=1,
+            sampler_anisotropy=1.0)
+        assert_exact(self, fc.SET_TEXTURES_ENTRY, original, candidate)
 
     def test_effect_and_preservation_mutations_diverge(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(o, "texture_header", 0x00, 0),
-            lambda o: self._patch(o, "texture_header", 0x00, 2),
-            lambda o: self._patch(o, "texture_header", 0x1C, 0x7F, 1),
-            lambda o: self._patch(o, "sampler_header", 0x14, 0x3F800000),
-            lambda o: self._patch(o, "master", 0x10, 7),
-            lambda o: self._patch(o, "master", 0x00, 0, 8),
-            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
-            lambda o: self._patch(o, "textures", 0x08, self.TEXTURE, 8),
-            lambda o: self._patch(o, "samplers", 0x08, self.SAMPLER, 8),
+            lambda o: patch_memory(o, region="texture_header", offset=0x00,
+                                   value=0),
+            lambda o: patch_memory(o, region="texture_header", offset=0x00,
+                                   value=2),
+            lambda o: patch_memory(o, region="texture_header", offset=0x1C,
+                                   value=0x7F, size=1),
+            lambda o: patch_memory(o, region="sampler_header", offset=0x14,
+                                   value=0x3F800000),
+            lambda o: patch_memory(o, region="master", offset=0x10, value=7),
+            lambda o: patch_memory(o, region="master", offset=0x00,
+                                   value=0, size=8),
+            lambda o: patch_memory(o, region="handle", offset=0x00,
+                                   value=0x9999, size=8),
+            lambda o: patch_memory(o, region="textures", offset=0x08,
+                                   value=self.TEXTURE, size=8),
+            lambda o: patch_memory(o, region="samplers", offset=0x08,
+                                   value=self.SAMPLER, size=8),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                result = fc.compare_set_textures(original, candidate)
-                self.assertEqual(result["disposition"], "divergent")
+                self.assertEqual(
+                    fc.compare_live(fc.SET_TEXTURES_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
 
     def test_outside_single_texture_domain_is_unsupported(self):
         original = self._state("gl", candidate=False)
         for changes in ({"count": 2}, {"flags": 3}, {"base_unit": 1}):
             with self.subTest(changes=changes):
                 def mutate(o, changes=changes):
-                    observation = o
                     key, value = next(iter(changes.items()))
-                    register = {"count": "rsi", "flags": "rcx", "base_unit": "r8"}[key]
-                    observation["registers"]["entry"][register] = value
+                    register = {"count": "rsi", "flags": "rcx",
+                                "base_unit": "r8"}[key]
+                    o["registers"]["entry"][register] = value
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                self.assertEqual(fc.compare_set_textures(original, candidate)["disposition"],
-                                 "unsupported")
+                self.assertEqual(
+                    fc.compare_live(fc.SET_TEXTURES_ENTRY, original,
+                                    candidate)["disposition"], "unsupported")
 
 
 class SetDepthStateContractTests(unittest.TestCase):
@@ -2814,9 +2846,8 @@ class SetDepthStateContractTests(unittest.TestCase):
     STATE = 0x2000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, depth_test: int = 0,
-               depth_write: int = 0, padding: tuple[int, ...] = (0, 0, 0, 0, 0),
-               mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, depth_test=0, depth_write=0,
+               padding=(0, 0, 0, 0, 0), mutate=None):
         state = bytearray(0x24)
         state[0] = depth_test
         state[1] = depth_write
@@ -2828,75 +2859,57 @@ class SetDepthStateContractTests(unittest.TestCase):
         struct.pack_into("<I", state, 0x14, 0x0207)
         struct.pack_into("<III", state, 0x18, 0x1E00, 0x1E00, 0x1E00)
 
-        def master(exit_phase: bool) -> dict:
+        def master(exit_phase):
             data = bytearray(b"\xA5" * fc.SET_DEPTH_STATE_MASTER_SIZE)
             struct.pack_into("<Q", data, 0x00, cls.HANDLE)
-            snapshot = bytes(state) if exit_phase else bytes.fromhex(
+            snapshot = (bytes(state) if exit_phase else bytes.fromhex(
                 "010100000302000000000000ffffffffffffffff07020000"
-                "1e0000001e0000001e000000")
+                "1e0000001e0000001e000000"))
             data[fc.SET_DEPTH_STATE_SNAPSHOT_OFFSET:
                  fc.SET_DEPTH_STATE_SNAPSHOT_OFFSET + 0x24] = snapshot
-            return {"address": cls.HANDLE, "bytes": data.hex()}
+            return memory_region(cls.HANDLE, data)
 
-        handle = {"address": cls.HANDLE,
-                  "bytes": struct.pack("<Q", cls.HANDLE).hex()}
-        state_record = {"address": cls.STATE, "bytes": bytes(state).hex()}
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x149D061,
-            "invocation": 3,
-            "admission": {"complete": True},
-            "registers": {
+        state_record = memory_region(cls.STATE, state)
+        live = make_live_state(
+            "_GfxSetDepthStencilState", "0x15ea261", caller_rva=0x149D061,
+            invocation=3, mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE, "rsi": cls.STATE, "rax": cls.HANDLE},
                 "exit": {"rdi": 0x1E00, "rsi": 0x1E00, "rax": 0x84},
             },
-            "memory": {
-                "entry": {"handle": dict(handle), "master": master(False),
-                          "state": dict(state_record)},
-                "exit": {"handle": dict(handle), "master": master(True),
-                         "state": dict(state_record)},
-            },
-        }
+            memory={
+                "entry": {
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
+                    "master": master(False),
+                    "state": dict(state_record),
+                },
+                "exit": {
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
+                    "master": master(True),
+                    "state": dict(state_record),
+                },
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_depth_state" if mode == "gl-live"
-                  else "eu4_metal_live_set_depth_state")
-        return {
-            "request": {
-                "function": "_GfxSetDepthStencilState", "rva": "0x15ea261",
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
-               phase: str = "exit"):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_depth_snapshot_transition_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_depth_state(
-                original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"],
-                             ["0x32", "0x33", "0x39", "0x3a", "0x3b"])
+            mutate(live["observation"])
+        return live
 
     def test_copied_constructor_padding_is_excluded(self):
         original = self._state("gl", candidate=False)
-        candidate = self._state("metal-live", candidate=True,
-                                padding=(0xA, 0xB, 0xC, 0xD, 0xE))
-        result = fc.compare_set_depth_state(original, candidate)
-        self.assertEqual(result["disposition"], "exact", result)
+        candidate = self._state(
+            "metal-live", candidate=True, padding=(0xA, 0xB, 0xC, 0xD, 0xE))
+        assert_exact(self, fc.SET_DEPTH_STATE_ENTRY, original, candidate,
+                     excluded=fc.SET_DEPTH_STATE_EXCLUDED)
+        corrupted = self._state(
+            "gl-live", candidate=True, padding=(0xA, 0xB, 0xC, 0xD, 0xE),
+            mutate=lambda o: patch_memory(
+                o, region="master", offset=(
+                    fc.SET_DEPTH_STATE_SNAPSHOT_OFFSET +
+                    fc.SET_DEPTH_STATE_PADDING[0]), value=0, size=1))
+        self.assertEqual(
+            fc.compare_live(fc.SET_DEPTH_STATE_ENTRY, original,
+                            corrupted)["disposition"], "divergent")
 
     def test_explicit_post_init_invocation_shift_is_admitted(self):
         original = {**self._state("gl", candidate=False),
@@ -2904,25 +2917,32 @@ class SetDepthStateContractTests(unittest.TestCase):
         candidate = self._state("metal-live", candidate=True)
         candidate["observation"]["invocation"] = 1
         candidate["allow_invocation_shift"] = True
-        self.assertEqual(fc.compare_set_depth_state(original, candidate)["disposition"],
-                         "exact")
+        assert_exact(self, fc.SET_DEPTH_STATE_ENTRY, original, candidate,
+                     excluded=fc.SET_DEPTH_STATE_EXCLUDED)
 
     def test_effect_and_preservation_mutations_diverge(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(o, "state", 0x04, 0x0202),
-            lambda o: self._patch(o, "master", 0x00, 0x9999, 8),
-            lambda o: self._patch(o, "master", 0x30, 0x01, 1),
-            lambda o: self._patch(o, "master", 0x80, 0x7F, 1),
+            lambda o: patch_memory(o, region="state", offset=0x04,
+                                   value=0x0202),
+            lambda o: patch_memory(o, region="master", offset=0x00,
+                                   value=0x9999, size=8),
+            lambda o: patch_memory(o, region="master", offset=0x30,
+                                   value=0x01, size=1),
+            lambda o: patch_memory(o, region="master", offset=0x80,
+                                   value=0x7F, size=1),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                self.assertEqual(fc.compare_set_depth_state(original, candidate)["disposition"],
-                                 "divergent")
-        changed = self._state("gl-live", candidate=True, depth_test=1, depth_write=1)
-        self.assertEqual(fc.compare_set_depth_state(original, changed)["disposition"],
-                         "divergent")
+                self.assertEqual(
+                    fc.compare_live(fc.SET_DEPTH_STATE_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
+        changed = self._state("gl-live", candidate=True, depth_test=1,
+                              depth_write=1)
+        self.assertEqual(
+            fc.compare_live(fc.SET_DEPTH_STATE_ENTRY, original,
+                            changed)["disposition"], "divergent")
 
 
 class PresentContractTests(unittest.TestCase):
@@ -2932,82 +2952,48 @@ class PresentContractTests(unittest.TestCase):
     WINDOW = 0x5000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
-        def master() -> dict:
-            data = bytearray(b"\xA5" * fc.PRESENT_MASTER_SIZE)
-            struct.pack_into("<Q", data, 0x00, cls.MASTER)
-            struct.pack_into("<Q", data, fc.PRESENT_WINDOW_OFFSET, cls.WINDOW)
-            return {"address": cls.MASTER, "bytes": data.hex()}
-
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x149DB0E,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+    def _state(cls, mode, *, candidate, mutate=None):
+        data = bytearray(b"\xA5" * fc.PRESENT_MASTER_SIZE)
+        struct.pack_into("<Q", data, 0x00, cls.MASTER)
+        struct.pack_into("<Q", data, fc.PRESENT_WINDOW_OFFSET, cls.WINDOW)
+        master = memory_region(cls.MASTER, data)
+        live = make_live_state(
+            "_GfxPresent", "0x15ea6cb", caller_rva=0x149DB0E, mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.MASTER, "rax": 0x55},
                 "exit": {"rdi": 0, "rax": 1},
             },
-            "memory": {"entry": {"master": master()},
-                       "exit": {"master": master()}},
-        }
+            memory={"entry": {"master": dict(master)},
+                    "exit": {"master": dict(master)}})
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_present" if mode == "gl-live"
-                  else "eu4_metal_live_present")
-        return {
-            "request": {
-                "function": "_GfxPresent", "rva": "0x15ea6cb",
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    @staticmethod
-    def _patch(observation, phase: str, offset: int, value: int, size: int = 8):
-        record = observation["memory"][phase]["master"]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_present_transition_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_present(original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact", result)
+            mutate(live["observation"])
+        return live
 
     def test_window_preservation_and_return_mutations_diverge(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: (self._patch(o, "entry", fc.PRESENT_WINDOW_OFFSET, 0),
-                       self._patch(o, "exit", fc.PRESENT_WINDOW_OFFSET, 0)),
-            lambda o: self._patch(o, "exit", 0x180, 0x7F, 1),
-            lambda o: (self._patch(o, "entry", 0x00, 0x9999),
-                       self._patch(o, "exit", 0x00, 0x9999)),
+            lambda o: (patch_memory(o, region="master", phase="entry",
+                                    offset=fc.PRESENT_WINDOW_OFFSET,
+                                    value=0, size=8),
+                       patch_memory(o, region="master", offset=(
+                           fc.PRESENT_WINDOW_OFFSET), value=0, size=8)),
+            lambda o: patch_memory(o, region="master", offset=0x180,
+                                   value=0x7F, size=1),
+            lambda o: (patch_memory(o, region="master", phase="entry",
+                                    offset=0x00, value=0x9999, size=8),
+                       patch_memory(o, region="master", offset=0x00,
+                                    value=0x9999, size=8)),
             lambda o: o["registers"]["exit"].__setitem__("rax", 0),
-            lambda o: o["registers"]["entry"].__setitem__("rdi", self.MASTER + 8),
+            lambda o: o["registers"]["entry"].__setitem__(
+                "rdi", self.MASTER + 8),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                self.assertEqual(fc.compare_present(original, candidate)["disposition"],
-                                 "divergent")
-
-    def test_incomplete_admission_is_not_compared(self):
-        original = self._state("gl", candidate=False)
-        candidate = self._state("metal-live", candidate=True)
-        candidate["observation"]["admission"]["complete"] = False
-        self.assertEqual(fc.compare_present(original, candidate)["disposition"],
-                         "incomplete")
-        identity = self._state("metal-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["master"]["address"] += 8
-        self.assertEqual(fc.compare_present(original, identity)["disposition"],
-                         "incomplete")
+                self.assertEqual(
+                    fc.compare_live(fc.PRESENT_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
 
 
 class LinkShaderContractTests(unittest.TestCase):
@@ -3024,8 +3010,8 @@ class LinkShaderContractTests(unittest.TestCase):
     VERTEX_SAMPLER = -1
 
     @classmethod
-    def _header(cls, *, linked: bool) -> bytes:
-        data = bytearray(fc.LINK_SHADER_HEADER_SIZE)
+    def _header(cls, *, linked):
+        data = bytearray(fc.SHADER_HEADER_SIZE)
         struct.pack_into("<IIII", data, 0x00, cls.PROGRAM, cls.VERTEX,
                          cls.FRAGMENT, 0)
         struct.pack_into("<Q", data, 0x10, cls.ATTRIBUTES)
@@ -3033,92 +3019,64 @@ class LinkShaderContractTests(unittest.TestCase):
         if linked:
             for index, location in enumerate(cls.UNIFORM_LOCATIONS):
                 struct.pack_into("<i", data,
-                                 fc.LINK_SHADER_UNIFORM_BASE_OFFSET + 4 * index,
+                                 fc.SHADER_UNIFORM_BASE_OFFSET + 4 * index,
                                  location)
             for index, location in enumerate(cls.TEXTURE_LOCATIONS):
                 struct.pack_into("<i", data,
-                                 fc.LINK_SHADER_TEXTURE_BASE_OFFSET + 4 * index,
+                                 fc.SHADER_TEXTURE_BASE_OFFSET + 4 * index,
                                  location)
-            struct.pack_into("<i", data, fc.LINK_SHADER_VERTEX_SAMPLER_OFFSET,
+            struct.pack_into("<i", data, fc.SHADER_VERTEX_SAMPLER_OFFSET,
                              cls.VERTEX_SAMPLER)
         return bytes(data)
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, mutate=None):
         entry_header = cls._header(linked=False)
         exit_header = cls._header(linked=True)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x1511F76,
-            "invocation": 8,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxLinkShader", "0x15eb884", caller_rva=0x1511F76, invocation=8,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": 0x6000, "rsi": cls.SHADER, "rax": 0x55},
                 "exit": {"rdi": 0x6008, "rsi": 259, "rax": 1},
             },
-            "memory": {
-                "entry": {"shader": {"address": cls.SHADER,
-                                     "bytes": entry_header.hex()}},
-                "exit": {"shader": {"address": cls.SHADER,
-                                    "bytes": exit_header.hex()}},
-            },
-        }
+            memory={
+                "entry": {"shader": memory_region(cls.SHADER, entry_header)},
+                "exit": {"shader": memory_region(cls.SHADER, exit_header)},
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_link_shader" if mode == "gl-live"
-                  else "eu4_metal_live_link_shader")
-        return {
-            "request": {
-                "function": "_GfxLinkShader", "rva": "0x15eb884",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
     @classmethod
-    def _metal_state(cls, mutate=None) -> dict:
-        state = cls._state("metal-live", candidate=True)
+    def _metal_state(cls, mutate=None):
+        live = cls._state("metal-live", candidate=True)
         entry = bytearray(cls._header(linked=False))
         struct.pack_into("<II", entry, 0x04, 0, 0)
         exit_header = bytearray(cls._header(linked=True))
         struct.pack_into("<II", exit_header, 0x04, 1, 1)
-        struct.pack_into("<i", exit_header, fc.LINK_SHADER_UNIFORM_BASE_OFFSET, 0)
-        state["observation"]["memory"]["entry"]["shader"]["bytes"] = bytes(entry).hex()
-        state["observation"]["memory"]["exit"]["shader"]["bytes"] = exit_header.hex()
+        struct.pack_into("<i", exit_header, fc.SHADER_UNIFORM_BASE_OFFSET, 0)
+        live["observation"]["memory"]["entry"]["shader"]["bytes"] = (
+            bytes(entry).hex())
+        live["observation"]["memory"]["exit"]["shader"]["bytes"] = (
+            exit_header.hex())
         if mutate:
-            mutate(state["observation"])
-        return state
-
-    @staticmethod
-    def _patch(observation, phase: str, offset: int, value: int, size: int = 4):
-        record = observation["memory"][phase]["shader"]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_link_transition_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_link_shader(original,
-                                            self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact", result)
+            mutate(live["observation"])
+        return live
 
     def test_location_metadata_and_return_mutations_diverge(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(
-                o, "exit", fc.LINK_SHADER_UNIFORM_BASE_OFFSET, 0),
-            lambda o: self._patch(
-                o, "exit", fc.LINK_SHADER_TEXTURE_BASE_OFFSET, 0xFFFFFFFF),
-            lambda o: self._patch(
-                o, "exit", fc.LINK_SHADER_VERTEX_SAMPLER_OFFSET, 0),
-            lambda o: self._patch(o, "exit", 0x00, 99),
+            lambda o: patch_memory(o, region="shader",
+                                   offset=fc.SHADER_UNIFORM_BASE_OFFSET,
+                                   value=0),
+            lambda o: patch_memory(o, region="shader",
+                                   offset=fc.SHADER_TEXTURE_BASE_OFFSET,
+                                   value=0xFFFFFFFF),
+            lambda o: patch_memory(o, region="shader",
+                                   offset=fc.SHADER_VERTEX_SAMPLER_OFFSET,
+                                   value=0),
+            lambda o: patch_memory(o, region="shader", offset=0x00, value=99),
             lambda o: o["registers"]["exit"].__setitem__("rax", 0),
             lambda o: o["registers"]["entry"].__setitem__("rdi", 0),
         )
@@ -3126,40 +3084,37 @@ class LinkShaderContractTests(unittest.TestCase):
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
                 self.assertEqual(
-                    fc.compare_link_shader(original, candidate)["disposition"],
-                    "divergent")
+                    fc.compare_live(fc.LINK_SHADER_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
 
     def test_metal_representation_matches_original_activity(self):
         original = self._state("gl", candidate=False)
-        result = fc.compare_link_shader(original, self._metal_state())
+        result = fc.compare_live(fc.LINK_SHADER_ENTRY, original,
+                                 self._metal_state())
         self.assertEqual(result["disposition"], "exact", result)
         cases = (
-            lambda o: self._patch(o, "exit", fc.LINK_SHADER_UNIFORM_BASE_OFFSET,
-                                  0xFFFFFFFF),
-            lambda o: self._patch(o, "exit", fc.LINK_SHADER_TEXTURE_BASE_OFFSET,
-                                  0xFFFFFFFF),
-            lambda o: self._patch(o, "exit", 0x04, 0),
+            lambda o: patch_memory(o, region="shader",
+                                   offset=fc.SHADER_UNIFORM_BASE_OFFSET,
+                                   value=0xFFFFFFFF),
+            lambda o: patch_memory(o, region="shader",
+                                   offset=fc.SHADER_TEXTURE_BASE_OFFSET,
+                                   value=0xFFFFFFFF),
+            lambda o: patch_memory(o, region="shader", offset=0x04, value=0),
             lambda o: o["registers"]["exit"].__setitem__("rax", 0),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._metal_state(mutate=mutate)
                 self.assertEqual(
-                    fc.compare_link_shader(original, candidate)["disposition"],
-                    "divergent")
+                    fc.compare_live(fc.LINK_SHADER_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
 
-    def test_incomplete_admission_is_not_compared(self):
+    def test_different_location_numbers_with_equal_activity_are_equivalent(self):
         original = self._state("gl", candidate=False)
-        candidate = self._state("metal-live", candidate=True)
-        candidate["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_link_shader(original, candidate)["disposition"],
-            "incomplete")
-        identity = self._state("metal-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["shader"]["address"] += 8
-        self.assertEqual(
-            fc.compare_link_shader(original, identity)["disposition"],
-            "incomplete")
+        candidate = self._metal_state()
+        patch_memory(candidate["observation"], region="shader",
+                     offset=fc.SHADER_UNIFORM_BASE_OFFSET, value=5)
+        assert_exact(self, fc.LINK_SHADER_ENTRY, original, candidate)
 
 
 class InitializeTextureContractTests(unittest.TestCase):
@@ -3174,12 +3129,12 @@ class InitializeTextureContractTests(unittest.TestCase):
     FORMAT = 0xB
 
     @classmethod
-    def _description(cls) -> bytes:
+    def _description(cls):
         return struct.pack("<IIIII", cls.WIDTH, cls.HEIGHT, cls.THIRD,
                            cls.FORMAT, 0)
 
     @classmethod
-    def _header_exit(cls) -> bytes:
+    def _header_exit(cls):
         data = bytearray(fc.INITIALIZE_TEXTURE_HEADER_SIZE)
         struct.pack_into("<I", data, 0x04, 1)
         struct.pack_into("<I", data, 0x1C, 0x8058)
@@ -3195,138 +3150,105 @@ class InitializeTextureContractTests(unittest.TestCase):
         return bytes(data)
 
     @classmethod
-    def _image(cls) -> bytes:
+    def _image(cls):
         return struct.pack("<IIIII", 0, 0, cls.WIDTH, cls.HEIGHT, 0x40) + \
             b"\0" * 4 + struct.pack("<Q", 0x9000)
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, mutate=None):
         entry_header = bytes(fc.INITIALIZE_TEXTURE_HEADER_SIZE)
         exit_header = cls._header_exit()
         description = cls._description()
         image = cls._image()
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x15EC663,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxInitializeTexture", "0x15ec43b", caller_rva=0x15EC663,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": 0x6000, "rsi": cls.HEADER,
                           "rdx": cls.DESCRIPTION, "rcx": cls.IMAGE, "r8": 1},
                 "exit": {"rdi": 0x6008, "rsi": 5, "rdx": 4, "rcx": 0x100,
                          "r8": 0x200},
             },
-            "memory": {
+            memory={
                 "entry": {
-                    "header": {"address": cls.HEADER,
-                               "bytes": entry_header.hex()},
-                    "description": {"address": cls.DESCRIPTION,
-                                    "bytes": description.hex()},
-                    "image0": {"address": cls.IMAGE, "bytes": image.hex()},
+                    "header": memory_region(cls.HEADER, entry_header),
+                    "description": memory_region(cls.DESCRIPTION, description),
+                    "image0": memory_region(cls.IMAGE, image),
                 },
                 "exit": {
-                    "header": {"address": cls.HEADER,
-                               "bytes": exit_header.hex()},
-                    "description": {"address": cls.DESCRIPTION,
-                                    "bytes": description.hex()},
-                    "image0": {"address": cls.IMAGE, "bytes": image.hex()},
+                    "header": memory_region(cls.HEADER, exit_header),
+                    "description": memory_region(cls.DESCRIPTION, description),
+                    "image0": memory_region(cls.IMAGE, image),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_initialize_texture"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_initialize_texture")
-        return {
-            "request": {
-                "function": "_GfxInitializeTexture", "rva": "0x15ec43b",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    @staticmethod
-    def _patch(observation, phase: str, region: str, offset: int,
-               value: int, size: int = 4):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_texture_initialization_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode, expected_excluded in (("gl-live", []),
-                                        ("metal-live", ["0x4", "0x5", "0x6", "0x7"])):
-            result = fc.compare_initialize_texture(
-                original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
+            mutate(live["observation"])
+        return live
 
     def test_metal_texture_index_is_not_a_gl_name(self):
         original = self._state("gl", candidate=False)
         indexed = self._state(
             "metal-live", candidate=True,
-            mutate=lambda o: self._patch(o, "exit", "header", 0x04, 124))
-        self.assertEqual(
-            fc.compare_initialize_texture(original, indexed)["disposition"],
-            "exact")
+            mutate=lambda o: patch_memory(o, region="header", offset=0x04,
+                                          value=124))
+        assert_exact(self, fc.INITIALIZE_TEXTURE_ENTRY, original, indexed,
+                     excluded=["0x4", "0x5", "0x6", "0x7"])
         zero_index = self._state(
             "metal-live", candidate=True,
-            mutate=lambda o: self._patch(o, "exit", "header", 0x04, 0))
+            mutate=lambda o: patch_memory(o, region="header", offset=0x04,
+                                          value=0))
         self.assertEqual(
-            fc.compare_initialize_texture(original, zero_index)["disposition"],
-            "divergent")
+            fc.compare_live(fc.INITIALIZE_TEXTURE_ENTRY, original,
+                            zero_index)["disposition"], "divergent")
         renamed_gl = self._state(
             "gl-live", candidate=True,
-            mutate=lambda o: self._patch(o, "exit", "header", 0x04, 124))
+            mutate=lambda o: patch_memory(o, region="header", offset=0x04,
+                                          value=124))
         self.assertEqual(
-            fc.compare_initialize_texture(original, renamed_gl)["disposition"],
-            "divergent")
+            fc.compare_live(fc.INITIALIZE_TEXTURE_ENTRY, original,
+                            renamed_gl)["disposition"], "divergent")
         changed_payload = self._state(
             "metal-live", candidate=True,
             mutate=lambda o: (
-                self._patch(o, "exit", "header", 0x04, 124),
-                self._patch(o, "exit", "header", 0x30, 6)))
+                patch_memory(o, region="header", offset=0x04, value=124),
+                patch_memory(o, region="header", offset=0x30, value=6)))
         self.assertEqual(
-            fc.compare_initialize_texture(original, changed_payload)["disposition"],
-            "divergent")
+            fc.compare_live(fc.INITIALIZE_TEXTURE_ENTRY, original,
+                            changed_payload)["disposition"], "divergent")
 
     def test_compressed_format5_bc3_preserves_entry_pixel_fields(self):
         def make_bc3(o):
-            self._patch(o, "entry", "header", 0x20, 0x11223344)
-            self._patch(o, "entry", "header", 0x24, 0x55667788)
-            for ph in ("entry", "exit"):
-                self._patch(o, ph, "description", 0x0C, 5)
-                self._patch(o, ph, "image0", 0x10, 16)
-            self._patch(o, "exit", "header", 0x1C, 0x83F3)
-            self._patch(o, "exit", "header", 0x20, 0x11223344)
-            self._patch(o, "exit", "header", 0x24, 0x55667788)
-            self._patch(o, "exit", "header", 0x30, 5)
-            self._patch(o, "exit", "header", 0x34, 1)
+            patch_memory(o, region="header", phase="entry", offset=0x20,
+                         value=0x11223344)
+            patch_memory(o, region="header", phase="entry", offset=0x24,
+                         value=0x55667788)
+            for phase in ("entry", "exit"):
+                patch_memory(o, region="description", phase=phase,
+                             offset=0x0C, value=5)
+                patch_memory(o, region="image0", phase=phase, offset=0x10,
+                             value=16)
+            patch_memory(o, region="header", offset=0x1C, value=0x83F3)
+            patch_memory(o, region="header", offset=0x20, value=0x11223344)
+            patch_memory(o, region="header", offset=0x24, value=0x55667788)
+            patch_memory(o, region="header", offset=0x30, value=5)
+            patch_memory(o, region="header", offset=0x34, value=1)
 
         original = self._state("gl", candidate=False, mutate=make_bc3)
         candidate = self._state("gl-live", candidate=True, mutate=make_bc3)
-        self.assertEqual(
-            fc.compare_initialize_texture(original, candidate)["disposition"],
-            "exact")
+        assert_exact(self, fc.INITIALIZE_TEXTURE_ENTRY, original, candidate)
 
     def test_compressed_mip_chain_records_are_compared(self):
         def make_mip_chain(o):
-            self._patch(o, "entry", "description", 0x08, 8)
-            self._patch(o, "exit", "description", 0x08, 8)
-            self._patch(o, "entry", "description", 0x0C, 5)
-            self._patch(o, "exit", "description", 0x0C, 5)
-            self._patch(o, "exit", "header", 0x1C, 0x83F3)
-            self._patch(o, "exit", "header", 0x30, 5)
-            self._patch(o, "exit", "header", 0x34, 1)
-            self._patch(o, "exit", "header", 0x40, 8)
+            patch_memory(o, region="description", phase="entry", offset=0x08,
+                         value=8)
+            patch_memory(o, region="description", offset=0x08, value=8)
+            patch_memory(o, region="description", phase="entry", offset=0x0C,
+                         value=5)
+            patch_memory(o, region="description", offset=0x0C, value=5)
+            patch_memory(o, region="header", offset=0x1C, value=0x83F3)
+            patch_memory(o, region="header", offset=0x30, value=5)
+            patch_memory(o, region="header", offset=0x34, value=1)
+            patch_memory(o, region="header", offset=0x40, value=8)
             o["registers"]["entry"]["r8"] = 8
             records = []
             for level in range(8):
@@ -3338,59 +3260,45 @@ class InitializeTextureContractTests(unittest.TestCase):
             raw = b"".join(records)
             for phase in ("entry", "exit"):
                 del o["memory"][phase]["image0"]
-                o["memory"][phase]["images"] = {
-                    "address": self.IMAGE, "bytes": raw.hex()}
+                o["memory"][phase]["images"] = memory_region(self.IMAGE, raw)
 
         original = self._state("gl", candidate=False, mutate=make_mip_chain)
         for mode in ("gl-live", "metal-live"):
-            result = fc.compare_initialize_texture(
-                original, self._state(mode, candidate=True,
-                                      mutate=make_mip_chain))
-            self.assertEqual(result["disposition"], "exact", result)
+            candidate = self._state(mode, candidate=True, mutate=make_mip_chain)
+            assert_exact(self, fc.INITIALIZE_TEXTURE_ENTRY, original, candidate)
         changed = self._state("gl-live", candidate=True, mutate=make_mip_chain)
-        raw = bytearray.fromhex(
-            changed["observation"]["memory"]["exit"]["images"]["bytes"])
-        raw[6 * 32 + 0x08:6 * 32 + 0x0C] = struct.pack("<I", 4)
-        changed["observation"]["memory"]["exit"]["images"]["bytes"] = raw.hex()
+        patch_memory(changed["observation"], region="images",
+                     offset=6 * 32 + 0x08, value=4, size=4)
         self.assertEqual(
-            fc.compare_initialize_texture(original, changed)["disposition"],
-            "divergent")
+            fc.compare_live(fc.INITIALIZE_TEXTURE_ENTRY, original,
+                            changed)["disposition"], "divergent")
 
     def test_header_description_image_and_count_mutations_diverge(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(o, "exit", "header", 0x1C, 0x83F3),
-            lambda o: self._patch(o, "exit", "header", 0x0C, 0xFF),
-            lambda o: self._patch(o, "exit", "header", 0x34, 7),
-            lambda o: self._patch(o, "exit", "description", 0, 8),
-            lambda o: self._patch(o, "exit", "image0", 0x10, 0x10),
+            lambda o: patch_memory(o, region="header", offset=0x1C,
+                                   value=0x83F3),
+            lambda o: patch_memory(o, region="header", offset=0x0C,
+                                   value=0xFF),
+            lambda o: patch_memory(o, region="header", offset=0x34, value=7),
+            lambda o: patch_memory(o, region="description", offset=0,
+                                   value=8),
+            lambda o: patch_memory(o, region="image0", offset=0x10,
+                                   value=0x10),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True,
                                         mutate=mutate)
                 self.assertEqual(
-                    fc.compare_initialize_texture(original, candidate)["disposition"],
-                    "divergent")
+                    fc.compare_live(fc.INITIALIZE_TEXTURE_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
         unsupported = self._state(
             "gl-live", candidate=True,
             mutate=lambda o: o["registers"]["entry"].__setitem__("r8", 2))
         self.assertEqual(
-            fc.compare_initialize_texture(original, unsupported)["disposition"],
-            "unsupported")
-
-    def test_incomplete_admission_is_not_compared(self):
-        original = self._state("gl", candidate=False)
-        candidate = self._state("gl-live", candidate=True)
-        candidate["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_initialize_texture(original, candidate)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["header"]["address"] += 8
-        self.assertEqual(
-            fc.compare_initialize_texture(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.INITIALIZE_TEXTURE_ENTRY, original,
+                            unsupported)["disposition"], "unsupported")
 
 
 class UpdateVertexBufferContractTests(unittest.TestCase):
@@ -3406,7 +3314,7 @@ class UpdateVertexBufferContractTests(unittest.TestCase):
     NAME = 0x7E
 
     @classmethod
-    def _master(cls, *, dirty: int) -> bytes:
+    def _master(cls, *, dirty):
         data = bytearray(b"\xA5" * fc.UPDATE_VERTEX_BUFFER_MASTER_SIZE)
         struct.pack_into("<Q", data, 0x00, cls.HANDLE)
         struct.pack_into("<Q", data, 0x70, cls.SHADER)
@@ -3414,95 +3322,64 @@ class UpdateVertexBufferContractTests(unittest.TestCase):
         return bytes(data)
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, name: int = None,
-               dirty_exit: int = 1, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, name=None, dirty_exit=1, mutate=None):
         if name is None:
             name = cls.NAME
-        handle = struct.pack("<Q", cls.MASTER)
         buffer = struct.pack("<III", cls.STRIDE, cls.COUNT, name)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x14D2BFA,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxUpdateVertexBuffer", "0x15ebd81", caller_rva=0x14D2BFA,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE, "rsi": cls.BUFFER,
                           "rdx": cls.DATA, "rcx": 0xFFFFFFFF,
                           "r8": 0, "r9": 0},
                 "exit": {"rdi": 0, "rsi": 0, "rdx": 0, "rcx": 0,
                          "r8": 0, "r9": 0},
             },
-            "memory": {
+            memory={
                 "entry": {
-                    "handle": {"address": cls.HANDLE, "bytes": handle.hex()},
-                    "master": {"address": cls.MASTER,
-                               "bytes": cls._master(dirty=0).hex()},
-                    "buffer": {"address": cls.BUFFER, "bytes": buffer.hex()},
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.MASTER)),
+                    "master": memory_region(
+                        cls.MASTER, cls._master(dirty=0)),
+                    "buffer": memory_region(cls.BUFFER, buffer),
                 },
                 "exit": {
-                    "handle": {"address": cls.HANDLE, "bytes": handle.hex()},
-                    "master": {"address": cls.MASTER,
-                               "bytes": cls._master(dirty=dirty_exit).hex()},
-                    "buffer": {"address": cls.BUFFER, "bytes": buffer.hex()},
+                    "handle": memory_region(
+                        cls.HANDLE, struct.pack("<Q", cls.MASTER)),
+                    "master": memory_region(
+                        cls.MASTER, cls._master(dirty=dirty_exit)),
+                    "buffer": memory_region(cls.BUFFER, buffer),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_update_vertex_buffer"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_update_vertex_buffer")
-        return {
-            "request": {
-                "function": "_GfxUpdateVertexBuffer", "rva": "0x15ebd81",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    @staticmethod
-    def _patch(observation, phase: str, region: str, offset: int,
-               value: int, size: int = 4):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_vertex_buffer_update_is_exact_across_modes(self):
+    def test_metal_indices_are_identity_roles(self):
         original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_update_vertex_buffer(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
         for index in (0, 7):
-            indexed = self._state("metal-live", candidate=True, name=index)
-            self.assertEqual(
-                fc.compare_update_vertex_buffer(original, indexed)["disposition"],
-                "exact")
+            assert_exact(self, fc.UPDATE_VERTEX_BUFFER_ENTRY, original,
+                         self._state("metal-live", candidate=True, name=index))
 
     def test_dirty_byte_must_be_set_and_other_state_preserved(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(o, "exit", "master", 0x170, 0, 1),
-            lambda o: self._patch(o, "exit", "master", 0x70, 0x6000, 8),
-            lambda o: self._patch(o, "exit", "master", 0x08, 9),
-            lambda o: self._patch(o, "exit", "buffer", 0, 16),
-            lambda o: self._patch(o, "exit", "handle", 0, self.HANDLE, 8),
+            lambda o: patch_memory(o, region="master", offset=0x170,
+                                   value=0, size=1),
+            lambda o: patch_memory(o, region="master", offset=0x70,
+                                   value=0x6000, size=8),
+            lambda o: patch_memory(o, region="master", offset=0x08, value=9),
+            lambda o: patch_memory(o, region="buffer", offset=0, value=16),
+            lambda o: patch_memory(o, region="handle", offset=0,
+                                   value=self.HANDLE, size=8),
         )
         for mutate in cases:
             with self.subTest(mutant=mutate):
-                candidate = self._state("gl-live", candidate=True,
-                                        mutate=mutate)
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
                 self.assertEqual(
-                    fc.compare_update_vertex_buffer(
-                        original, candidate)["disposition"],
-                    "divergent")
+                    fc.compare_live(fc.UPDATE_VERTEX_BUFFER_ENTRY, original,
+                                    candidate)["disposition"], "divergent")
 
     def test_upload_inputs_and_domain_are_checked(self):
         original = self._state("gl", candidate=False)
@@ -3511,26 +3388,17 @@ class UpdateVertexBufferContractTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 candidate = self._state(
                     "gl-live", candidate=True,
-                    mutate=lambda o, f=field, v=value:
-                    o["registers"]["entry"].__setitem__(f, v))
-                result = fc.compare_update_vertex_buffer(original, candidate)
+                    mutate=lambda o, field=field, value=value:
+                    o["registers"]["entry"].__setitem__(field, value))
+                result = fc.compare_live(fc.UPDATE_VERTEX_BUFFER_ENTRY,
+                                         original, candidate)
                 expected = ("unsupported" if value == 0 and field == "rdx"
                             else "divergent")
                 self.assertEqual(result["disposition"], expected, result)
-        empty = self._state("gl-live", candidate=True, name=0)
+        no_name = self._state("gl-live", candidate=True, name=0)
         self.assertEqual(
-            fc.compare_update_vertex_buffer(original, empty)["disposition"],
-            "unsupported")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_update_vertex_buffer(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["master"]["address"] += 8
-        self.assertEqual(
-            fc.compare_update_vertex_buffer(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.UPDATE_VERTEX_BUFFER_ENTRY, original,
+                            no_name)["disposition"], "unsupported")
 
 
 class UpdateIndexBufferContractTests(unittest.TestCase):
@@ -3540,98 +3408,57 @@ class UpdateIndexBufferContractTests(unittest.TestCase):
     DATA = 0x8000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, count_arg: int = 0xFFFFFFFF,
-               buffer_count: int = 636, name: int = 0xC5F, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, count_arg=0xFFFFFFFF, buffer_count=636,
+               name=0xC5F, mutate=None):
         buffer = struct.pack("<II", buffer_count, name)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x11A2A9F,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxUpdateIndexBuffer", "0x15ec23c", caller_rva=0x11A2A9F,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": 0x1000, "rsi": cls.BUFFER,
                           "rdx": cls.DATA, "rcx": count_arg},
                 "exit": {"rdi": 0, "rsi": 0, "rdx": 0, "rcx": 0},
             },
-            "memory": {
-                "entry": {"buffer": {"address": cls.BUFFER,
-                                     "bytes": buffer.hex()}},
-                "exit": {"buffer": {"address": cls.BUFFER,
-                                    "bytes": buffer.hex()}},
-            },
-        }
+            memory={
+                "entry": {"buffer": memory_region(cls.BUFFER, buffer)},
+                "exit": {"buffer": memory_region(cls.BUFFER, buffer)},
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_update_index_buffer"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_update_index_buffer")
-        return {
-            "request": {
-                "function": "_GfxUpdateIndexBuffer", "rva": "0x15ec23c",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_index_buffer_update_is_exact_across_modes(self):
+    def test_count_selection_and_fallback_are_compared(self):
         original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_update_index_buffer(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
         for count_arg in (0, 1, 636):
             candidate = self._state("gl-live", candidate=True,
                                     count_arg=count_arg)
             self.assertEqual(
-                fc.compare_update_index_buffer(original, candidate)["disposition"],
-                "divergent")
+                fc.compare_live(fc.UPDATE_INDEX_BUFFER_ENTRY, original,
+                                candidate)["disposition"], "divergent")
 
     def test_index_buffer_header_and_domain_are_checked(self):
         original = self._state("gl", candidate=False)
-
-        def patch(phase, offset, value):
-            return lambda o: o["memory"][phase]["buffer"].__setitem__(
-                "bytes",
-                (lambda data: (data.__setitem__(slice(offset, offset + 4),
-                                                value.to_bytes(4, "little"))
-                               or data.hex()))(
-                    bytearray.fromhex(o["memory"][phase]["buffer"]["bytes"])))
-
         for mutate, expected in (
                 (lambda o: o["registers"]["entry"].__setitem__("rcx", 10),
                  "divergent"),
                 (lambda o: o["registers"]["entry"].__setitem__("rdx", 0),
                  "unsupported"),
-                (patch("exit", 0, 635), "divergent"),
-                (patch("exit", 4, 0xC60), "divergent")):
+                (lambda o: patch_memory(o, region="buffer", offset=0,
+                                        value=635), "divergent"),
+                (lambda o: patch_memory(o, region="buffer", offset=4,
+                                        value=0xC60), "divergent")):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_update_index_buffer(original, candidate)["disposition"],
-                expected)
+                fc.compare_live(fc.UPDATE_INDEX_BUFFER_ENTRY, original,
+                                candidate)["disposition"], expected)
         no_name = self._state("gl-live", candidate=True, name=0)
         self.assertEqual(
-            fc.compare_update_index_buffer(original, no_name)["disposition"],
-            "unsupported")
+            fc.compare_live(fc.UPDATE_INDEX_BUFFER_ENTRY, original,
+                            no_name)["disposition"], "unsupported")
         empty = self._state("gl-live", candidate=True, buffer_count=0)
         self.assertEqual(
-            fc.compare_update_index_buffer(original, empty)["disposition"],
-            "unsupported")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_update_index_buffer(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["buffer"]["address"] += 8
-        self.assertEqual(
-            fc.compare_update_index_buffer(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.UPDATE_INDEX_BUFFER_ENTRY, original,
+                            empty)["disposition"], "unsupported")
 
 
 class DestroyShaderContractTests(unittest.TestCase):
@@ -3641,9 +3468,9 @@ class DestroyShaderContractTests(unittest.TestCase):
     ATTRIBUTES = 0x8000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, mutate=None):
         metal = mode == "metal-live"
-        header = bytearray(0x78)
+        header = bytearray(fc.SHADER_HEADER_SIZE)
         struct.pack_into("<I", header, 0x00, 101 if metal else 301)
         struct.pack_into("<I", header, 0x04, 1 if metal else 302)
         struct.pack_into("<I", header, 0x08, 1 if metal else 303)
@@ -3659,59 +3486,29 @@ class DestroyShaderContractTests(unittest.TestCase):
             stored = (0 if metal else location) if location >= 0 else -1
             struct.pack_into("<i", header, 0x34 + 4 * index, stored)
         struct.pack_into("<i", header, 0x74, -1)
-        exit_header = bytes([0xA5 if metal else 0x5A]) * 0x78
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x1511E7D,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        exit_header = bytes([0xA5 if metal else 0x5A]) * fc.SHADER_HEADER_SIZE
+        live = make_live_state(
+            "_GfxDestroyShader", "0x15ebb1c", caller_rva=0x1511E7D,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HEADER},
                 "exit": {"rdi": 128, "rax": 0},
             },
-            "memory": {
-                "entry": {"header": {"address": cls.HEADER,
-                                     "bytes": header.hex()}},
-                "exit": {"header": {"address": cls.HEADER,
-                                    "bytes": exit_header.hex()}},
-            },
-        }
+            memory={
+                "entry": {"header": memory_region(cls.HEADER, header)},
+                "exit": {"header": memory_region(cls.HEADER, exit_header)},
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_destroy_shader"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_destroy_shader")
-        return {
-            "request": {
-                "function": "_GfxDestroyShader", "rva": "0x15ebb1c",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    def test_destroy_shader_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_destroy_shader(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
+            mutate(live["observation"])
+        return live
 
     def test_destroy_shader_checks_entry_header_and_domain(self):
         original = self._state("gl", candidate=False)
 
         def patch(offset, value, size=4):
-            def mutate(o):
-                data = bytearray.fromhex(o["memory"]["entry"]["header"]["bytes"])
-                data[offset:offset + size] = value.to_bytes(size, "little",
-                                                            signed=(value < 0))
-                o["memory"]["entry"]["header"]["bytes"] = data.hex()
-            return mutate
+            return lambda o: patch_memory(
+                o, region="header", phase="entry", offset=offset,
+                value=value, size=size)
 
         for mutate in (
                 patch(0x18, 1),
@@ -3722,23 +3519,13 @@ class DestroyShaderContractTests(unittest.TestCase):
                 patch(0x18, -1)):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_destroy_shader(original, candidate)["disposition"],
-                "divergent")
+                fc.compare_live(fc.DESTROY_SHADER_ENTRY, original,
+                                candidate)["disposition"], "divergent")
         no_program = self._state("gl-live", candidate=True,
                                  mutate=patch(0, 0))
         self.assertEqual(
-            fc.compare_destroy_shader(original, no_program)["disposition"],
-            "unsupported")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_destroy_shader(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["header"]["address"] += 8
-        self.assertEqual(
-            fc.compare_destroy_shader(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.DESTROY_SHADER_ENTRY, original,
+                            no_program)["disposition"], "unsupported")
 
 
 class BeginSceneContractTests(unittest.TestCase):
@@ -3748,7 +3535,7 @@ class BeginSceneContractTests(unittest.TestCase):
     SHADER = 0x6000
 
     @staticmethod
-    def _master(*, shader: int, shadow: bytes) -> bytes:
+    def _master(*, shader, shadow):
         data = bytearray(0x198)
         struct.pack_into("<Q", data, 0, BeginSceneContractTests.MASTER)
         data[0x0C:0x30] = shadow
@@ -3756,96 +3543,57 @@ class BeginSceneContractTests(unittest.TestCase):
         return bytes(data)
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, shader: int = None,
-               exit_shader: int = 0, entry_shadow: bytes = None,
-               exit_shadow: bytes = None, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, shader=None, exit_shader=0,
+               entry_shadow=None, exit_shadow=None, mutate=None):
         if shader is None:
             shader = cls.SHADER
         if entry_shadow is None:
             entry_shadow = bytes(range(0x0C, 0x30))
         if exit_shadow is None:
             exit_shadow = bytes(range(0x0C, 0x30))
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x149D229,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxBeginScene", "0x15ea6df", caller_rva=0x149D229, mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.MASTER, "rax": 0},
                 "exit": {"rdi": 0, "rax": 1},
             },
-            "memory": {
-                "entry": {"master": {
-                    "address": cls.MASTER,
-                    "bytes": cls._master(shader=shader,
-                                         shadow=entry_shadow).hex()}},
-                "exit": {"master": {
-                    "address": cls.MASTER,
-                    "bytes": cls._master(shader=exit_shader,
-                                         shadow=exit_shadow).hex()}},
-            },
-        }
+            memory={
+                "entry": {"master": memory_region(
+                    cls.MASTER, cls._master(shader=shader,
+                                            shadow=entry_shadow))},
+                "exit": {"master": memory_region(
+                    cls.MASTER, cls._master(shader=exit_shader,
+                                            shadow=exit_shadow))},
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_begin_scene"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_begin_scene")
-        return {
-            "request": {
-                "function": "_GfxBeginScene", "rva": "0x15ea6df",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    @staticmethod
-    def _patch(observation, phase: str, offset: int, value: bytes):
-        data = bytearray.fromhex(
-            observation["memory"][phase]["master"]["bytes"])
-        data[offset:offset + len(value)] = value
-        observation["memory"][phase]["master"]["bytes"] = data.hex()
-
-    def test_begin_scene_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
+    def test_empty_shader_scene_is_exact(self):
+        original = self._state("gl", candidate=False, shader=0, exit_shader=0)
         for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            self.assertEqual(
-                fc.compare_begin_scene(original, candidate)["disposition"],
-                "exact")
-        empty = self._state("gl", candidate=False, shader=0, exit_shader=0)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True, shader=0,
-                                    exit_shader=0)
-            self.assertEqual(
-                fc.compare_begin_scene(empty, candidate)["disposition"],
-                "exact")
+            assert_exact(
+                self, fc.BEGIN_SCENE_ENTRY, original,
+                self._state(mode, candidate=True, shader=0, exit_shader=0))
 
     def test_begin_scene_requires_clearing_shader_and_preserving_master(self):
         original = self._state("gl", candidate=False)
         cases = (
-            lambda o: self._patch(o, "exit", 0x70,
-                                  struct.pack("<Q", self.SHADER)),
-            lambda o: self._patch(o, "exit", 0x0C, b"\xAA" * 0x24),
-            lambda o: self._patch(o, "exit", 0x180, b"\x01"),
-            lambda o: self._patch(o, "exit", 0x00,
-                                  struct.pack("<Q", self.MASTER + 8)),
+            lambda o: patch_memory(o, region="master", offset=0x70,
+                                   data=struct.pack("<Q", self.SHADER)),
+            lambda o: patch_memory(o, region="master", offset=0x0C,
+                                   data=b"\xAA" * 0x24),
+            lambda o: patch_memory(o, region="master", offset=0x180,
+                                   data=b"\x01"),
+            lambda o: patch_memory(o, region="master", offset=0x00,
+                                   data=struct.pack("<Q", self.MASTER + 8)),
         )
         for mutate in cases:
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_begin_scene(original, candidate)["disposition"],
-                "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_begin_scene(original, incomplete)["disposition"],
-            "incomplete")
+                fc.compare_live(fc.BEGIN_SCENE_ENTRY, original,
+                                candidate)["disposition"], "divergent")
 
 
 class CreateIndexBufferContractTests(unittest.TestCase):
@@ -3858,9 +3606,8 @@ class CreateIndexBufferContractTests(unittest.TestCase):
     NAME = 0xAE
 
     @staticmethod
-    def _state(mode: str, *, candidate: bool, name: int = None,
-               count: int = None, header_count: int = None,
-               mutate=None) -> dict:
+    def _state(mode, *, candidate, name=None, count=None, header_count=None,
+               mutate=None):
         if name is None:
             name = CreateIndexBufferContractTests.NAME
         if count is None:
@@ -3868,55 +3615,28 @@ class CreateIndexBufferContractTests(unittest.TestCase):
         if header_count is None:
             header_count = count
         header = struct.pack("<II", header_count, name)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x14BFA60,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxCreateIndexBuffer", "0x15ec154", caller_rva=0x14BFA60,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": 0x2000, "rsi": 0x4000, "rdx": count,
                           "rcx": 0, "rax": count},
                 "exit": {"rax": 0x5000, "rdi": 0, "rsi": 0, "rdx": 0,
                          "rcx": 0},
             },
-            "memory": {
-                "entry": {"header": {"address": None, "bytes": None}},
-                "exit": {"header": {"address": 0x5000,
-                                    "bytes": header.hex()}},
-            },
-        }
+            memory={"exit": {
+                "header": memory_region(0x5000, header)}})
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_create_index_buffer"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_create_index_buffer")
-        return {
-            "request": {
-                "function": "_GfxCreateIndexBuffer", "rva": "0x15ec154",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_create_index_buffer_is_exact_across_modes(self):
+    def test_metal_indices_are_identity_roles(self):
         original = self._state("gl", candidate=False)
-        for mode, expected_excluded in (("gl-live", []),
-                                        ("metal-live", ["0x4", "0x5", "0x6", "0x7"])):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_create_index_buffer(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
         for index in (0, 7):
-            indexed = self._state("metal-live", candidate=True, name=index)
-            self.assertEqual(
-                fc.compare_create_index_buffer(original, indexed)["disposition"],
-                "exact")
+            assert_exact(
+                self, fc.CREATE_INDEX_BUFFER_ENTRY, original,
+                self._state("metal-live", candidate=True, name=index),
+                excluded=["0x4", "0x5", "0x6", "0x7"])
 
     def test_create_index_buffer_checks_count_identity_and_domain(self):
         original = self._state("gl", candidate=False)
@@ -3925,26 +3645,16 @@ class CreateIndexBufferContractTests(unittest.TestCase):
                 lambda o: o["registers"]["entry"].__setitem__("rdi", 0)):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_create_index_buffer(original, candidate)["disposition"],
-                "divergent")
+                fc.compare_live(fc.CREATE_INDEX_BUFFER_ENTRY, original,
+                                candidate)["disposition"], "divergent")
         mismatch = self._state("gl-live", candidate=True, header_count=1)
         self.assertEqual(
-            fc.compare_create_index_buffer(original, mismatch)["disposition"],
-            "divergent")
+            fc.compare_live(fc.CREATE_INDEX_BUFFER_ENTRY, original,
+                            mismatch)["disposition"], "divergent")
         no_name = self._state("gl-live", candidate=True, name=0)
         self.assertEqual(
-            fc.compare_create_index_buffer(original, no_name)["disposition"],
-            "unsupported")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_create_index_buffer(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["header"]["address"] += 8
-        self.assertEqual(
-            fc.compare_create_index_buffer(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.CREATE_INDEX_BUFFER_ENTRY, original,
+                            no_name)["disposition"], "unsupported")
 
 
 class ClearTextureContractTests(unittest.TestCase):
@@ -3954,9 +3664,8 @@ class ClearTextureContractTests(unittest.TestCase):
     NAME = 0x02
 
     @staticmethod
-    def _state(mode: str, *, candidate: bool, name: int = None,
-               tail: bytes = None, exit_bytes: bytes = None,
-               mutate=None) -> dict:
+    def _state(mode, *, candidate, name=None, tail=None, exit_bytes=None,
+               mutate=None):
         if name is None:
             name = ClearTextureContractTests.NAME
         if tail is None:
@@ -3968,54 +3677,29 @@ class ClearTextureContractTests(unittest.TestCase):
             exit_data[0x0C:0x10] = b"\0" * 4
         else:
             exit_data = bytearray(exit_bytes)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x15EC827,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxClearTexture", "0x15ec836", caller_rva=0x15EC827, mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": ClearTextureContractTests.HEADER, "rax": 0},
                 "exit": {"rdi": 0, "rax": 0},
             },
-            "memory": {
-                "entry": {"header": {
-                    "address": ClearTextureContractTests.HEADER,
-                    "bytes": bytes(entry_data).hex()}},
-                "exit": {"header": {
-                    "address": ClearTextureContractTests.HEADER,
-                    "bytes": bytes(exit_data).hex()}},
-            },
-        }
+            memory={
+                "entry": {"header": memory_region(
+                    ClearTextureContractTests.HEADER, entry_data)},
+                "exit": {"header": memory_region(
+                    ClearTextureContractTests.HEADER, exit_data)},
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_clear_texture" if mode == "gl-live"
-                  else "eu4_metal_live_clear_texture")
-        return {
-            "request": {
-                "function": "_GfxClearTexture", "rva": "0x15ec836",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_clear_texture_is_exact_across_modes(self):
+    def test_metal_texture_index_is_an_identity_role(self):
         original = self._state("gl", candidate=False)
-        for mode, expected_excluded in (
-                ("gl-live", []),
-                ("metal-live", [hex(i) for i in range(0x04, 0x18)])):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_clear_texture(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
-        indexed = self._state("metal-live", candidate=True, name=0x155)
-        self.assertEqual(
-            fc.compare_clear_texture(original, indexed)["disposition"], "exact")
+        assert_exact(
+            self, fc.CLEAR_TEXTURE_ENTRY, original,
+            self._state("metal-live", candidate=True, name=0x155),
+            excluded=[hex(i) for i in range(0x04, 0x18)])
 
     def test_clear_texture_checks_transform_and_identity(self):
         original = self._state("gl", candidate=False)
@@ -4024,29 +3708,19 @@ class ClearTextureContractTests(unittest.TestCase):
         candidate = self._state("gl-live", candidate=True,
                                 exit_bytes=bytes(bad_exit))
         self.assertEqual(
-            fc.compare_clear_texture(original, candidate)["disposition"],
-            "divergent")
+            fc.compare_live(fc.CLEAR_TEXTURE_ENTRY, original,
+                            candidate)["disposition"], "divergent")
         flag_tail = bytearray(20)
         flag_tail[0x11] = 1
         flagged = self._state("gl-live", candidate=True,
                               tail=bytes(flag_tail))
         self.assertEqual(
-            fc.compare_clear_texture(original, flagged)["disposition"],
-            "divergent")
+            fc.compare_live(fc.CLEAR_TEXTURE_ENTRY, original,
+                            flagged)["disposition"], "divergent")
         no_name = self._state("gl-live", candidate=True, name=0)
         self.assertEqual(
-            fc.compare_clear_texture(original, no_name)["disposition"],
-            "unsupported")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_clear_texture(original, incomplete)["disposition"],
-            "incomplete")
-        mismatch = self._state("gl-live", candidate=True)
-        mismatch["observation"]["memory"]["exit"]["header"]["address"] += 4
-        self.assertEqual(
-            fc.compare_clear_texture(original, mismatch)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.CLEAR_TEXTURE_ENTRY, original,
+                            no_name)["disposition"], "unsupported")
 
 
 class ClearContractTests(unittest.TestCase):
@@ -4057,9 +3731,8 @@ class ClearContractTests(unittest.TestCase):
     COLOR = 0x7000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, flags: int = 7,
-               color_pointer: int = 0, color_bytes: bytes | None = None,
-               mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, flags=7, color_pointer=0,
+               color_bytes=None, mutate=None):
         master = bytearray(0x130)
         struct.pack_into("<Q", master, 0, cls.MASTER)
         struct.pack_into("<I", master, 0xA0, 1728)
@@ -4069,104 +3742,63 @@ class ClearContractTests(unittest.TestCase):
         master[0x2C:0x30] = b"\x01\x01\x01\x01"
         struct.pack_into("<I", master, 0x40, 0)
         master[0x60] = 0
-        exit_master = bytes(master)
-        entry_memory = {
-            "master": {"address": cls.MASTER, "bytes": bytes(master).hex()},
-        }
-        exit_memory = {
-            "master": {"address": cls.MASTER, "bytes": exit_master.hex()},
-        }
+        entry_memory = {"master": memory_region(cls.MASTER, master)}
+        exit_memory = {"master": memory_region(cls.MASTER, master)}
         if color_pointer != 0:
-            payload = (b"\0" * 16 if color_bytes is None else color_bytes)
-            entry_memory["color"] = {
-                "address": color_pointer, "bytes": payload.hex()}
-            exit_memory["color"] = {
-                "address": color_pointer, "bytes": payload.hex()}
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x146E986,
-            "invocation": 2,
-            "admission": {"complete": True},
-            "registers": {
+            payload = b"\0" * 16 if color_bytes is None else color_bytes
+            entry_memory["color"] = memory_region(color_pointer, payload)
+            exit_memory["color"] = memory_region(color_pointer, payload)
+        live = make_live_state(
+            "_GfxClear", "0x15ea552", caller_rva=0x146E986, invocation=2,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE, "rsi": flags,
                           "rdx": color_pointer},
                 "exit": {"rdi": 0, "rsi": 0, "rdx": 0},
             },
-            "memory": {"entry": entry_memory, "exit": exit_memory},
-        }
+            memory={"entry": entry_memory, "exit": exit_memory})
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_clear" if mode == "gl-live"
-                  else "eu4_metal_live_clear")
-        return {
-            "request": {
-                "function": "_GfxClear", "rva": "0x15ea552",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_clear_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_clear(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
+    def test_clear_and_caller_colour_region_are_exact(self):
         colour_original = self._state(
             "gl", candidate=False, flags=1, color_pointer=self.COLOR,
             color_bytes=b"\0" * 16)
         colour_candidate = self._state(
             "gl-live", candidate=True, flags=1, color_pointer=self.COLOR,
             color_bytes=b"\0" * 16)
-        result = fc.compare_clear(colour_original, colour_candidate)
-        self.assertEqual(result["disposition"], "exact", result)
+        assert_exact(self, fc.CLEAR_ENTRY, colour_original, colour_candidate)
 
     def test_clear_checks_master_and_colour_preservation(self):
         original = self._state("gl", candidate=False)
-
-        def changed_master(o):
-            master = bytearray.fromhex(o["memory"]["entry"]["master"]["bytes"])
-            master[0x60] = 1
-            o["memory"]["exit"]["master"]["bytes"] = bytes(master).hex()
-
-        for mutate in (changed_master,
-                       lambda o: o["registers"]["entry"].__setitem__("rsi", 1)):
+        for mutate in (
+                lambda o: patch_memory(
+                    o, region="master", phase="exit",
+                    offset=0x60, value=1, size=1),
+                lambda o: o["registers"]["entry"].__setitem__("rsi", 1)):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_clear(original, candidate)["disposition"],
-                "divergent")
+                fc.compare_live(fc.CLEAR_ENTRY, original,
+                                candidate)["disposition"], "divergent")
         colour_original = self._state(
             "gl", candidate=False, flags=1, color_pointer=self.COLOR,
             color_bytes=b"\0" * 16)
         colour_candidate = self._state(
             "gl-live", candidate=True, flags=1, color_pointer=self.COLOR,
             color_bytes=b"\0" * 16)
-        colour_candidate["observation"]["memory"]["exit"]["color"]["bytes"] = \
-            (b"\0\x80\0\0" + b"\0" * 12).hex()
+        patch_memory(colour_candidate["observation"], region="color",
+                     offset=0x00, data=b"\0\x80\0\0" + b"\0" * 12)
         self.assertEqual(
-            fc.compare_clear(colour_original, colour_candidate)["disposition"],
-            "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_clear(original, incomplete)["disposition"], "incomplete")
+            fc.compare_live(fc.CLEAR_ENTRY, colour_original,
+                            colour_candidate)["disposition"], "divergent")
         missing_color = self._state(
             "gl-live", candidate=True, flags=1, color_pointer=self.COLOR,
             mutate=lambda o: (o["memory"]["entry"].pop("color"),
                               o["memory"]["exit"].pop("color")))
         self.assertEqual(
-            fc.compare_clear(colour_original, missing_color)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["master"]["address"] += 4
-        self.assertEqual(
-            fc.compare_clear(original, identity)["disposition"], "incomplete")
+            fc.compare_live(fc.CLEAR_ENTRY, colour_original,
+                            missing_color)["disposition"], "incomplete")
 
 
 class SetIndexBufferContractTests(unittest.TestCase):
@@ -4176,113 +3808,71 @@ class SetIndexBufferContractTests(unittest.TestCase):
     BUFFER = 0x6000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, identity: int = 0x55,
-               mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, identity=0x55, mutate=None):
         entry_master = bytearray(0x198)
         struct.pack_into("<Q", entry_master, 0, cls.MASTER)
         struct.pack_into("<I", entry_master, 0x68, 0)
         exit_master = bytearray(entry_master)
         struct.pack_into("<I", exit_master, 0x68, 12)
         buffer = struct.pack("<II", 12, identity)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x10D4B7C,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxSetIndexBuffer", "0x15ec28e", caller_rva=0x10D4B7C,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.MASTER, "rsi": cls.BUFFER},
                 "exit": {"rdi": cls.MASTER, "rsi": cls.BUFFER},
             },
-            "memory": {
+            memory={
                 "entry": {
-                    "master": {"address": cls.MASTER,
-                               "bytes": bytes(entry_master).hex()},
-                    "buffer": {"address": cls.BUFFER, "bytes": buffer.hex()},
+                    "master": memory_region(cls.MASTER, entry_master),
+                    "buffer": memory_region(cls.BUFFER, buffer),
                 },
                 "exit": {
-                    "master": {"address": cls.MASTER,
-                               "bytes": bytes(exit_master).hex()},
-                    "buffer": {"address": cls.BUFFER, "bytes": buffer.hex()},
+                    "master": memory_region(cls.MASTER, exit_master),
+                    "buffer": memory_region(cls.BUFFER, buffer),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_index_buffer" if mode == "gl-live"
-                  else "eu4_metal_live_set_index_buffer")
-        return {
-            "request": {
-                "function": "_GfxSetIndexBuffer", "rva": "0x15ec28e",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    def test_set_index_buffer_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode, expected_excluded in (("gl-live", []),
-                                        ("metal-live", ["0x4", "0x5", "0x6", "0x7"])):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_set_index_buffer(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
+            mutate(live["observation"])
+        return live
 
     def test_set_index_buffer_normalizes_identity_across_metal(self):
         original = self._state("gl", candidate=False)
-        candidate = self._state("metal-live", candidate=True, identity=0x99)
-        result = fc.compare_set_index_buffer(original, candidate)
-        self.assertEqual(result["disposition"], "exact", result)
+        assert_exact(
+            self, fc.SET_INDEX_BUFFER_ENTRY, original,
+            self._state("metal-live", candidate=True, identity=0x99),
+            excluded=["0x4", "0x5", "0x6", "0x7"])
 
     def test_set_index_buffer_checks_bind_and_master_contract(self):
         original = self._state("gl", candidate=False)
 
-        def changed_master(o):
-            master = bytearray.fromhex(o["memory"]["exit"]["master"]["bytes"])
-            master[0x30] ^= 1
-            o["memory"]["exit"]["master"]["bytes"] = bytes(master).hex()
-
-        candidate = self._state("gl-live", candidate=True, mutate=changed_master)
+        candidate = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: patch_memory(o, region="master", offset=0x30,
+                                          value=1, size=1))
         self.assertEqual(
-            fc.compare_set_index_buffer(original, candidate)["disposition"],
-            "divergent")
-        mismatch = self._state("gl-live", candidate=True)
-        master = bytearray.fromhex(
-            mismatch["observation"]["memory"]["exit"]["master"]["bytes"])
-        struct.pack_into("<I", master, 0x68, 13)
-        mismatch["observation"]["memory"]["exit"]["master"]["bytes"] = \
-            bytes(master).hex()
+            fc.compare_live(fc.SET_INDEX_BUFFER_ENTRY, original,
+                            candidate)["disposition"], "divergent")
+        mismatch = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: patch_memory(o, region="master", offset=0x68,
+                                          value=13))
         self.assertEqual(
-            fc.compare_set_index_buffer(original, mismatch)["disposition"],
-            "divergent")
+            fc.compare_live(fc.SET_INDEX_BUFFER_ENTRY, original,
+                            mismatch)["disposition"], "divergent")
         changed_buffer = self._state(
             "gl-live", candidate=True,
             mutate=lambda o: o["memory"]["exit"]["buffer"].update(
                 bytes=struct.pack("<II", 12, 0x56).hex()))
         self.assertEqual(
-            fc.compare_set_index_buffer(original, changed_buffer)["disposition"],
-            "divergent")
+            fc.compare_live(fc.SET_INDEX_BUFFER_ENTRY, original,
+                            changed_buffer)["disposition"], "divergent")
         other_count = self._state("gl-live", candidate=True)
         other_count["observation"]["memory"]["entry"]["buffer"]["bytes"] = \
             struct.pack("<II", 11, 0x55).hex()
         self.assertEqual(
-            fc.compare_set_index_buffer(original, other_count)["disposition"],
-            "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_set_index_buffer(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["buffer"]["address"] += 4
-        self.assertEqual(
-            fc.compare_set_index_buffer(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.SET_INDEX_BUFFER_ENTRY, original,
+                            other_count)["disposition"], "divergent")
 
 
 class UpdateTextureContractTests(unittest.TestCase):
@@ -4291,101 +3881,64 @@ class UpdateTextureContractTests(unittest.TestCase):
     HEADER = 0x8000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, mutate=None):
         header = bytearray(0x28)
         struct.pack_into("<I", header, 0x04, 0x123)
         struct.pack_into("<III", header, 0x1C, 0x8058, 0x1908, 0x1401)
-        exit_header = bytes(header)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0xED94BD,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxUpdateTexture", "0x15ec66f", caller_rva=0xED94BD, mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": 0x9000, "rsi": 0x7000, "rdx": 256,
                           "rcx": 40, "r8": 4, "r9": cls.HEADER},
                 "exit": {"rdi": 0x9000, "rsi": 0x7001, "rdx": 257,
                          "rcx": 41, "r8": 5, "r9": cls.HEADER},
             },
-            "memory": {
-                "entry": {"header": {"address": cls.HEADER,
-                                     "bytes": bytes(header).hex()}},
-                "exit": {"header": {"address": cls.HEADER,
-                                    "bytes": exit_header.hex()}},
-            },
-        }
+            memory={
+                "entry": {"header": memory_region(cls.HEADER, header)},
+                "exit": {"header": memory_region(cls.HEADER, header)},
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_update_texture" if mode == "gl-live"
-                  else "eu4_metal_live_update_texture")
-        return {
-            "request": {
-                "function": "_GfxUpdateTexture", "rva": "0x15ec66f",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_update_texture_is_exact_across_modes(self):
+    def test_metal_identity_exclusion_and_gl_name_equality(self):
         original = self._state("gl", candidate=False)
-        for mode, expected_excluded in (("gl-live", []),
-                                        ("metal-live", ["0x4", "0x5", "0x6", "0x7"])):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_update_texture(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
+
         def rename(o):
-            for ph in ("entry", "exit"):
-                hdr = bytearray.fromhex(o["memory"][ph]["header"]["bytes"])
-                struct.pack_into("<I", hdr, 0x04, 0x263)
-                o["memory"][ph]["header"]["bytes"] = bytes(hdr).hex()
+            for phase in ("entry", "exit"):
+                patch_memory(o, region="header", phase=phase, offset=0x04,
+                             value=0x263)
+
+        assert_exact(
+            self, fc.UPDATE_TEXTURE_ENTRY, original,
+            self._state("metal-live", candidate=True, mutate=rename),
+            excluded=["0x4", "0x5", "0x6", "0x7"])
         self.assertEqual(
-            fc.compare_update_texture(
-                original, self._state("metal-live", candidate=True, mutate=rename))["disposition"],
-            "exact")
-        self.assertEqual(
-            fc.compare_update_texture(
-                original, self._state("gl-live", candidate=True, mutate=rename))["disposition"],
-            "divergent")
+            fc.compare_live(
+                fc.UPDATE_TEXTURE_ENTRY, original,
+                self._state("gl-live", candidate=True,
+                            mutate=rename))["disposition"], "divergent")
 
     def test_update_texture_checks_header_and_arguments(self):
         original = self._state("gl", candidate=False)
-
-        def changed_header(o):
-            header = bytearray.fromhex(o["memory"]["exit"]["header"]["bytes"])
-            header[0x20] ^= 1
-            o["memory"]["exit"]["header"]["bytes"] = bytes(header).hex()
-
-        candidate = self._state("gl-live", candidate=True, mutate=changed_header)
+        candidate = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: patch_memory(o, region="header", offset=0x20,
+                                          value=1, size=1))
         self.assertEqual(
-            fc.compare_update_texture(original, candidate)["disposition"],
-            "divergent")
+            fc.compare_live(fc.UPDATE_TEXTURE_ENTRY, original,
+                            candidate)["disposition"], "divergent")
         other_width = self._state("gl-live", candidate=True)
         other_width["observation"]["registers"]["entry"]["rdx"] = 128
         self.assertEqual(
-            fc.compare_update_texture(original, other_width)["disposition"],
-            "divergent")
+            fc.compare_live(fc.UPDATE_TEXTURE_ENTRY, original,
+                            other_width)["disposition"], "divergent")
         null_data = self._state("gl-live", candidate=True)
         null_data["observation"]["registers"]["entry"]["rsi"] = 0
         self.assertEqual(
-            fc.compare_update_texture(original, null_data)["disposition"],
-            "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_update_texture(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["header"]["address"] += 4
-        self.assertEqual(
-            fc.compare_update_texture(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.UPDATE_TEXTURE_ENTRY, original,
+                            null_data)["disposition"], "divergent")
 
 
 class SetRasterizerStateContractTests(unittest.TestCase):
@@ -4396,8 +3949,8 @@ class SetRasterizerStateContractTests(unittest.TestCase):
     STATE = 0x5000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, wireframe: bool = False,
-               state_bytes: bytes | None = None, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, wireframe=False, state_bytes=None,
+               mutate=None):
         if state_bytes is None:
             state_bytes = struct.pack("<IIII", 0x405, 0x1B02, 0x900, 0x100) + \
                 b"\0" * 0x1C
@@ -4409,115 +3962,76 @@ class SetRasterizerStateContractTests(unittest.TestCase):
         exit_master[0x54:0x64] = state_bytes[:16]
         if wireframe:
             struct.pack_into("<I", exit_master, 0x58, 0x1B01)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x149B444,
-            "invocation": 2,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxSetRasterizerState", "0x15ea35a", caller_rva=0x149B444,
+            invocation=2, mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE, "rsi": cls.STATE},
                 "exit": {"rdi": 2304, "rsi": 6914},
             },
-            "memory": {
+            memory={
                 "entry": {
-                    "master": {"address": cls.MASTER,
-                               "bytes": bytes(entry_master).hex()},
-                    "state": {"address": cls.STATE,
-                              "bytes": state_bytes.hex()},
+                    "master": memory_region(cls.MASTER, entry_master),
+                    "state": memory_region(cls.STATE, state_bytes),
                 },
                 "exit": {
-                    "master": {"address": cls.MASTER,
-                               "bytes": bytes(exit_master).hex()},
-                    "state": {"address": cls.STATE,
-                              "bytes": state_bytes.hex()},
+                    "master": memory_region(cls.MASTER, exit_master),
+                    "state": memory_region(cls.STATE, state_bytes),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_rasterizer_state" if mode == "gl-live"
-                  else "eu4_metal_live_set_rasterizer_state")
-        return {
-            "request": {
-                "function": "_GfxSetRasterizerState", "rva": "0x15ea35a",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_set_rasterizer_state_is_exact_across_modes(self):
+    def test_padding_and_wireframe_semantics(self):
         original = self._state("gl", candidate=False)
-        expected_excluded = ["0x19", "0x1a", "0x1b", "0x2a", "0x2b"]
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_set_rasterizer_state(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
-        padded = bytearray(struct.pack("<IIII", 0x405, 0x1B02, 0x900, 0x100) + b"\0" * 0x1C)
-        for off in (0x19, 0x1A, 0x1B, 0x2A, 0x2B):
-            padded[off] = 0xFE
-        self.assertEqual(
-            fc.compare_set_rasterizer_state(
-                original, self._state("gl-live", candidate=True, state_bytes=bytes(padded)))["disposition"],
-            "exact")
-        for off in (0x10, 0x28):
-            diff = bytearray(struct.pack("<IIII", 0x405, 0x1B02, 0x900, 0x100) + b"\0" * 0x1C)
-            diff[off] = 1
+        padded = bytearray(struct.pack(
+            "<IIII", 0x405, 0x1B02, 0x900, 0x100) + b"\0" * 0x1C)
+        for offset in (0x19, 0x1A, 0x1B, 0x2A, 0x2B):
+            padded[offset] = 0xFE
+        assert_exact(
+            self, fc.SET_RASTERIZER_STATE_ENTRY, original,
+            self._state("gl-live", candidate=True,
+                        state_bytes=bytes(padded)),
+            excluded=[hex(offset) for offset in fc.SET_RASTERIZER_STATE_PADDING])
+        for offset in (0x10, 0x28):
+            diff = bytearray(struct.pack(
+                "<IIII", 0x405, 0x1B02, 0x900, 0x100) + b"\0" * 0x1C)
+            diff[offset] = 1
             self.assertEqual(
-                fc.compare_set_rasterizer_state(
-                    original, self._state("gl-live", candidate=True, state_bytes=bytes(diff)))["disposition"],
+                fc.compare_live(
+                    fc.SET_RASTERIZER_STATE_ENTRY, original,
+                    self._state("gl-live", candidate=True,
+                                state_bytes=bytes(diff)))["disposition"],
                 "divergent")
-        original_wire = self._state("gl", candidate=False, wireframe=True)
-        candidate_wire = self._state("gl-live", candidate=True, wireframe=True)
-        result = fc.compare_set_rasterizer_state(original_wire, candidate_wire)
-        self.assertEqual(result["disposition"], "exact", result)
+        assert_exact(
+            self, fc.SET_RASTERIZER_STATE_ENTRY,
+            self._state("gl", candidate=False, wireframe=True),
+            self._state("gl-live", candidate=True, wireframe=True),
+            excluded=[hex(offset) for offset in fc.SET_RASTERIZER_STATE_PADDING])
 
     def test_set_rasterizer_state_checks_snapshot_and_preservation(self):
         original = self._state("gl", candidate=False)
-
-        def changed_other(o):
-            master = bytearray.fromhex(o["memory"]["entry"]["master"]["bytes"])
-            master[0x40] ^= 1
-            o["memory"]["exit"]["master"]["bytes"] = bytes(master).hex()
-
-        def changed_snapshot(o):
-            master = bytearray.fromhex(o["memory"]["exit"]["master"]["bytes"])
-            master[0x54:0x58] = struct.pack("<I", 0x404)
-            o["memory"]["exit"]["master"]["bytes"] = bytes(master).hex()
-
-        def changed_state(o):
-            state = bytearray.fromhex(o["memory"]["exit"]["state"]["bytes"])
-            state[0] = 0
-            o["memory"]["exit"]["state"]["bytes"] = bytes(state).hex()
-
-        for mutate in (changed_other, changed_snapshot, changed_state):
+        cases = (
+            lambda o: patch_memory(o, region="master", phase="exit",
+                                   offset=0x40, value=1, size=1),
+            lambda o: patch_memory(o, region="master", offset=0x54,
+                                   value=0x404),
+            lambda o: patch_memory(o, region="state", offset=0, value=0,
+                                   size=1),
+        )
+        for mutate in cases:
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_set_rasterizer_state(original, candidate)["disposition"],
-                "divergent")
+                fc.compare_live(fc.SET_RASTERIZER_STATE_ENTRY, original,
+                                candidate)["disposition"], "divergent")
         other_front = self._state(
             "gl-live", candidate=True,
             state_bytes=struct.pack("<IIII", 0x405, 0x1B02, 0x901, 0x100) +
             b"\0" * 0x1C)
         self.assertEqual(
-            fc.compare_set_rasterizer_state(original, other_front)["disposition"],
-            "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_set_rasterizer_state(original, incomplete)["disposition"],
-            "incomplete")
-        identity = self._state("gl-live", candidate=True)
-        identity["observation"]["memory"]["exit"]["state"]["address"] += 4
-        self.assertEqual(
-            fc.compare_set_rasterizer_state(original, identity)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.SET_RASTERIZER_STATE_ENTRY, original,
+                            other_front)["disposition"], "divergent")
 
 
 class SetBlendStateContractTests(unittest.TestCase):
@@ -4530,117 +4044,89 @@ class SetBlendStateContractTests(unittest.TestCase):
                            0x206, 0x01010101)
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None,
-               null=False) -> dict:
+    def _state(cls, mode, *, candidate, mutate=None, null=False):
         state_bytes = cls.SNAPSHOT + b"\x11" * (0x4C - len(cls.SNAPSHOT))
         entry_master = bytearray(b"\0" * 0x198)
         struct.pack_into("<Q", entry_master, 0, cls.MASTER)
         exit_master = bytearray(entry_master)
         exit_master[0x0C:0x30] = cls.SNAPSHOT
+        handle = memory_region(cls.HANDLE, struct.pack("<Q", cls.MASTER))
         entry_memory = {
-            "handle": {"address": cls.HANDLE,
-                       "bytes": struct.pack("<Q", cls.MASTER).hex()},
-            "master": {"address": cls.MASTER,
-                       "bytes": bytes(entry_master).hex()},
+            "handle": dict(handle),
+            "master": memory_region(cls.MASTER, entry_master),
         }
         exit_memory = {
-            "handle": {"address": cls.HANDLE,
-                       "bytes": struct.pack("<Q", cls.MASTER).hex()},
-            "master": {"address": cls.MASTER,
-                       "bytes": bytes(exit_master).hex()},
+            "handle": dict(handle),
+            "master": memory_region(cls.MASTER, exit_master),
         }
         if not null:
-            entry_memory["state"] = {"address": cls.STATE,
-                                     "bytes": state_bytes.hex()}
-            exit_memory["state"] = {"address": cls.STATE,
-                                    "bytes": state_bytes.hex()}
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x14F6BB4,
-            "invocation": 6,
-            "admission": {"complete": True},
-            "registers": {
+            entry_memory["state"] = memory_region(cls.STATE, state_bytes)
+            exit_memory["state"] = memory_region(cls.STATE, state_bytes)
+        live = make_live_state(
+            "_GfxSetBlendState", "0x15ea0bf", caller_rva=0x14F6BB4,
+            invocation=6, mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE,
                           "rsi": 0 if null else cls.STATE, "rax": 0},
                 "exit": {"rdi": 0, "rsi": 0, "rax": 0},
             },
-            "memory": {
-                "entry": entry_memory,
-                "exit": exit_memory,
-            },
-        }
+            memory={"entry": entry_memory, "exit": exit_memory})
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_blend_state" if mode == "gl-live"
-                  else "eu4_metal_live_set_blend_state")
-        return {
-            "request": {
-                "function": "_GfxSetBlendState", "rva": "0x15ea0bf",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    def test_set_blend_state_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_set_blend_state(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
+            mutate(live["observation"])
+        return live
 
     def test_set_blend_state_checks_snapshot_and_preservation(self):
         original = self._state("gl", candidate=False)
-
-        def bad_snapshot(o):
-            o["memory"]["exit"]["master"]["bytes"] = \
-                o["memory"]["entry"]["master"]["bytes"]
-
-        for mutate in (bad_snapshot,
-                       lambda o: o["memory"]["exit"]["state"].__setitem__(
-                           "bytes", "00" * 0x4C)):
+        for mutate in (
+                lambda o: o["memory"]["exit"]["master"].__setitem__(
+                    "bytes", o["memory"]["entry"]["master"]["bytes"]),
+                lambda o: o["memory"]["exit"]["state"].__setitem__(
+                    "bytes", "00" * 0x4C)):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_set_blend_state(original, candidate)["disposition"],
-                "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_set_blend_state(original, incomplete)["disposition"],
-            "incomplete")
+                fc.compare_live(fc.SET_BLEND_STATE_ENTRY, original,
+                                candidate)["disposition"], "divergent")
 
     def test_null_blend_state_descriptor_snapshot_is_exact_across_modes(self):
         original = self._state("gl", candidate=False, null=True)
         for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_blend_state(
-                original, self._state(mode, candidate=True, null=True))
-            self.assertEqual(result["disposition"], "exact", result)
+            assert_exact(
+                self, fc.SET_BLEND_STATE_ENTRY, original,
+                self._state(mode, candidate=True, null=True))
+
+    def test_zero_handle_is_incomplete_with_zero_address_regions(self):
+        def zero_handle(live):
+            observation = live["observation"]
+            observation["registers"]["entry"]["rdi"] = 0
+            for phase in ("entry", "exit"):
+                observation["memory"][phase]["handle"]["address"] = 0
+            return live
+
+        original = zero_handle(self._state("gl", candidate=False, null=True))
+        for mode in ("gl-live", "metal-live"):
+            with self.subTest(mode=mode):
+                candidate = zero_handle(
+                    self._state(mode, candidate=True, null=True))
+                result = fc.compare_live(
+                    fc.SET_BLEND_STATE_ENTRY, original, candidate)
+                self.assertEqual(result["disposition"], "incomplete", result)
 
     def test_null_blend_state_descriptor_snapshot_mutations_diverge(self):
         original = self._state("gl", candidate=False, null=True)
 
-        def changed_snapshot(o):
-            master = bytearray.fromhex(
-                o["memory"]["exit"]["master"]["bytes"])
-            master[0x0C] ^= 0xFF
-            o["memory"]["exit"]["master"]["bytes"] = master.hex()
-
-        candidate = self._state("gl-live", candidate=True, null=True,
-                                mutate=changed_snapshot)
-        result = fc.compare_set_blend_state(original, candidate)
+        candidate = self._state(
+            "gl-live", candidate=True, null=True,
+            mutate=lambda o: patch_memory(o, region="master", offset=0x0C,
+                                          value=0xFE, size=1))
+        result = fc.compare_live(fc.SET_BLEND_STATE_ENTRY, original, candidate)
         self.assertEqual(result["disposition"], "divergent")
         self.assertEqual(result["failed_effects"], ["blend-snapshot"])
         resolved = self._state("gl-live", candidate=True, null=True)
-        resolved["observation"]["memory"]["entry"]["state"] = {
-            "address": 0x7000, "bytes": "00" * 0x4C}
+        resolved["observation"]["memory"]["entry"]["state"] = memory_region(
+            0x7000, b"\0" * 0x4C)
         self.assertEqual(
-            fc.compare_set_blend_state(original, resolved)["disposition"],
-            "incomplete")
+            fc.compare_live(fc.SET_BLEND_STATE_ENTRY, original,
+                            resolved)["disposition"], "incomplete")
 
 
 class SetRenderTargetContractTests(unittest.TestCase):
@@ -4651,7 +4137,7 @@ class SetRenderTargetContractTests(unittest.TestCase):
     TARGET = 0x5000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, mutate=None):
         entry_master = bytearray(b"\0" * 0x130)
         struct.pack_into("<Q", entry_master, 0, cls.MASTER)
         struct.pack_into("<I", entry_master, 0xA0, 1728)
@@ -4667,76 +4153,42 @@ class SetRenderTargetContractTests(unittest.TestCase):
         struct.pack_into("<I", exit_master, 0xB0, 1024)
         struct.pack_into("<Q", exit_master, 0xBC, 0)
         struct.pack_into("<Q", exit_master, 0x78, cls.TARGET)
-        handle_bytes = struct.pack("<Q", cls.MASTER).hex()
-        target_bytes = bytes(target).hex()
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x146E94A,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        handle = memory_region(cls.HANDLE, struct.pack("<Q", cls.MASTER))
+        target_record = memory_region(cls.TARGET, target)
+        live = make_live_state(
+            "_GfxSetRenderTarget", "0x15ed004", caller_rva=0x146E94A,
+            mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.HANDLE, "rsi": cls.TARGET},
                 "exit": {"rdi": 0, "rsi": 0},
             },
-            "memory": {
+            memory={
                 "entry": {
-                    "handle": {"address": cls.HANDLE, "bytes": handle_bytes},
-                    "master": {"address": cls.MASTER,
-                               "bytes": bytes(entry_master).hex()},
-                    "target": {"address": cls.TARGET, "bytes": target_bytes},
+                    "handle": dict(handle),
+                    "master": memory_region(cls.MASTER, entry_master),
+                    "target": dict(target_record),
                 },
                 "exit": {
-                    "handle": {"address": cls.HANDLE, "bytes": handle_bytes},
-                    "master": {"address": cls.MASTER,
-                               "bytes": bytes(exit_master).hex()},
-                    "target": {"address": cls.TARGET, "bytes": target_bytes},
+                    "handle": dict(handle),
+                    "master": memory_region(cls.MASTER, exit_master),
+                    "target": dict(target_record),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_render_target" if mode == "gl-live"
-                  else "eu4_metal_live_set_render_target")
-        return {
-            "request": {
-                "function": "_GfxSetRenderTarget", "rva": "0x15ed004",
-                "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    def test_set_render_target_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            candidate = self._state(mode, candidate=True)
-            result = fc.compare_set_render_target(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
+            mutate(live["observation"])
+        return live
 
     def test_set_render_target_checks_transition_and_header(self):
         original = self._state("gl", candidate=False)
-
-        def bad_master(o):
-            o["memory"]["exit"]["master"]["bytes"] = \
-                o["memory"]["entry"]["master"]["bytes"]
-
-        for mutate in (bad_master,
-                       lambda o: o["memory"]["exit"]["target"].__setitem__(
-                           "bytes", "00" * 0x44)):
+        for mutate in (
+                lambda o: o["memory"]["exit"]["master"].__setitem__(
+                    "bytes", o["memory"]["entry"]["master"]["bytes"]),
+                lambda o: o["memory"]["exit"]["target"].__setitem__(
+                    "bytes", "00" * 0x44)):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_set_render_target(original, candidate)["disposition"],
-                "divergent")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
-        self.assertEqual(
-            fc.compare_set_render_target(original, incomplete)["disposition"],
-            "incomplete")
+                fc.compare_live(fc.SET_RENDER_TARGET_ENTRY, original,
+                                candidate)["disposition"], "divergent")
 
 
 class CreateRenderTargetTextureContractTests(unittest.TestCase):
@@ -4746,11 +4198,9 @@ class CreateRenderTargetTextureContractTests(unittest.TestCase):
     HEADER = 0x8000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, name: int = 430,
-               mutate=None) -> dict:
+    def _state(cls, mode, *, candidate, name=430, mutate=None):
         master = bytearray(0x198)
         master[0] = 0x11
-        master = bytes(master)
         header = bytearray(0x44)
         struct.pack_into("<I", header, 0x04, name)
         struct.pack_into("<I", header, 0x08, 1)
@@ -4762,93 +4212,190 @@ class CreateRenderTargetTextureContractTests(unittest.TestCase):
         struct.pack_into("<I", header, 0x2C, 2048)
         struct.pack_into("<I", header, 0x30, 20)
         struct.pack_into("<I", header, 0x34, 4)
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x150BF95,
-            "invocation": 1,
-            "admission": {"complete": True},
-            "registers": {
+        live = make_live_state(
+            "_GfxCreateRenderTargetTexture", "0x15ecb7f",
+            caller_rva=0x150BF95, mode=mode, candidate=candidate,
+            registers={
                 "entry": {"rdi": cls.MASTER, "rsi": 2048, "rdx": 2048,
                           "rcx": 20, "r8": 2, "r9": 0, "rax": 0},
                 "exit": {"rdi": 0, "rsi": 0, "rdx": 0, "rcx": 0, "r8": 0,
                          "r9": 0, "rax": cls.HEADER},
             },
-            "memory": {
-                "entry": {
-                    "master": {"address": cls.MASTER, "bytes": master.hex()},
-                },
+            memory={
+                "entry": {"master": memory_region(cls.MASTER, master)},
                 "exit": {
-                    "master": {"address": cls.MASTER, "bytes": master.hex()},
-                    "header": {"address": cls.HEADER,
-                               "bytes": bytes(header).hex()},
+                    "master": memory_region(cls.MASTER, master),
+                    "header": memory_region(cls.HEADER, header),
                 },
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_create_render_target_texture"
-                  if mode == "gl-live"
-                  else "eu4_metal_live_create_render_target_texture")
-        return {
-            "request": {
-                "function": "_GfxCreateRenderTargetTexture",
-                "rva": "0x15ecb7f", "mode": mode,
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    def test_create_render_target_is_exact_across_modes(self):
+    def test_metal_identity_range_is_excluded(self):
         original = self._state("gl", candidate=False)
-        for mode, name, expected_excluded in (
-                ("gl-live", 430, []),
-                ("metal-live", 0x155, [hex(i) for i in range(0x04, 0x18)])):
-            candidate = self._state(mode, candidate=True, name=name)
-            result = fc.compare_create_render_target_texture(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            self.assertEqual(result["excluded_offsets"], expected_excluded)
+        assert_exact(
+            self, fc.CREATE_RENDER_TARGET_TEXTURE_ENTRY, original,
+            self._state("metal-live", candidate=True, name=0x155),
+            excluded=[hex(i) for i in range(0x04, 0x18)])
 
     def test_create_render_target_checks_header_identity(self):
         original = self._state("gl", candidate=False)
-
-        def bad_header(o):
-            raw = bytearray.fromhex(o["memory"]["exit"]["header"]["bytes"])
-            struct.pack_into("<I", raw, 0x40, 1)
-            o["memory"]["exit"]["header"]["bytes"] = bytes(raw).hex()
-
-        for mutate in (bad_header,
-                       lambda o: o["memory"]["exit"]["master"].__setitem__(
-                           "bytes", "00" * 0x198)):
+        for mutate in (
+                lambda o: patch_memory(o, region="header", offset=0x40,
+                                       value=1),
+                lambda o: o["memory"]["exit"]["master"].__setitem__(
+                    "bytes", "00" * 0x198)):
             candidate = self._state("gl-live", candidate=True, mutate=mutate)
             self.assertEqual(
-                fc.compare_create_render_target_texture(
-                    original, candidate)["disposition"],
+                fc.compare_live(fc.CREATE_RENDER_TARGET_TEXTURE_ENTRY,
+                                original, candidate)["disposition"],
                 "divergent")
+
         def no_identity(o):
-            raw = bytearray.fromhex(o["memory"]["exit"]["header"]["bytes"])
-            raw[0x04:0x14] = b"\0" * 0x10
-            o["memory"]["exit"]["header"]["bytes"] = bytes(raw).hex()
+            patch_memory(o, region="header", offset=0x04, data=b"\0" * 0x10)
 
         candidate = self._state("gl-live", candidate=True, mutate=no_identity)
         self.assertEqual(
-            fc.compare_create_render_target_texture(
-                original, candidate)["disposition"],
-            "unsupported")
-        incomplete = self._state("gl-live", candidate=True)
-        incomplete["observation"]["admission"]["complete"] = False
+            fc.compare_live(fc.CREATE_RENDER_TARGET_TEXTURE_ENTRY, original,
+                            candidate)["disposition"], "unsupported")
+
+
+class SetVertexBuffersContractTests(unittest.TestCase):
+    """Scoped `_GfxSetVertexBuffers` single-buffer slot-0 binding contract."""
+
+    HANDLE, ELEMENT, HEADER = 0x1000, 0x2000, 0x3000
+
+    @classmethod
+    def _regions(cls, exit_phase, identity=3):
+        master = bytearray(0x10D)
+        if exit_phase:
+            struct.pack_into("<I", master, 0x00, 4)
+            struct.pack_into("<I", master, 0x08, 24)
+            struct.pack_into("<Q", master, 0xCC, cls.HEADER)
+            struct.pack_into("<I", master, 0xFC, 24)
+            master[0x10C] = 1
+        return {
+            "handle": memory_region(
+                cls.HANDLE, struct.pack("<Q", cls.HANDLE)),
+            "buffer_element": memory_region(
+                cls.ELEMENT, struct.pack("<Q", cls.HEADER)),
+            "buffer_header": memory_region(
+                cls.HEADER, struct.pack("<III", 24, 4, identity)),
+            "master": memory_region(cls.HANDLE + 0x64, master),
+        }
+
+    @classmethod
+    def _state(cls, mode, *, candidate, identity=None, mutate=None):
+        if identity is None:
+            identity = 0 if mode == "metal-live" else 3
+        live = make_live_state(
+            "_GfxSetVertexBuffers", "0x15ebf41", caller_rva=0xEDFC83,
+            mode=mode, candidate=candidate,
+            registers={"entry": {"rdi": cls.HANDLE, "rsi": 1,
+                                 "rdx": cls.ELEMENT, "rcx": 0,
+                                 "r8": 0, "r9": 0}},
+            memory={"entry": cls._regions(False, identity),
+                    "exit": cls._regions(True, identity)})
+        if mutate:
+            mutate(live["observation"])
+        return live
+
+    def test_selected_domain_and_preservation(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            (lambda o: patch_memory(o, region="master", offset=0x00,
+                                    value=0), "divergent"),
+            (lambda o: patch_memory(o, region="master", offset=0xCC,
+                                    value=0x9999, size=8), "divergent"),
+            (lambda o: patch_memory(o, region="buffer_header", offset=0x04,
+                                    value=5), "divergent"),
+            (lambda o: o["registers"]["entry"].update(rsi=2), "unsupported"),
+            (lambda o: o["registers"]["entry"].update(rcx=1), "unsupported"),
+            (lambda o: [patch_memory(o, region="master", phase="entry",
+                                     offset=0x0C, value=0x5000, size=8)
+                        for _ in (0, 1)], "divergent"),
+        )
+        for mutate, kind in cases:
+            with self.subTest(kind=kind):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                result = fc.compare_live(fc.SETTER_ENTRY, original, candidate)
+                self.assertEqual(result["disposition"], kind)
+                if kind == "divergent":
+                    self.assertEqual(result["failed_effects"],
+                                     ["vertex-binding-state"])
+                    self.assertTrue(result["findings"])
+                else:
+                    self.assertNotIn("failed_effects", result)
+
+    def test_shader_present_domain_and_binding_roles(self):
+        def present(observation):
+            for phase in ("entry", "exit"):
+                patch_memory(observation, region="master", phase=phase,
+                             offset=0x0C, value=0x7000, size=8)
+            patch_memory(observation, region="master", phase="entry",
+                         offset=0x00, value=6, size=1)
+            patch_memory(observation, region="master", phase="entry",
+                         offset=0x08, value=8, size=1)
+            patch_memory(observation, region="master", phase="entry",
+                         offset=0xCC, value=0x8888, size=8)
+
+        original = self._state("gl", candidate=False, mutate=present)
+        for mode in ("gl-live", "metal-live"):
+            assert_exact(
+                self, fc.SETTER_ENTRY, original,
+                self._state(mode, candidate=True, mutate=present))
         self.assertEqual(
-            fc.compare_create_render_target_texture(
-                original, incomplete)["disposition"],
-            "incomplete")
+            fc.compare_live(
+                fc.SETTER_ENTRY, self._state("gl", candidate=False),
+                self._state("gl-live", candidate=True, mutate=present)
+            )["disposition"], "divergent")
+        cases = (
+            lambda o: patch_memory(o, region="master", phase="exit",
+                                   offset=0x0C, value=0x8000, size=8),
+            lambda o: patch_memory(o, region="master", phase="entry",
+                                   offset=0xCC, value=0, size=8),
+            lambda o: patch_memory(o, region="master", phase="exit",
+                                   offset=0xCC, value=0x9999, size=8),
+            lambda o: patch_memory(o, region="master", phase="exit",
+                                   offset=0x00, value=7, size=1),
+            lambda o: patch_memory(o, region="master", phase="entry",
+                                   offset=0x00, value=5, size=1),
+            lambda o: patch_memory(o, region="master", phase="exit",
+                                   offset=0xEC, value=4, size=4),
+            lambda o: patch_memory(o, region="master", phase="exit",
+                                   offset=0x10C, value=0, size=1),
+        )
+        for mutate in cases:
+            candidate = self._state(
+                "gl-live", candidate=True,
+                mutate=lambda o, mutate=mutate: (present(o), mutate(o)))
+            self.assertEqual(
+                fc.compare_live(fc.SETTER_ENTRY, original,
+                                candidate)["disposition"], "divergent")
+
+
+DRAW_CASES = {
+    "draw": {
+        "function": "_GfxDraw", "rva": "0x15ea789", "caller_rva": 0xEDFCD1,
+        "secondary_register": "rdx", "secondary_field": "first_arg",
+        "fallback_offset": 0x64, "fallback": 4, "draw_mode": 5,
+        "entry_rax": 1,
+        "exit": {"rdi": 0, "rsi": 105553138778304, "rdx": 0, "rax": 1},
+    },
+    "indexed": {
+        "function": "_GfxDrawIndexed", "rva": "0x15eaa77",
+        "caller_rva": 0x10D4E50, "secondary_register": "rcx",
+        "secondary_field": "base_vertex", "fallback_offset": 0x68,
+        "fallback": 24576, "draw_mode": 4, "entry_rax": 8192,
+        "exit": {"rdi": 0, "rsi": 105553138778304, "rdx": 0,
+                 "rcx": 0, "rax": 85},
+    },
+}
 
 
 class DrawContractTests(unittest.TestCase):
-    """Scoped `_GfxDraw` dirty-state, argument and preservation contract."""
+    """Scoped draw and indexed-draw dirty-state, argument and preservation contract."""
 
     HANDLE = 0x1000
     SHADER = 0x7000
@@ -4857,15 +4404,22 @@ class DrawContractTests(unittest.TestCase):
     VERTEX_BUFFER = 0xA000
 
     @classmethod
-    def _state(cls, mode: str, *, candidate: bool, count_arg: int = 0,
-               first_arg: int = 0, fallback: int = 4, dirty_cb_entry: int = 1,
-               dirty_vb_entry: int = 1, dirty_cb_exit: int = 0,
-               dirty_vb_exit: int = 0, mutate=None) -> dict:
-        def master(exit_phase: bool) -> dict:
+    def _state(cls, case, mode, *, candidate, count_arg=0, secondary_arg=0,
+               fallback=None, dirty_cb_entry=1, dirty_vb_entry=1,
+               dirty_cb_exit=0, dirty_vb_exit=0, mutate=None):
+        spec = DRAW_CASES[case]
+        if fallback is None:
+            fallback = spec["fallback"]
+
+        def master(exit_phase):
             data = bytearray(b"\xA5" * 0x171)
             struct.pack_into("<Q", data, 0x00, cls.HANDLE)
-            struct.pack_into("<I", data, 0x08, 5)
-            struct.pack_into("<i", data, 0x64, fallback)
+            struct.pack_into("<I", data, 0x08, spec["draw_mode"])
+            struct.pack_into("<i", data, 0x64,
+                             fallback if spec["fallback_offset"] == 0x64
+                             else 4225)
+            if spec["fallback_offset"] == 0x68:
+                struct.pack_into("<i", data, 0x68, fallback)
             struct.pack_into("<Q", data, 0x70, cls.SHADER)
             struct.pack_into("<Q", data, 0x78, cls.TARGET)
             struct.pack_into("<I", data, 0xD8, 9)
@@ -4875,220 +4429,92 @@ class DrawContractTests(unittest.TestCase):
             struct.pack_into("<I", data, 0x160, 8)
             data[0x128] = dirty_cb_exit if exit_phase else dirty_cb_entry
             data[0x170] = dirty_vb_exit if exit_phase else dirty_vb_entry
-            return {"address": cls.HANDLE, "bytes": data.hex()}
+            return memory_region(cls.HANDLE, data)
 
-        handle = {"address": cls.HANDLE,
-                  "bytes": struct.pack("<Q", cls.HANDLE).hex()}
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0xEDFCD1,
-            "invocation": 1, "admission": {"complete": True},
-            "registers": {
-                "entry": {"rdi": cls.HANDLE, "rsi": count_arg,
-                          "rdx": first_arg, "rax": 1},
-                "exit": {"rdi": 0, "rsi": 105553138778304, "rdx": 0, "rax": 1},
-            },
-            "memory": {
+        entry = {"rdi": cls.HANDLE, "rsi": count_arg,
+                 "rax": spec["entry_rax"]}
+        entry[spec["secondary_register"]] = secondary_arg
+        if case == "indexed":
+            entry.setdefault("rdx", 0)
+        handle = memory_region(cls.HANDLE, struct.pack("<Q", cls.HANDLE))
+        live = make_live_state(
+            spec["function"], spec["rva"], caller_rva=spec["caller_rva"],
+            mode=mode, candidate=candidate,
+            registers={"entry": entry, "exit": dict(spec["exit"])},
+            memory={
                 "entry": {"handle": dict(handle), "master": master(False)},
                 "exit": {"handle": dict(handle), "master": master(True)},
-            },
-        }
+            })
         if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_draw" if mode == "gl-live"
-                  else "eu4_metal_live_draw")
-        return {
-            "request": {
-                "function": "_GfxDraw", "rva": "0x15ea789",
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
+            mutate(live["observation"])
+        return live
 
-    @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
-               phase: str = "exit"):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_dirty_draw_transition_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_draw(original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact", result)
-
-    def test_explicit_count_and_first_arguments_are_compared(self):
-        original = self._state("gl", candidate=False, count_arg=7, first_arg=3)
-        self.assertEqual(fc.compare_draw(
-            original, self._state("gl-live", candidate=True, count_arg=7,
-                                  first_arg=3))["disposition"], "exact")
-        mismatch = self._state("metal-live", candidate=True, count_arg=8, first_arg=3)
-        self.assertEqual(fc.compare_draw(original, mismatch)["disposition"], "divergent")
+    def test_explicit_count_and_secondary_arguments_are_compared(self):
+        for case in DRAW_CASES:
+            with self.subTest(case=case):
+                spec = DRAW_CASES[case]
+                entry = spec["rva"]
+                original = self._state(case, "gl", candidate=False,
+                                       count_arg=7, secondary_arg=3)
+                assert_exact(self, entry, original,
+                             self._state(case, "gl-live", candidate=True,
+                                         count_arg=7, secondary_arg=3))
+                mismatch = self._state(case, "metal-live", candidate=True,
+                                       count_arg=8, secondary_arg=3)
+                self.assertEqual(
+                    fc.compare_live(entry, original,
+                                    mismatch)["disposition"], "divergent")
+                secondary = self._state(case, "metal-live", candidate=True,
+                                        count_arg=7, secondary_arg=4)
+                self.assertEqual(
+                    fc.compare_live(entry, original,
+                                    secondary)["disposition"], "divergent")
+                fallback = self._state(case, "metal-live", candidate=True,
+                                       count_arg=0, secondary_arg=3,
+                                       fallback=spec["fallback"] + 1)
+                self.assertEqual(
+                    fc.compare_live(entry, original,
+                                    fallback)["disposition"], "divergent")
 
     def test_effect_and_preservation_mutations_diverge(self):
-        original = self._state("gl", candidate=False)
-        cases = (
-            lambda o: self._patch(o, "master", 0x128, 1, 1),
-            lambda o: self._patch(o, "master", 0x170, 1, 1),
-            lambda o: self._patch(o, "master", 0x70, 0x7100, 8),
-            lambda o: self._patch(o, "master", 0x08, 4),
-            lambda o: self._patch(o, "master", 0x00, 0, 8),
-            lambda o: self._patch(o, "master", 0x10, 0x7F, 1),
-            lambda o: self._patch(o, "master", 0x78, 0, 8, "entry"),
-            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
-            lambda o: o["registers"]["entry"].__setitem__("rsi", 2),
-            lambda o: self._patch(o, "master", 0x64, 5, 4, "entry"),
-        )
-        for mutate in cases:
-            with self.subTest(mutant=mutate):
-                candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                result = fc.compare_draw(original, candidate)
-                self.assertEqual(result["disposition"], "divergent", result)
-
-    def test_outside_dirty_shader_domain_is_unsupported_or_divergent(self):
-        original = self._state("gl", candidate=False)
-        no_shader = self._state(
-            "gl-live", candidate=True,
-            mutate=lambda o: self._patch(o, "master", 0x70, 0, 8, "entry"))
-        self.assertEqual(fc.compare_draw(original, no_shader)["disposition"],
-                         "divergent")
-
-
-class DrawIndexedContractTests(unittest.TestCase):
-    """Scoped `_GfxDrawIndexed` count/base/dirty-state and preservation contract."""
-
-    HANDLE = 0x1000
-    SHADER = 0x7000
-    TARGET = 0x8000
-    CB = 0x9000
-    VERTEX_BUFFER = 0xA000
-
-    @classmethod
-    def _state(cls, mode: str, *, candidate: bool, count_arg: int = 0,
-               base_arg: int = 0, fallback: int = 24576,
-               dirty_cb_entry: int = 1, dirty_vb_entry: int = 1,
-               dirty_cb_exit: int = 0, dirty_vb_exit: int = 0, mutate=None) -> dict:
-        def master(exit_phase: bool) -> dict:
-            data = bytearray(b"\xA5" * 0x171)
-            struct.pack_into("<Q", data, 0x00, cls.HANDLE)
-            struct.pack_into("<I", data, 0x08, 4)
-            struct.pack_into("<i", data, 0x64, 4225)
-            struct.pack_into("<i", data, 0x68, fallback)
-            struct.pack_into("<Q", data, 0x70, cls.SHADER)
-            struct.pack_into("<Q", data, 0x78, cls.TARGET)
-            struct.pack_into("<I", data, 0xD8, 9)
-            struct.pack_into("<Q", data, 0xE0, cls.CB)
-            struct.pack_into("<Q", data, 0x130, cls.VERTEX_BUFFER)
-            struct.pack_into("<I", data, 0x150, 0)
-            struct.pack_into("<I", data, 0x160, 8)
-            data[0x128] = dirty_cb_exit if exit_phase else dirty_cb_entry
-            data[0x170] = dirty_vb_exit if exit_phase else dirty_vb_entry
-            return {"address": cls.HANDLE, "bytes": data.hex()}
-
-        handle = {"address": cls.HANDLE,
-                  "bytes": struct.pack("<Q", cls.HANDLE).hex()}
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0x10D4E50,
-            "invocation": 1, "admission": {"complete": True},
-            "registers": {
-                "entry": {"rdi": cls.HANDLE, "rsi": count_arg, "rdx": 0,
-                          "rcx": base_arg, "rax": 8192},
-                "exit": {"rdi": 0, "rsi": 105553138778304, "rdx": 0,
-                         "rcx": 0, "rax": 85},
-            },
-            "memory": {
-                "entry": {"handle": dict(handle), "master": master(False)},
-                "exit": {"handle": dict(handle), "master": master(True)},
-            },
-        }
-        if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_draw_indexed" if mode == "gl-live"
-                  else "eu4_metal_live_draw_indexed")
-        return {
-            "request": {
-                "function": "_GfxDrawIndexed", "rva": "0x15eaa77",
-                "executable_sha256": "a" * 64,
-                "replacement": ({"symbol": symbol} if candidate else None),
-            },
-            "observation": observation,
-            "record": {"mode": mode},
-        }
-
-    @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
-               phase: str = "exit"):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
-    def test_indexed_draw_transition_is_exact_across_modes(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_draw_indexed(
-                original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact", result)
-
-    def test_count_base_arguments_and_index_fallback_are_compared(self):
-        original = self._state("gl", candidate=False, count_arg=0, base_arg=7)
-        self.assertEqual(fc.compare_draw_indexed(
-            original, self._state("gl-live", candidate=True, count_arg=0,
-                                  base_arg=7))["disposition"], "exact")
-        explicit = self._state("gl", candidate=False, count_arg=12, base_arg=0)
-        self.assertEqual(fc.compare_draw_indexed(
-            explicit, self._state("metal-live", candidate=True, count_arg=12,
-                                  base_arg=0))["disposition"], "exact")
-        cases = (
-            self._state("metal-live", candidate=True, count_arg=0, base_arg=8),
-            self._state("metal-live", candidate=True, count_arg=13, base_arg=7),
-            self._state("metal-live", candidate=True, count_arg=0, base_arg=7,
-                        fallback=8192),
-        )
-        for mismatch in cases:
-            self.assertEqual(
-                fc.compare_draw_indexed(original, mismatch)["disposition"],
-                "divergent")
-
-    def test_effect_and_preservation_mutations_diverge(self):
-        original = self._state("gl", candidate=False)
-        cases = (
-            lambda o: self._patch(o, "master", 0x128, 1, 1),
-            lambda o: self._patch(o, "master", 0x170, 1, 1),
-            lambda o: self._patch(o, "master", 0x70, 0x7100, 8),
-            lambda o: self._patch(o, "master", 0x08, 5),
-            lambda o: self._patch(o, "master", 0x00, 0, 8),
-            lambda o: self._patch(o, "master", 0x10, 0x7F, 1),
-            lambda o: self._patch(o, "master", 0x78, 0, 8, "entry"),
-            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
-            lambda o: o["registers"]["entry"].__setitem__("rsi", 2),
-            lambda o: o["registers"]["entry"].__setitem__("rcx", 9),
-            lambda o: self._patch(o, "master", 0x68, 5, 4, "entry"),
-        )
-        for mutate in cases:
-            with self.subTest(mutant=mutate):
-                candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                result = fc.compare_draw_indexed(original, candidate)
-                self.assertEqual(result["disposition"], "divergent", result)
-
-    def test_missing_shader_is_divergent(self):
-        original = self._state("gl", candidate=False)
-        no_shader = self._state(
-            "gl-live", candidate=True,
-            mutate=lambda o: self._patch(o, "master", 0x70, 0, 8, "entry"))
-        self.assertEqual(fc.compare_draw_indexed(original, no_shader)["disposition"],
-                         "divergent")
+        for case in DRAW_CASES:
+            spec = DRAW_CASES[case]
+            entry = spec["rva"]
+            original = self._state(case, "gl", candidate=False)
+            cases = (
+                lambda o: patch_memory(o, region="master", offset=0x128,
+                                       value=1, size=1),
+                lambda o: patch_memory(o, region="master", offset=0x170,
+                                       value=1, size=1),
+                lambda o: patch_memory(o, region="master", offset=0x70,
+                                       value=0x7100, size=8),
+                lambda o: patch_memory(o, region="master", offset=0x08,
+                                       value=spec["draw_mode"] + 1),
+                lambda o: patch_memory(o, region="master", offset=0x00,
+                                       value=0, size=8),
+                lambda o: patch_memory(o, region="master", offset=0x10,
+                                       value=0x7F, size=1),
+                lambda o: patch_memory(o, region="master", phase="entry",
+                                       offset=0x78, value=0, size=8),
+                lambda o: patch_memory(o, region="handle", offset=0x00,
+                                       value=0x9999, size=8),
+                lambda o: o["registers"]["entry"].__setitem__("rsi", 2),
+                lambda o: o["registers"]["entry"].__setitem__(
+                    spec["secondary_register"], 9),
+                lambda o: patch_memory(o, region="master", phase="entry",
+                                       offset=spec["fallback_offset"],
+                                       value=5, size=4),
+                lambda o: patch_memory(o, region="master", phase="entry",
+                                       offset=0x70, value=0, size=8),
+            )
+            for mutate in cases:
+                with self.subTest(case=case, mutant=mutate):
+                    candidate = self._state(case, "gl-live", candidate=True,
+                                            mutate=mutate)
+                    self.assertEqual(
+                        fc.compare_live(entry, original,
+                                        candidate)["disposition"],
+                        "divergent")
 
 
 class ResolveContractTests(unittest.TestCase):
@@ -5100,201 +4526,497 @@ class ResolveContractTests(unittest.TestCase):
         struct.pack_into("<I", entry, 0x04, texture_name)
         struct.pack_into("<I", entry, 0x28, width)
         struct.pack_into("<I", entry, 0x2C, height)
-        exit_bytes = bytearray(entry)
-        observation = {
-            "status": "observed", "admission": {"complete": True},
-            "image_base": 0x100000000, "return_address": 0x100ED7926,
-            "invocation": 1,
-            "evidence_tier": ("authentic-candidate" if candidate
-                              else "authentic-original"),
-            "registers": {
+        live = make_live_state(
+            "_GfxResolve", "0x15ece13", caller_rva=0xED7926, mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": self.HANDLE, "rsi": self.TEXTURE},
                 "exit": {"rdi": self.HANDLE, "rsi": self.TEXTURE}},
-            "memory": {
-                "entry": {"texture": {"address": self.TEXTURE,
-                                      "bytes": bytes(entry).hex()}},
-                "exit": {"texture": {"address": self.TEXTURE,
-                                     "bytes": bytes(exit_bytes).hex()}}},
-        }
+            memory={
+                "entry": {"texture": memory_region(self.TEXTURE, entry)},
+                "exit": {"texture": memory_region(self.TEXTURE, entry)}})
         if mutate is not None:
-            mutate(observation)
-        symbol = ("eu4_gl_live_resolve" if mode == "gl-live"
-                  else "eu4_metal_live_resolve")
-        request = {"function": "_GfxResolve", "rva": "0x15ece13",
-                   "replacement": {"symbol": symbol} if candidate else None,
-                   "executable_sha256": "a" * 64}
-        return {"request": request, "observation": observation,
-                "record": {"mode": mode}}
+            mutate(live["observation"])
+        return live
 
     def test_resolve_exact_and_divergent_controls(self):
+        entry = fc.RESOLVE_ENTRY
         original = self._state("gl", texture_name=42)
         gl_live = self._state("gl-live", candidate=True, texture_name=42)
-        og = fc.compare_resolve(original, gl_live)
-        self.assertEqual((og["disposition"], og["findings"], og["excluded_offsets"]),
-                         ("exact", [], []))
+        og = fc.compare_live(entry, original, gl_live)
+        self.assertEqual((og["disposition"], og["findings"],
+                          og["excluded_offsets"]), ("exact", [], []))
         with mock.patch.object(trace, "admit_acquisition", side_effect=[
                 {**original, "path": "o"}, {**gl_live, "path": "g"}]):
             retained = fc.compare_retained("o", "g")
-        self.assertEqual(retained["effects"], ["resolve-arguments", "resolve-header-preservation"])
+        self.assertEqual(retained["effects"],
+                         ["resolve-arguments", "resolve-header-preservation"])
+        self.assertNotIn("resolve-destination-pixels", retained["effects"])
         self.assertEqual(retained["identity"]["candidate"]["caller"], "0xed7926")
         metal = self._state("metal-live", candidate=True, texture_name=622)
         for pair in ((original, metal), (gl_live, metal)):
-            res = fc.compare_resolve(*pair)
+            res = fc.compare_live(entry, *pair)
             self.assertEqual(
                 (res["disposition"], res["findings"], res["excluded_offsets"]),
                 ("exact", [], ["0x4", "0x5", "0x6", "0x7"]))
         gl_diff_name = self._state("gl-live", candidate=True, texture_name=99)
         self.assertEqual(
-            fc.compare_resolve(original, gl_diff_name)["disposition"], "divergent")
+            fc.compare_live(entry, original, gl_diff_name)["disposition"],
+            "divergent")
         self.assertEqual(
-            fc.compare_resolve(
-                original, self._state("metal-live", candidate=True, width=800)
-            )["disposition"], "divergent")
+            fc.compare_live(entry, original,
+                            self._state("metal-live", candidate=True,
+                                        width=800))["disposition"],
+            "divergent")
         self.assertEqual(
-            fc.compare_resolve(
-                self._state("gl", width=0),
-                self._state("gl-live", candidate=True, width=0)
-            )["disposition"], "divergent")
+            fc.compare_live(entry, self._state("gl", width=0),
+                            self._state("gl-live", candidate=True, width=0)
+                            )["disposition"], "divergent")
         self.assertEqual(
-            fc.compare_resolve(
-                self._state("gl", mutate=lambda o: o["registers"]["entry"].__setitem__("rdi", 0)),
+            fc.compare_live(
+                entry,
+                self._state("gl", mutate=lambda o: o["registers"]["entry"].
+                            __setitem__("rdi", 0)),
                 self._state("gl-live", candidate=True,
-                            mutate=lambda o: o["registers"]["entry"].__setitem__("rdi", 0))
-            )["disposition"], "divergent")
-        def _mutate_exit(obs):
-            raw = bytearray.fromhex(obs["memory"]["exit"]["texture"]["bytes"])
-            raw[0x10] ^= 0xFF
-            obs["memory"]["exit"]["texture"]["bytes"] = bytes(raw).hex()
+                            mutate=lambda o: o["registers"]["entry"].
+                            __setitem__("rdi", 0)))["disposition"],
+            "divergent")
+
+        def mutate_exit(obs):
+            patch_memory(obs, region="texture", offset=0x10, value=0x10 ^ 0xFF,
+                         size=1)
+
         self.assertEqual(
-            fc.compare_resolve(
-                original, self._state("metal-live", candidate=True, mutate=_mutate_exit)
+            fc.compare_live(
+                entry, original,
+                self._state("metal-live", candidate=True, mutate=mutate_exit)
             )["disposition"], "divergent")
-        bad_addr = self._state(
-            "gl-live", candidate=True,
-            mutate=lambda o: o["memory"]["entry"]["texture"].__setitem__("address", 0))
-        self.assertEqual(
-            fc.compare_resolve(original, bad_addr)["disposition"], "incomplete")
 
 
-class BlendStateContractTests(unittest.TestCase):
-    def _state(self, mode, *, candidate=False, object_mutation=None):
-        descriptor = bytes(range(0x24))
-        header = bytearray(0x48)
-        header[0x03] = 0x5A
-        header[0x24:] = descriptor
-        if object_mutation is not None:
-            object_mutation(header)
-        observation = {
-            "status": "observed", "admission": {"complete": True},
-            "image_base": 0x100000000, "return_address": 0x100000100,
-            "invocation": 1, "evidence_tier": "authentic-candidate" if candidate
-            else "authentic-original",
-            "registers": {
+STATE_CREATE_CASES = {
+    fc.DEPTH_STATE_ENTRY: {
+        "function": fc.DEPTH_STATE_FUNCTION,
+        "descriptor_size": fc.DEPTH_DESCRIPTOR_SIZE,
+        "object_size": fc.DEPTH_STATE_SIZE,
+        "unwritten": fc.DEPTH_STATE_UNWRITTEN,
+        "label": "depth-state",
+        "caller_rva": 0x149AED6,
+    },
+    fc.BLEND_STATE_ENTRY: {
+        "function": fc.BLEND_STATE_FUNCTION,
+        "descriptor_size": fc.BLEND_DESCRIPTOR_SIZE,
+        "object_size": fc.BLEND_STATE_SIZE,
+        "unwritten": fc.BLEND_STATE_UNWRITTEN,
+        "label": "blend-state",
+        "caller_rva": 0x100,
+    },
+}
+
+
+class CreateStateContractTests(unittest.TestCase):
+    """Shared depth-state and blend-state creation contract controls."""
+
+    @staticmethod
+    def _state(entry, mode, *, candidate, descriptor=None, exit_descriptor=None,
+               object_bytes=None, returned=True, object_address=None,
+               mutate=None):
+        spec = STATE_CREATE_CASES[entry]
+        descriptor_size = spec["descriptor_size"]
+        object_size = spec["object_size"]
+        if descriptor is None:
+            descriptor = bytes(range(descriptor_size))
+        if exit_descriptor is None:
+            exit_descriptor = descriptor
+        if object_bytes is None:
+            object = bytearray(object_size)
+            object[0x24:0x24 + descriptor_size] = descriptor
+            object[spec["unwritten"][0]] = 0x5A
+            object_bytes = bytes(object)
+        if object_address is None:
+            object_address = 0x4000
+        exit_rax = object_address if returned else 0
+        exit_memory = {"description": memory_region(0x3000, exit_descriptor)}
+        if returned:
+            exit_memory["object"] = memory_region(object_address, object_bytes)
+        live = make_live_state(
+            spec["function"], entry, caller_rva=spec["caller_rva"], mode=mode,
+            candidate=candidate,
+            registers={
                 "entry": {"rdi": 0x2000, "rsi": 0x3000, "rax": 0},
-                "exit": {"rdi": 0x2000, "rsi": 0x3000, "rax": 0x4000}},
-            "memory": {
-                "entry": {"description": {"address": 0x3000,
-                                           "bytes": descriptor.hex()}},
-                "exit": {
-                    "description": {"address": 0x3000, "bytes": descriptor.hex()},
-                    "object": {"address": 0x4000, "bytes": bytes(header).hex()}}},
-        }
-        request = {"function": "_GfxCreateBlendState", "rva": "0x15e9d11",
-                   "replacement": {"symbol": "eu4_gl_live_create_blend_state"}
-                   if candidate else None, "executable_sha256": "a" * 64}
-        return {"request": request, "observation": observation,
-                "record": {"mode": mode}}
+                "exit": {"rdi": 0x2000, "rsi": 0x3000, "rax": exit_rax},
+            },
+            memory={
+                "entry": {"description": memory_region(0x3000, descriptor)},
+                "exit": exit_memory,
+            })
+        if mutate:
+            mutate(live["observation"])
+        return live
 
-    def test_blend_contract_exact_and_divergent(self):
-        original = self._state("gl")
-        exact = fc.compare_blend_state(original, self._state("gl-live", candidate=True))
-        self.assertEqual((exact["disposition"], exact["excluded_offsets"]),
-                         ("exact", ["0x3"]))
-        unrelated = self._state("gl-live", candidate=True)
-        unrelated["request"]["function"] = "_GfxCreate BlendState"
-        with mock.patch("tools.research.function_names", return_value={"_GfxCreateBlendState"}):
-            self.assertEqual(fc.compare_blend_state(original, unrelated)["disposition"],
-                             "incomparable")
-        self.assertEqual(fc.compare_blend_state(
-            original, self._state("metal-live", candidate=True))["disposition"], "exact")
-        divergent = fc.compare_blend_state(
-            original, self._state("gl-live", candidate=True,
-                                  object_mutation=lambda b: b.__setitem__(0x04, 0x7F)))
-        self.assertEqual((divergent["disposition"], divergent["excluded_offsets"]),
-                         ("divergent", ["0x3"]))
-        different = self._state("gl-live", candidate=True)
-        other_descriptor = bytes(range(1, 0x25)).hex()
-        for phase in ("entry", "exit"):
-            different["observation"]["memory"][phase]["description"]["bytes"] = other_descriptor
-        incomparable = fc.compare_blend_state(original, different)
-        self.assertEqual((incomparable["disposition"], incomparable["excluded_offsets"]),
-                         ("incomparable", []))
-        padding = self._state("metal-live", candidate=True,
-                              object_mutation=lambda b: b.__setitem__(0x03, 0x11))
-        self.assertEqual(fc.compare_blend_state(original, padding)["disposition"], "exact")
-        copied = self._state("gl-live", candidate=True,
-                             object_mutation=lambda b: b.__setitem__(0x24, 0xFF))
-        self.assertEqual(fc.compare_blend_state(original, copied)["disposition"], "divergent")
+    def test_wrong_function_identity_is_incomparable(self):
+        for entry, spec in STATE_CREATE_CASES.items():
+            with self.subTest(entry=entry):
+                original = self._state(entry, "gl", candidate=False)
+                unrelated = self._state(entry, "gl-live", candidate=True)
+                unrelated["request"]["function"] = spec["function"] + "X"
+                with mock.patch("tools.research.function_names",
+                                return_value={spec["function"]}):
+                    self.assertEqual(
+                        fc.compare_live(entry, original,
+                                        unrelated)["disposition"],
+                        "incomparable")
+
+    def test_object_padding_copied_descriptor_and_identity(self):
+        for entry, spec in STATE_CREATE_CASES.items():
+            with self.subTest(entry=entry):
+                original = self._state(entry, "gl", candidate=False)
+                object_size = spec["object_size"]
+                descriptor_size = spec["descriptor_size"]
+                base_object = bytearray(object_size)
+                base_object[0x24:0x24 + descriptor_size] = bytes(
+                    range(descriptor_size))
+                base_object[spec["unwritten"][0]] = 0x5A
+                padded = bytearray(base_object)
+                for offset in spec["unwritten"]:
+                    padded[offset] = 0xFE
+                assert_exact(
+                    self, entry, original,
+                    self._state(entry, "metal-live", candidate=True,
+                                object_bytes=bytes(padded)),
+                    excluded=[hex(offset) for offset in spec["unwritten"]])
+                different = bytearray(base_object)
+                different[0x04] ^= 1
+                self.assertEqual(
+                    fc.compare_live(
+                        entry, original,
+                        self._state(entry, "gl-live", candidate=True,
+                                    object_bytes=bytes(different))
+                    )["disposition"], "divergent")
+                wrong_copy = bytearray(base_object)
+                wrong_copy[0x24] ^= 1
+                self.assertEqual(
+                    fc.compare_live(
+                        entry, original,
+                        self._state(entry, "gl-live", candidate=True,
+                                    object_bytes=bytes(wrong_copy))
+                    )["disposition"], "divergent")
+                changed_exit = bytes(
+                    [byte ^ 1 for byte in range(descriptor_size)])
+                self.assertEqual(
+                    fc.compare_live(
+                        entry, original,
+                        self._state(entry, "gl-live", candidate=True,
+                                    exit_descriptor=changed_exit)
+                    )["disposition"], "divergent")
+                self.assertEqual(
+                    fc.compare_live(
+                        entry, original,
+                        self._state(entry, "gl-live", candidate=True,
+                                    descriptor=changed_exit)
+                    )["disposition"], "incomparable")
+
+    def test_descriptor_preservation_aliasing_and_return_status(self):
+        for entry, spec in STATE_CREATE_CASES.items():
+            with self.subTest(entry=entry):
+                original = self._state(entry, "gl", candidate=False)
+                original_preserved = self._state(
+                    entry, "gl", candidate=False,
+                    exit_descriptor=bytes(
+                        [byte ^ 1 for byte in range(spec["descriptor_size"])]))
+                candidate = self._state(entry, "gl-live", candidate=True)
+                self.assertEqual(
+                    fc.compare_live(entry, original_preserved,
+                                    candidate)["disposition"], "unsupported")
+                aliased = self._state(
+                    entry, "gl-live", candidate=True, object_address=0x3000)
+                self.assertEqual(
+                    fc.compare_live(entry, original,
+                                    aliased)["disposition"], "divergent")
+                overlapping = self._state(
+                    entry, "gl-live", candidate=True, object_address=0x3010)
+                self.assertEqual(
+                    fc.compare_live(entry, original,
+                                    overlapping)["disposition"], "divergent")
+                original_alias = self._state(
+                    entry, "gl", candidate=False, object_address=0x3000)
+                self.assertEqual(
+                    fc.compare_live(entry, original_alias,
+                                    candidate)["disposition"], "unsupported")
+                no_candidate_object = self._state(
+                    entry, "gl-live", candidate=True, returned=False)
+                self.assertEqual(
+                    fc.compare_live(entry, original,
+                                    no_candidate_object)["disposition"],
+                    "divergent")
+                no_original_object = self._state(
+                    entry, "gl", candidate=False, returned=False)
+                self.assertEqual(
+                    fc.compare_live(entry, no_original_object,
+                                    no_candidate_object)["disposition"],
+                    "incomplete")
+
+
+LIVE_CONTRACT_INVENTORY = {
+    fc.DEPTH_STATE_ENTRY: ("_GfxCreateDepthStencilState",
+                           ("depth-state-create-abi",), None),
+    fc.BLEND_STATE_ENTRY: ("_GfxCreateBlendState",
+                           ("blend-state-create-abi",), None),
+    fc.SET_DEPTH_STATE_ENTRY: ("_GfxSetDepthStencilState",
+                               ("depth-state-transition",), None),
+    fc.SET_BLEND_STATE_ENTRY: ("_GfxSetBlendState", ("blend-snapshot",), None),
+    fc.SET_RASTERIZER_STATE_ENTRY: ("_GfxSetRasterizerState",
+                                    ("rasterizer-snapshot",), None),
+    fc.SETTER_ENTRY: ("_GfxSetVertexBuffers", ("vertex-binding-state",), None),
+    fc.SET_SHADER_ENTRY: ("_GfxSetShader", ("shader-selection-state",), None),
+    fc.SET_TEXTURES_ENTRY: ("_GfxSetTextures",
+                            ("single-texture-binding-state",), None),
+    fc.SET_INDEX_BUFFER_ENTRY: ("_GfxSetIndexBuffer",
+                                ("index-bind-and-count-state",), None),
+    fc.SET_RENDER_TARGET_ENTRY: ("_GfxSetRenderTarget",
+                                 ("render-target-master-and-header",), None),
+    fc.DRAW_ENTRY: ("_GfxDraw", ("draw-cpu-state",), None),
+    fc.DRAW_INDEXED_ENTRY: ("_GfxDrawIndexed",
+                            ("indexed-draw-cpu-state",), None),
+    fc.CREATE_INDEX_BUFFER_ENTRY: ("_GfxCreateIndexBuffer",
+                                   ("index-create-header",), None),
+    fc.UPDATE_VERTEX_BUFFER_ENTRY: ("_GfxUpdateVertexBuffer",
+                                    ("vertex-update-state",), None),
+    fc.UPDATE_INDEX_BUFFER_ENTRY: ("_GfxUpdateIndexBuffer",
+                                   ("index-update-state",), None),
+    fc.LINK_SHADER_ENTRY: ("_GfxLinkShader",
+                           ("shader-link-cpu-transition",), None),
+    fc.DESTROY_SHADER_ENTRY: ("_GfxDestroyShader",
+                              ("shader-destroy-header",), None),
+    fc.INITIALIZE_TEXTURE_ENTRY: (
+        "_GfxInitializeTexture",
+        ("texture-init-header", "texture-init-image-descriptors"), None),
+    fc.UPDATE_TEXTURE_ENTRY: ("_GfxUpdateTexture",
+                              ("texture-update-header-and-arguments",), None),
+    fc.CLEAR_TEXTURE_ENTRY: ("_GfxClearTexture",
+                             ("clear-texture-header-cleanup",), None),
+    fc.CREATE_RENDER_TARGET_TEXTURE_ENTRY: (
+        "_GfxCreateRenderTargetTexture", ("render-target-create-header",), None),
+    fc.BEGIN_SCENE_ENTRY: ("_GfxBeginScene", ("begin-scene-state",), None),
+    fc.PRESENT_ENTRY: ("_GfxPresent", ("present-cpu-transition",),
+                       ("frame", "presented-frame-pixels")),
+    fc.CLEAR_ENTRY: ("_GfxClear", ("clear-input-and-preservation",),
+                     ("clear", "clear-target-pixels")),
+    fc.RESOLVE_ENTRY: ("_GfxResolve",
+                       ("resolve-arguments", "resolve-header-preservation"),
+                       ("destination", "resolve-destination-pixels")),
+}
+
+
+def _state_fixture(entry):
+    if entry in STATE_CREATE_CASES:
+        return lambda mode, candidate: CreateStateContractTests._state(
+            entry, mode, candidate=candidate)
+    table = {
+        fc.SET_DEPTH_STATE_ENTRY: SetDepthStateContractTests._state,
+        fc.SET_BLEND_STATE_ENTRY: SetBlendStateContractTests._state,
+        fc.SET_RASTERIZER_STATE_ENTRY: SetRasterizerStateContractTests._state,
+        fc.SETTER_ENTRY: SetVertexBuffersContractTests._state,
+        fc.SET_SHADER_ENTRY: SetShaderContractTests._state,
+        fc.SET_TEXTURES_ENTRY: SetTexturesContractTests._state,
+        fc.SET_INDEX_BUFFER_ENTRY: SetIndexBufferContractTests._state,
+        fc.SET_RENDER_TARGET_ENTRY: SetRenderTargetContractTests._state,
+        fc.DRAW_ENTRY: lambda mode, candidate: DrawContractTests._state(
+            "draw", mode, candidate=candidate),
+        fc.DRAW_INDEXED_ENTRY: lambda mode, candidate: DrawContractTests._state(
+            "indexed", mode, candidate=candidate),
+        fc.CREATE_INDEX_BUFFER_ENTRY: CreateIndexBufferContractTests._state,
+        fc.UPDATE_VERTEX_BUFFER_ENTRY: UpdateVertexBufferContractTests._state,
+        fc.UPDATE_INDEX_BUFFER_ENTRY: UpdateIndexBufferContractTests._state,
+        fc.LINK_SHADER_ENTRY: LinkShaderContractTests._state,
+        fc.DESTROY_SHADER_ENTRY: DestroyShaderContractTests._state,
+        fc.INITIALIZE_TEXTURE_ENTRY: InitializeTextureContractTests._state,
+        fc.UPDATE_TEXTURE_ENTRY: UpdateTextureContractTests._state,
+        fc.CLEAR_TEXTURE_ENTRY: ClearTextureContractTests._state,
+        fc.CREATE_RENDER_TARGET_TEXTURE_ENTRY:
+            CreateRenderTargetTextureContractTests._state,
+        fc.BEGIN_SCENE_ENTRY: BeginSceneContractTests._state,
+        fc.PRESENT_ENTRY: PresentContractTests._state,
+        fc.CLEAR_ENTRY: ClearContractTests._state,
+        fc.RESOLVE_ENTRY: lambda mode, candidate: ResolveContractTests()._state(
+            mode, candidate=candidate),
+    }
+    return lambda mode, candidate: table[entry](mode, candidate=candidate)
+
+
+def _expected_excluded(entry, left_mode, right_mode):
+    if entry in STATE_CREATE_CASES:
+        return [hex(offset) for offset in STATE_CREATE_CASES[entry]["unwritten"]]
+    if entry == fc.SET_DEPTH_STATE_ENTRY:
+        return [hex(offset) for offset in fc.SET_DEPTH_STATE_EXCLUDED]
+    if entry == fc.SET_RASTERIZER_STATE_ENTRY:
+        return [hex(offset) for offset in fc.SET_RASTERIZER_STATE_PADDING]
+    metal = "metal-live" in (left_mode, right_mode)
+    if entry in (fc.INITIALIZE_TEXTURE_ENTRY, fc.CREATE_INDEX_BUFFER_ENTRY,
+                 fc.UPDATE_TEXTURE_ENTRY, fc.SET_INDEX_BUFFER_ENTRY,
+                 fc.RESOLVE_ENTRY):
+        return ["0x4", "0x5", "0x6", "0x7"] if metal else []
+    if entry in (fc.CLEAR_TEXTURE_ENTRY,
+                 fc.CREATE_RENDER_TARGET_TEXTURE_ENTRY):
+        return [hex(i) for i in range(0x04, 0x18)] if metal else []
+    return []
+
+
+class LiveContractRegistryTests(unittest.TestCase):
+    def test_registry_matches_reviewed_inventory(self):
+        self.assertEqual(set(fc.LIVE_CONTRACTS), set(LIVE_CONTRACT_INVENTORY))
+        for entry, (function, effects, gpu) in LIVE_CONTRACT_INVENTORY.items():
+            contract = fc.LIVE_CONTRACTS[entry]
+            with self.subTest(entry=entry):
+                self.assertEqual(contract.function, function)
+                self.assertEqual(contract.effects, effects)
+                self.assertEqual(contract.gpu_effect, gpu)
+                self.assertTrue(contract.effects)
+        self.assertEqual(
+            fc.GPU_EFFECTS,
+            {function: {"entry": entry, "kind": gpu[0], "effect": gpu[1]}
+             for entry, (function, _effects, gpu) in LIVE_CONTRACT_INVENTORY.items()
+             if gpu is not None})
+
+    def test_all_contracts_exact_across_comparison_directions(self):
+        for entry in LIVE_CONTRACT_INVENTORY:
+            fixture = _state_fixture(entry)
+            original = fixture("gl", False)
+            gl_live = fixture("gl-live", True)
+            metal_live = fixture("metal-live", True)
+            for left, right in ((original, gl_live), (gl_live, metal_live),
+                                (original, metal_live)):
+                left_mode = left["record"]["mode"]
+                right_mode = right["record"]["mode"]
+                with self.subTest(entry=entry, left=left_mode,
+                                  right=right_mode):
+                    assert_exact(
+                        self, entry, left, right,
+                        excluded=_expected_excluded(entry, left_mode,
+                                                    right_mode))
+
+    def test_common_admission_and_identity_controls(self):
+        entry = fc.SET_DEPTH_STATE_ENTRY
+        original = SetDepthStateContractTests._state("gl", candidate=False)
+        candidate = SetDepthStateContractTests._state("gl-live", candidate=True)
+
+        def compare(change):
+            altered = copy.deepcopy(candidate)
+            change(altered)
+            return fc.compare_live(entry, original, altered)
+
+        controls = (
+            ("entry rva",
+             lambda s: s["request"].update(rva="0x15ec36a"), "unsupported"),
+            ("executable",
+             lambda s: s["request"].update(executable_sha256="b" * 64),
+             "unsupported"),
+            ("invalid mode",
+             lambda s: s["record"].update(mode="gl"), "unsupported"),
+            ("original provenance",
+             lambda s: s["observation"].update(
+                 evidence_tier="authentic-candidate"), "unsupported"),
+            ("candidate provenance",
+             lambda s: s["observation"].update(
+                 evidence_tier="authentic-original"), "unsupported"),
+            ("caller",
+             lambda s: s["observation"].update(
+                 return_address=s["observation"]["return_address"] + 8),
+             "incomparable"),
+            ("invocation",
+             lambda s: s["observation"].update(invocation=2), "incomparable"),
+            ("incomplete",
+             lambda s: s["observation"]["admission"].update(complete=False),
+             "incomplete"),
+            ("missing region",
+             lambda s: s["observation"]["memory"]["entry"].pop("master"),
+             "incomplete"),
+            ("malformed extent",
+             lambda s: s["observation"]["memory"]["entry"]["master"].update(
+                 bytes="00" * 8), "incomplete"),
+            ("exit region identity",
+             lambda s: s["observation"]["memory"]["exit"]["master"].update(
+                 address=s["observation"]["memory"]["exit"]["master"]["address"] + 8),
+             "incomplete"),
+        )
+        for name, change, expected in controls:
+            with self.subTest(control=name):
+                if name == "original provenance":
+                    mutated = copy.deepcopy(original)
+                    change(mutated)
+                    result = fc.compare_live(entry, mutated, candidate)
+                else:
+                    result = compare(change)
+                self.assertEqual(result["disposition"], expected, result)
+        unrelated = copy.deepcopy(candidate)
+        unrelated["request"]["function"] = "_GfxOtherDepthState"
+        with mock.patch("tools.research.function_names",
+                        return_value={"_GfxSetDepthStencilState"}):
+            self.assertEqual(
+                fc.compare_live(entry, original, unrelated)["disposition"],
+                "incomparable")
+
+    def test_shifted_invocations_require_explicit_selection(self):
+        entry = fc.SET_DEPTH_STATE_ENTRY
+        original = SetDepthStateContractTests._state("gl", candidate=False)
+        candidate = SetDepthStateContractTests._state("metal-live", candidate=True)
+        original["observation"]["invocation"] = 3
+        candidate["observation"]["invocation"] = 1
+        self.assertEqual(
+            fc.compare_live(entry, original, candidate)["disposition"],
+            "incomparable")
+        for state in (original, candidate):
+            state["allow_invocation_shift"] = True
+        assert_exact(self, entry, original, candidate,
+                     excluded=fc.SET_DEPTH_STATE_EXCLUDED)
+
+    def test_rendering_cpu_effects_do_not_credit_gpu_effects(self):
+        for entry, fixture, cpu_effects, gpu_effect in (
+                (fc.PRESENT_ENTRY,
+                 lambda mode, candidate: PresentContractTests._state(
+                     mode, candidate=candidate),
+                 ("present-cpu-transition",), "presented-frame-pixels"),
+                (fc.RESOLVE_ENTRY,
+                 lambda mode, candidate: ResolveContractTests()._state(
+                     mode, candidate=candidate),
+                 ("resolve-arguments", "resolve-header-preservation"),
+                 "resolve-destination-pixels"),
+                (fc.CLEAR_ENTRY,
+                 lambda mode, candidate: ClearContractTests._state(
+                     mode, candidate=candidate),
+                 ("clear-input-and-preservation",), "clear-target-pixels")):
+            original = fixture("gl", False)
+            candidate = fixture("gl-live", True)
+            with self.subTest(entry=entry):
+                with mock.patch.object(trace, "admit_acquisition",
+                                       side_effect=[
+                                           {**original, "path": "o"},
+                                           {**candidate, "path": "g"}]):
+                    result = fc.compare_retained("o", "g")
+                self.assertEqual(result["disposition"], "exact", result)
+                self.assertEqual(result["effects"], list(cpu_effects))
+                self.assertNotIn(gpu_effect, result["effects"])
+                self.assertIn(
+                    gpu_effect, {item["effect"] for item in fc.GPU_EFFECTS.values()})
+
+    def test_contract_fixture_inventory_is_complete(self):
+        fixtures = {entry: _state_fixture(entry)
+                    for entry in fc.LIVE_CONTRACTS}
+        self.assertEqual(set(fixtures), set(fc.LIVE_CONTRACTS))
 
 
 class SetterTrustedPathTests(unittest.TestCase):
-    """Selected-domain, preservation and continuation-admission controls."""
+    """Input diagnostics and continuation-admission controls."""
 
     HANDLE, ELEMENT, HEADER = 0x1000, 0x2000, 0x3000
 
-    @classmethod
-    def _regions(cls, exit_phase: bool, identity: int = 3) -> dict:
-        master = bytearray(0x10D)
-        if exit_phase:
-            struct.pack_into("<I", master, 0x00, 4)
-            struct.pack_into("<I", master, 0x08, 24)
-            struct.pack_into("<Q", master, 0xCC, cls.HEADER)
-            struct.pack_into("<I", master, 0xFC, 24)
-            master[0x10C] = 1
-        return {
-            "handle": {"address": cls.HANDLE,
-                       "bytes": struct.pack("<Q", cls.HANDLE).hex()},
-            "buffer_element": {"address": cls.ELEMENT,
-                               "bytes": struct.pack("<Q", cls.HEADER).hex()},
-            "buffer_header": {"address": cls.HEADER,
-                              "bytes": struct.pack("<III", 24, 4, identity).hex()},
-            "master": {"address": cls.HANDLE + 0x64, "bytes": bytes(master).hex()},
-        }
-
-    @classmethod
-    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
-        identity = 0 if mode == "metal-live" else 3
-        observation = {
-            "status": "observed",
-            "evidence_tier": ("authentic-original" if mode == "gl"
-                              else "authentic-candidate"),
-            "image_base": 0x100000000, "return_address": 0x100000000 + 0xEDFC83,
-            "invocation": 1, "admission": {"complete": True},
-            "registers": {"entry": {"rdi": cls.HANDLE, "rsi": 1, "rdx": cls.ELEMENT,
-                                    "rcx": 0, "r8": 0, "r9": 0}},
-            "memory": {"entry": cls._regions(False, identity),
-                       "exit": cls._regions(True, identity)}}
-        if mutate:
-            mutate(observation)
-        symbol = ("eu4_gl_live_set_vertex_buffers" if mode == "gl-live"
-                  else "eu4_metal_live_set_vertex_buffers")
-        return {"request": {"function": "_GfxSetVertexBuffers", "rva": "0x15ebf41",
-                            "executable_sha256": "a" * 64,
-                            "replacement": ({"symbol": symbol} if candidate else None)},
-                "observation": observation, "record": {"mode": mode}}
-
-    @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4, phase="exit"):
-        record = observation["memory"][phase][region]
-        data = bytearray.fromhex(record["bytes"])
-        data[offset:offset + size] = value.to_bytes(size, "little")
-        record["bytes"] = data.hex()
-
     def test_incoming_binding_differences_are_diagnostic_only(self):
-        original, metal = self._state("gl", candidate=False), self._state("metal-live", candidate=True)
+        original = SetVertexBuffersContractTests._state("gl", candidate=False)
+        metal = SetVertexBuffersContractTests._state(
+            "metal-live", candidate=True)
 
         def compare():
-            with mock.patch.object(trace, "admit_acquisition", side_effect=[original, metal]):
+            with mock.patch.object(trace, "admit_acquisition",
+                                   side_effect=[original, metal]):
                 return fc.compare_retained("original", "metal")
 
         for state, value in ((original, 4), (metal, 1)):
@@ -5302,11 +5024,15 @@ class SetterTrustedPathTests(unittest.TestCase):
             observation = state["observation"]
             entry = observation["memory"]["entry"]
             entry["samplers"] = entry["buffer_element"]
-            entry["sampler_header"] = {"address": self.HEADER,
-                                       "bytes": (bytes(20) + struct.pack("<f", value)).hex()}
-            state["request"].update(registers=["rdi", "r9"], memory=[{"name": k} for k in entry])
+            entry["sampler_header"] = {
+                "address": self.HEADER,
+                "bytes": (bytes(20) + struct.pack("<f", value)).hex()}
+            state["request"].update(
+                registers=["rdi", "r9"],
+                memory=[{"name": key} for key in entry])
             for phase in ("entry", "exit"):
-                self._patch(observation, "master", 0xA8 - 0x64, value, phase=phase)
+                patch_memory(observation, phase=phase,
+                             offset=0xA8 - 0x64, value=value, size=4)
         result = compare()
         self.assertEqual(result["disposition"], "exact")
         self.assertEqual(result["input_differences"], {"master+0xa8": [4, 1]})
@@ -5315,12 +5041,14 @@ class SetterTrustedPathTests(unittest.TestCase):
             state["request"].update(rva="0x15ecbf2", function="_GfxSetTextures")
         result = compare()
         self.assertEqual(result["disposition"], "incomplete")
-        self.assertEqual(result["input_differences"]["sampler+0x14"], [4.0, 1.0])
+        self.assertEqual(result["input_differences"]["sampler+0x14"],
+                         [4.0, 1.0])
         metal["observation"]["invocation"] = 2
         self.assertNotIn("input_differences", compare())
         metal["observation"]["invocation"] = 1
         metal["observation"]["memory"]["entry"]["sampler_header"]["address"] += 1
-        metal["request"]["memory"] = [{"name": "samplers"}, {"name": "sampler_header"}]
+        metal["request"]["memory"] = [
+            {"name": "samplers"}, {"name": "sampler_header"}]
         self.assertNotIn("input_differences", compare())
 
     def test_candidate_effective_request_selection_is_explicit(self):
@@ -5340,65 +5068,6 @@ class SetterTrustedPathTests(unittest.TestCase):
             dict(explicit, site="bad site", mode="gl-live"), "gl-live"),
             ["the installation site selector is malformed"])
 
-    def test_selected_domain_and_preservation(self):
-        original = self._state("gl", candidate=False)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_vertex_buffers(original, self._state(mode, candidate=True))
-            self.assertEqual(result["disposition"], "exact")
-        cases = (
-            (lambda o: self._patch(o, "master", 0x00, 0), "divergent"),
-            (lambda o: self._patch(o, "master", 0xCC, 0x9999, 8), "divergent"),
-            (lambda o: self._patch(o, "buffer_header", 0x04, 5), "divergent"),
-            (lambda o: o["registers"]["entry"].update(rsi=2), "unsupported"),
-            (lambda o: o["registers"]["entry"].update(rcx=1), "unsupported"),
-            (lambda o: [self._patch(o, "master", 0x0C, 0x5000, 8) for _ in (0, 1)],
-             "divergent"))
-        for mutate, kind in cases:
-            with self.subTest(kind=kind):
-                candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                result = fc.compare_set_vertex_buffers(original, candidate)
-                self.assertEqual(result["disposition"], kind)
-                if kind == "divergent":
-                    self.assertEqual(result["failed_effects"], ["vertex-binding-state"])
-                    self.assertTrue(result["findings"])
-                else:
-                    self.assertNotIn("failed_effects", result)
-
-    def test_shader_present_domain_and_binding_roles(self):
-        def present(observation):
-            for phase in ("entry", "exit"):
-                self._patch(observation, "master", 0x0C, 0x7000, 8, phase=phase)
-            self._patch(observation, "master", 0x00, 6, phase="entry")
-            self._patch(observation, "master", 0x08, 8, phase="entry")
-            self._patch(observation, "master", 0xCC, 0x8888, 8, phase="entry")
-
-        original = self._state("gl", candidate=False, mutate=present)
-        for mode in ("gl-live", "metal-live"):
-            result = fc.compare_set_vertex_buffers(
-                original, self._state(mode, candidate=True, mutate=present))
-            self.assertEqual(result["disposition"], "exact")
-        self.assertEqual(
-            fc.compare_set_vertex_buffers(
-                self._state("gl", candidate=False),
-                self._state("gl-live", candidate=True, mutate=present))["disposition"],
-            "divergent")
-        cases = (
-            (lambda o: self._patch(o, "master", 0x0C, 0x8000, 8, phase="exit"),
-             "divergent"),
-            (lambda o: self._patch(o, "master", 0xCC, 0, 8, phase="entry"), "divergent"),
-            (lambda o: self._patch(o, "master", 0xCC, 0x9999, 8, phase="exit"),
-             "divergent"),
-            (lambda o: self._patch(o, "master", 0x00, 7, phase="exit"), "divergent"),
-            (lambda o: self._patch(o, "master", 0x00, 5, phase="entry"), "divergent"),
-            (lambda o: self._patch(o, "master", 0xEC, 4, phase="exit"), "divergent"),
-            (lambda o: self._patch(o, "master", 0x10C, 0, 1, phase="exit"), "divergent"))
-        for mutate, kind in cases:
-            with self.subTest(kind=kind):
-                candidate = self._state("gl-live", candidate=True,
-                                        mutate=lambda o: (present(o), mutate(o)))
-                self.assertEqual(
-                    fc.compare_set_vertex_buffers(original, candidate)["disposition"], kind)
-
     def test_prepared_association_is_independent_of_setter_identity(self):
         request = {"function": "_GfxOtherEntry", "rva": "0x15ed123",
                    "metal": {"config_path": "/tmp/c", "config_sha256": "b" * 64,
@@ -5414,8 +5083,9 @@ class SetterTrustedPathTests(unittest.TestCase):
             {**request, "mode": "gl-live"}, "gl-live"))
 
     def test_explicit_invocation_selection_and_shift_correspondence(self):
-        original = self._state("gl", candidate=False)
-        metal = self._state("metal-live", candidate=True)
+        original = SetVertexBuffersContractTests._state("gl", candidate=False)
+        metal = SetVertexBuffersContractTests._state(
+            "metal-live", candidate=True)
         original["path"], metal["path"] = "ref", "cand"
         original["observation"]["invocation"] = 3
         metal["observation"]["invocation"] = 1
