@@ -950,11 +950,27 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(recovered.current(), undefined)
   assert.equal(deferSaved.state.deferred.length, 2)
   assert.equal(recovered.progress({ ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } }).ok, true)
-  const warned = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] }).progress({
-    ...resolveQuestion, effects: ['known-a', 'legacy-typo'],
-  })
+  const typo = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] })
+  const warned = typo.progress({ ...resolveQuestion, effects: ['legacy-typo'] })
   assert.equal(warned.ok, true)
   assert.match(warned.warnings?.[0] ?? '', /legacy-typo.*known-a/)
+  const typoId = warned.active.id
+  assert.equal(typo.progress({ action: 'advance', id: typoId, effects: [], replace_effects: true, reason: 'empty' }).ok, false)
+  assert.equal(typo.progress({ action: 'advance', id: typoId, effects: ['known-a'], replace_effects: true }).ok, false)
+  assert.equal(typo.progress({ ...resolveQuestion, effects: ['known-a'], replace_effects: true, reason: 'on open' }).ok, false)
+  const replaced = typo.progress({ action: 'advance', id: typoId, effects: ['known-a'], replace_effects: true, reason: 'fix typo' })
+  assert.deepEqual(replaced.active.effects, ['known-a'])
+  assert.equal(replaced.warnings, undefined)
+  // Advisory check still allows genuinely new candidate-side effects without blocking.
+  const custom = typo.progress({ action: 'advance', id: typoId, effects: ['known-a', 'candidate-new'], replace_effects: true, reason: 'add candidate effect' })
+  assert.deepEqual(custom.active.effects, ['known-a', 'candidate-new'])
+  assert.match(custom.warnings?.[0] ?? '', /candidate-new/)
+  // Valid recorded evidence survives effect-name correction.
+  const keepEvidence = scientificProgress(null, () => {}, { [resolveScope.entry]: ['resolve-arguments'] })
+  const keId = keepEvidence.progress({ ...resolveQuestion, effects: ['typo'] }).active.id
+  keepEvidence.observe(keId, {}, resolveResult('gl', 'gl-live', { effects: ['resolve-arguments'] }), true)
+  const corrected = keepEvidence.progress({ action: 'advance', id: keId, effects: ['resolve-arguments'], replace_effects: true, reason: 'typo' }, proof)
+  assert.deepEqual([corrected.ok, corrected.active.stage, corrected.active.effects], [true, 'metal', ['resolve-arguments']])
   const clean = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] }).progress({
     ...resolveQuestion, effects: ['known-a'],
   })

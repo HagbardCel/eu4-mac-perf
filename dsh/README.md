@@ -79,10 +79,9 @@ The launcher refuses to start unless:
   tracking a readable, non-empty, non-symlink `AGENTS.migration.md` brief
   within the 65,536-byte instruction limit that matches the integration
   checkout's `AGENTS.migration.md` byte-for-byte;
-- the validator is a distinct, clean checkout at exactly the approved commit,
-  and its `TRUSTED_ABI` files match the integration checkout (candidate-only
-  `TRUSTED_ABI` differences emit a non-blocking startup warning so intentional
-  candidate ABI extensions are not blocked);
+- the validator is a distinct, clean checkout at exactly the approved commit
+  (integration or candidate `TRUSTED_ABI` drift emits a non-blocking startup
+  warning; `eu4_qualify` remains the authoritative compatibility check);
 - the candidate and the integration checkout do not overlap; the candidate,
   validator, evidence root, dedicated DSH home, trusted interpreter and candidate
   Git metadata are not inside writable temporary storage;
@@ -286,8 +285,8 @@ or resume, automate the browser or add a supervisor.
    there (`cmake --build .build/arm64 && cmake --build .build/x86_64`) so the
    integration `eu4-gl-host` stays current for live workload preflight. Whenever
    a merged PR updates any `TRUSTED_ABI` file, also refresh the approved clean
-   validator checkout (the launcher refuses launch if the bound validator's
-   `TRUSTED_ABI` drifts from the integration checkout). Candidate-side diagnostics run from
+   validator checkout (the launcher prints a non-blocking warning on drift;
+   `eu4_qualify` stays authoritative). Candidate-side diagnostics run from
    the workspace. Apply only needed reviewed changes there as ordinary linear
    maintenance commits **outside DSH**, after settlement. For overlapping edits,
    reconcile the relevant hunks against the retained implementation. Avoid

@@ -582,9 +582,21 @@ def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
                 try:
                     rc = game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
                 except subprocess.TimeoutExpired:
-                    sigkill = True
-                    game.kill()
-                    rc = game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
+                    # Recheck before escalating so an external kill racing with
+                    # grace expiry is not attributed to owner escalation.
+                    rc = game.poll()
+                    if rc is None:
+                        try:
+                            if isinstance(game, subprocess.Popen):
+                                os.kill(game.pid, signal.SIGKILL)
+                            else:
+                                game.kill()
+                        except (ProcessLookupError, PermissionError):
+                            rc = game.poll()
+                        else:
+                            sigkill = True
+                        if rc is None:
+                            rc = game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
                 if rc is None:
                     rc = game.poll()
             cleanup["terminated_by_owner"] = terminated_by_owner

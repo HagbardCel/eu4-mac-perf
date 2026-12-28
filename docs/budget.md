@@ -10,20 +10,60 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active approved ceiling is **71,014 LOC** (operator
-approved +124 LOC over the previous **70,890 LOC** PR #379 ceiling, ratcheted
-from the 71,050 LOC working ceiling to exact measured PR 1 head **71,014 LOC**).
-Earlier approved increases remain: +289 LOC for PR #379
-(70,601 → 70,890), 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from
-63,060 for PR #378 including Window 10 tooling fixes T1–T3, and 3,220 LOC from
-59,780 for PR #376 (`c245449a` → `af34bcb6`). Only measured harness savings
-free capacity for other work. Preserve historical records. Report any breach
-and resolve it before further growth. Promotion and merge require compliance
-with the approved ceiling.
+**Harness limits.** The prior approved PR #381 ceiling before review fixes
+was **71,014 LOC** (+124 over PR #379's **70,890 LOC**). The review-corrected
+PR #381 working head measures **71,107 LOC** (+93 net from `c138c2a4`,
+primarily direct `_settle()` grace-expiry race coverage and `eu4_progress`
+`replace_effects` correction controls; pending final review approval).
+Earlier approved increases remain: +289 LOC for PR #379 (70,601 → 70,890),
+6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378
+including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
+(`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
+other work. Preserve historical records. Report any breach and resolve it
+before further growth. Promotion and merge require compliance with the
+approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 13 harness remediation PR #381 review fixes F2–F4 (2026-12-28)
+
+Addresses review findings F2–F4 plus the `AGENTS.migration.md` Metal-refactor
+wording note (**+93 net harness LOC** from `c138c2a4`, **+217 net** from
+`2d68989d`, **0** migration LOC, **0** temporary overlap):
+
+- **F2 (`tools/original_process.py`, `tests/test_capture.py`):** Rechecks
+  `game.poll()` after `SIGTERM` grace timeout before escalating, uses
+  `os.kill(game.pid, SIGKILL)` for real `Popen` children so `ProcessLookupError`
+  / `PermissionError` leaves `sigkill = False`, and tests `_settle()` directly
+  across grace-expiry race, disappearance during escalation, and genuine
+  owner `SIGKILL`.
+- **F3 (`dsh/run.py`, `dsh/README.md`, `tests/test_launcher.py`):** Makes
+  integration-vs-validator `TRUSTED_ABI` drift a non-blocking startup warning
+  while keeping `eu4_qualify` authoritative for candidate/validator provenance.
+- **F4 (`dsh/plugin/{progress,tools}.js`, `dsh/plugin/tests/integration.test.js`):**
+  Adds explicit `replace_effects: true` correction on `eu4_progress` `advance`
+  (requiring `reason` and non-empty `effects`) while retaining valid evidence
+  and keeping the reviewed effect inventory advisory.
+- **`AGENTS.migration.md`:** Restores explicit wording requiring Metal-only
+  refactor checks to cover every affected material effect and applicable
+  O/G/M requirement (11,858 bytes ≤ 12 KiB).
+
+| Role / Responsibility | Added from `c138c2a4` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — `_settle()` grace-expiry race guard (`tools/original_process.py`) | 15 | 3 | +12 |
+| Harness — Non-blocking validator ABI drift notice (`dsh/run.py`) | 3 | 3 | 0 |
+| Harness — `eu4_progress` `replace_effects` (`dsh/plugin/{progress,tools}.js`) | 10 | 2 | +8 |
+| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 78 | 5 | +73 |
+| **Total Harness (ΔH)** | **106** | **13** | **+93** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **71,107 LOC** (`H_t`; **+93** from `c138c2a4`, **+217** from
+`2d68989d`, cumulative **+16,717** from B0 `54,390`; temporary overlap **0**),
+migration **14,356 LOC** (`M_t`, informational), total **85,463 LOC** (`C_t`).
+No unapproved ceiling increase is claimed; final ceiling confirmation is
+requested after reviewing the consolidated PR #381/#382 census.
 
 ### Window 13 harness remediation PR 1 (`harness/window13-remediation`, 2026-12-28)
 

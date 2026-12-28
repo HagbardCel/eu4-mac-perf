@@ -132,7 +132,14 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         question.scope = scope
         question.reason = args.reason
       }
-      question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
+      if (args.replace_effects === true) {
+        if (args.action !== 'advance' || !label(args.reason) || !Array.isArray(args.effects) || !args.effects.length)
+          return answer(false, 'Replace effects on advance with a reason and non-empty effects.')
+        question.effects = [...new Set(args.effects)]
+        question.reason = args.reason
+      } else {
+        question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
+      }
       const knownEffects = reviewedEffects && question.scope?.entry ? reviewedEffects[question.scope.entry] : null
       const warnings = Array.isArray(knownEffects) && Array.isArray(args.effects)
         ? args.effects.filter(effect => !knownEffects.includes(effect)).map(effect =>

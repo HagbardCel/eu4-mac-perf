@@ -18,7 +18,9 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -3575,3 +3577,55 @@ class PreparedReferenceResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.EvidenceError, r"byte_limit.*selection\.max_bytes"):
             capture._verify_metal_workload(
                 support.scratch(self), {"workload_problem": "byte_limit"}, {}, [])
+
+        # Exercise _settle() directly across grace-expiry race and real escalation.
+        def settle_game(game):
+            out = support.scratch(self, prefix="settle-sigkill-")
+            receipt = original_process._settle(
+                out, game, {"pid": game.pid}, lambda: False, None,
+                time.monotonic() + 10.0, "test", finalize=lambda _: None)
+            return receipt["cleanup"], original_process.launch_process_outcome(receipt)
+
+        class RacingStub:
+            def __init__(self, *, race_at_poll=None, kill_error=None):
+                self.pid, self.killed, self.code, self._waits = 424242, False, None, 0
+                self._race, self._kill_err = race_at_poll, kill_error
+            def poll(self):
+                if self.code is None and self._waits >= 1 and self._race is not None:
+                    self.code = self._race
+                return self.code
+            def terminate(self):
+                pass
+            def kill(self):
+                self.killed = True
+                if self._kill_err is not None:
+                    raise self._kill_err
+                self.code = -9
+            def wait(self, timeout=None):
+                self._waits += 1
+                if self._waits == 1:
+                    raise subprocess.TimeoutExpired("stub", timeout)
+                self.code = -9 if self.code is None else self.code
+                return self.code
+
+        raced = RacingStub(race_at_poll=-9)
+        cleanup, (outcome, problems) = settle_game(raced)
+        self.assertFalse(raced.killed)
+        self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
+        cleanup, (outcome, problems) = settle_game(RacingStub(kill_error=ProcessLookupError()))
+        self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
+        with subprocess.Popen(
+            [sys.executable, "-c",
+             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+             "print('r', flush=True); time.sleep(30)"],
+            stdout=subprocess.PIPE, text=True) as escalated:
+            try:
+                self.assertEqual(escalated.stdout.readline().strip(), "r")
+                with mock.patch.object(original_process, "TERMINATION_GRACE", 0.2):
+                    cleanup, (outcome, problems) = settle_game(escalated)
+            finally:
+                if escalated.poll() is None:
+                    escalated.kill()
+                    escalated.wait()
+        self.assertEqual((cleanup["terminated_by_owner"], cleanup["sigkill"], cleanup["signal"], outcome),
+                         (True, True, 9, "terminated"), (cleanup, problems))

@@ -516,7 +516,7 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                                    return_value={"ok": True, "execution": "completed", "exit_code": 0}):
                 LAUNCHER.verify_integration_gl_host(host)
 
-    def test_verify_validator_abi_refuses_integration_drift_and_warns_candidate_drift(self):
+    def test_verify_validator_abi_warns_without_blocking_drift(self):
         root = support.scratch(self).resolve()
         integration, validator, candidate = (root / n for n in ("integration", "validator", "candidate"))
         for d in (integration, validator, candidate):
@@ -534,5 +534,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40)
             self.assertIn("Warning: candidate TRUSTED_ABI differs", buf.getvalue())
             (integration / "abi.h").write_text("v2\n", encoding="utf-8")
-            with self.assertRaisesRegex(SystemExit, "drifts from integration checkout.*abi\\.h"):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
                 LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40)
+            self.assertIn("drifts from integration checkout", buf.getvalue())
+            self.assertIn("abi.h", buf.getvalue())

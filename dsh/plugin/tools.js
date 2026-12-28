@@ -603,7 +603,7 @@ function parameterSchema(spec) {
 
 const progressTool = {
   name: 'eu4_progress',
-  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass id, reason and dossier to defer without credit.',
+  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass replace_effects: true with id, reason and non-empty effects on advance to replace mistaken effect names while retaining evidence. Pass id, reason and dossier to defer without credit.',
   parameters: {
     action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle', 'defer'], required: true },
     id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },
@@ -615,6 +615,7 @@ const progressTool = {
         ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
     } },
     effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
+    replace_effects: { type: 'boolean' },
     /* clear-target-pixels requires effect_occurrences for the executed _GfxClear
        boundary; unqualified diagnostic observations cannot advance. */
     changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },
