@@ -12,7 +12,7 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 
 **Harness limits.** The prior approved PR #381 ceiling before review fixes
 was **71,014 LOC** (+124 over PR #379's **70,890 LOC**). The review-corrected
-PR #381 working head measures **71,130 LOC** (+116 net from `c138c2a4`,
+PR #381 working head measures **71,156 LOC** (+142 net from `c138c2a4`,
 primarily direct `_settle()` grace-expiry race coverage and constrained
 `eu4_progress` `replace_effects` correction controls; pending final review
 approval).
@@ -28,43 +28,50 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Window 13 harness remediation PR #381 review fixes F2–F4 (2026-12-28)
+### Window 13 harness remediation PR #381 review fixes F2–F4 and R1–R2 (2026-12-28)
 
-Addresses review findings F2–F4 plus the `AGENTS.migration.md` Metal-refactor
-wording note (**+116 net harness LOC** from `c138c2a4`, **+240 net** from
-`2d68989d`, **0** migration LOC, **0** temporary overlap):
+Addresses review findings F2–F4 and R1–R2 plus the `AGENTS.migration.md`
+Metal-refactor wording note (**+142 net harness LOC** from `c138c2a4`,
+**+266 net** from `2d68989d`, **0** migration LOC, **0** temporary overlap):
 
 - **F2 (`tools/original_process.py`, `tests/test_capture.py`):** Rechecks
-  `game.poll()` after `SIGTERM` grace timeout before escalating, uses
-  `os.kill(game.pid, SIGKILL)` for real `Popen` children so `ProcessLookupError`
-  / `PermissionError` leaves `sigkill = False`, and tests `_settle()` directly
+  `game.poll()` after `SIGTERM` grace timeout before escalating, uses the
+  process `kill()` mechanism consistently so `ProcessLookupError` /
+  `PermissionError` leaves `sigkill = False`, and tests `_settle()` directly
   across grace-expiry race, disappearance during escalation, and genuine
   owner `SIGKILL`.
 - **F3 (`dsh/run.py`, `dsh/README.md`, `tests/test_launcher.py`):** Makes
   integration-vs-validator `TRUSTED_ABI` drift a non-blocking startup warning
   while keeping `eu4_qualify` authoritative for candidate/validator provenance.
-- **F4 (`dsh/plugin/{progress,tools}.js`, `dsh/plugin/tests/integration.test.js`):**
+- **F4 / R1 (`dsh/plugin/{progress,tools}.js`, `dsh/plugin/tests/integration.test.js`):**
   Adds explicit `replace_effects: true` correction on `eu4_progress` `advance`
-  (requiring `reason`, non-empty `effects`, and a reviewed inventory) while
-  refusing removal of reviewed effect names or effects represented in retained
-  comparison records; valid evidence survives a typo correction and the
-  reviewed effect inventory stays advisory.
+  (requiring `reason`, non-empty `effects`, and a reviewed inventory), protects
+  the shared set of recognized effect names from the reviewed contract
+  inventory across scope corrections, and independently refuses removal of
+  effects represented in retained comparison records. The entry-specific
+  inventory remains diagnostic only. Controls cover simultaneous scope/effect
+  replacement, correction followed by replacement, and a candidate-specific
+  represented effect.
+- **R2 (`tools/original_process.py`):** Removes the test-specific
+  `subprocess.Popen` branch; escalation consistently calls the process
+  `kill()` mechanism and records owner `SIGKILL` only after polling confirms
+  the child is still live.
 - **`AGENTS.migration.md`:** Restores explicit wording requiring Metal-only
   refactor checks to cover every affected material effect and applicable
   O/G/M requirement (11,858 bytes ≤ 12 KiB).
 
 | Role / Responsibility | Added from `c138c2a4` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — `_settle()` grace-expiry race guard (`tools/original_process.py`) | 15 | 3 | +12 |
+| Harness — `_settle()` grace-expiry race guard (`tools/original_process.py`) | 16 | 7 | +9 |
 | Harness — Non-blocking validator ABI drift notice (`dsh/run.py`) | 3 | 3 | 0 |
-| Harness — `eu4_progress` constrained `replace_effects` (`dsh/plugin/{progress,tools}.js`) | 17 | 4 | +13 |
-| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 96 | 5 | +91 |
-| **Total Harness (ΔH)** | **131** | **15** | **+116** |
+| Harness — `eu4_progress` constrained `replace_effects` (`dsh/plugin/{progress,tools}.js`) | 19 | 5 | +14 |
+| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 129 | 10 | +119 |
+| **Total Harness (ΔH)** | **167** | **25** | **+142** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,130 LOC** (`H_t`; **+116** from `c138c2a4`, **+240** from
-`2d68989d`, cumulative **+16,740** from B0 `54,390`; temporary overlap **0**),
-migration **14,356 LOC** (`M_t`, informational), total **85,486 LOC** (`C_t`).
+Harness **71,156 LOC** (`H_t`; **+142** from `c138c2a4`, **+266** from
+`2d68989d`, cumulative **+16,766** from B0 `54,390`; temporary overlap **0**),
+migration **14,356 LOC** (`M_t`, informational), total **85,512 LOC** (`C_t`).
 No unapproved ceiling increase is claimed; final ceiling confirmation is
 requested after reviewing the consolidated PR #381/#382 census.
 

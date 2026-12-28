@@ -58,6 +58,7 @@ function covered(question, proof, settled) {
 
 export function scientificProgress(saved, persist, reviewedEffects = null) {
   let state = saved?.version === 2 ? structuredClone(saved) : { version: 2, questions: [] }
+  const recognizedEffects = new Set(Object.values(reviewedEffects ?? {}).flat())
   function publish(next) {
     persist(next)
     state = next
@@ -139,7 +140,7 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         const removed = question.effects.filter(effect => !args.effects.includes(effect))
         const represented = new Set(question.results.flatMap(record => record.effects ?? []))
         if (removed.length && (!Array.isArray(knownEffects) ||
-            removed.some(effect => knownEffects.includes(effect) || represented.has(effect))))
+            removed.some(effect => recognizedEffects.has(effect) || represented.has(effect))))
           return answer(false, 'Replace effects only to correct unrecognized names that are not represented in retained evidence; use explicit deferral for limiting scope.')
         question.effects = [...new Set(args.effects)]
         question.reason = args.reason

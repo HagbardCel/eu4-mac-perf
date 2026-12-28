@@ -587,10 +587,7 @@ def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
                     rc = game.poll()
                     if rc is None:
                         try:
-                            if isinstance(game, subprocess.Popen):
-                                os.kill(game.pid, signal.SIGKILL)
-                            else:
-                                game.kill()
+                            game.kill()
                         except (ProcessLookupError, PermissionError):
                             rc = game.poll()
                         else:

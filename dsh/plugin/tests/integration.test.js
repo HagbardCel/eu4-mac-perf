@@ -968,12 +968,40 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
     replace_effects: true, reason: 'drop outstanding effect' })
   assert.equal(refused.ok, false)
   assert.deepEqual(refused.active.effects, ['known-a', 'known-b'])
-  // Refuse to remove an effect already represented in retained evidence.
-  const represented = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a', 'known-b'] })
-  const representedId = represented.progress({ ...resolveQuestion, effects: ['known-a', 'known-b'] }).active.id
-  represented.observe(representedId, {}, resolveResult('gl', 'gl-live', { effects: ['known-a'] }), true)
-  assert.equal(represented.progress({ action: 'advance', id: representedId, effects: ['known-b'],
+  // Refuse to remove an unrecognized effect represented in retained evidence.
+  const represented = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] })
+  const representedId = represented.progress({ ...resolveQuestion, effects: ['candidate-only'] }).active.id
+  represented.observe(representedId, {}, resolveResult('gl', 'gl-live', { effects: ['candidate-only'] }), true)
+  assert.equal(represented.progress({ action: 'advance', id: representedId, effects: ['known-a'],
     replace_effects: true, reason: 'drop represented effect' }).ok, false)
+  assert.deepEqual(represented.current().effects, ['candidate-only'])
+  // Scope corrections cannot bypass protection of previously recognized obligations.
+  const shared = { '0x11': ['effect-a'], '0x22': ['effect-b'] }
+  const scopeA = { ...resolveScope, entry: '0x11' }
+  const scopeB = { ...resolveScope, entry: '0x22' }
+  const simultaneous = scientificProgress(null, () => {}, shared)
+  const simultaneousId = simultaneous.progress({
+    ...resolveQuestion, scope: scopeA, effects: ['effect-a'],
+  }).active.id
+  assert.equal(simultaneous.progress({
+    action: 'advance', id: simultaneousId, scope: scopeB, effects: ['effect-b'],
+    replace_effects: true, reason: 'retarget and rename',
+  }).ok, false)
+  assert.equal(simultaneous.current().scope.entry, '0x11')
+  assert.deepEqual(simultaneous.current().effects, ['effect-a'])
+  const separate = scientificProgress(null, () => {}, shared)
+  const separateId = separate.progress({
+    ...resolveQuestion, scope: scopeA, effects: ['effect-a'],
+  }).active.id
+  assert.equal(separate.progress({
+    action: 'advance', id: separateId, scope: scopeB, reason: 'retarget',
+  }).ok, false)
+  assert.equal(separate.current().scope.entry, '0x22')
+  assert.equal(separate.progress({
+    action: 'advance', id: separateId, effects: ['effect-b'],
+    replace_effects: true, reason: 'rename after retarget',
+  }).ok, false)
+  assert.deepEqual(separate.current().effects, ['effect-a'])
   // Without a reviewed inventory, removal cannot be established as a name correction.
   const unreviewed = scientificProgress(null, () => {})
   const unreviewedId = unreviewed.progress({ ...resolveQuestion, effects: ['typo'] }).active.id
