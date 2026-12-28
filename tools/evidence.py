@@ -267,48 +267,131 @@ def _has_entry(directory: Path, *names: str) -> bool:
     return any((directory / n).exists() or (directory / n).is_symlink() for n in names)
 
 
-def _capture_dirs(directory: Path, subdirs: tuple[str, ...],
-                  any_of: tuple[str, ...]) -> tuple[Path, Path] | None:
+def _classify_capture(directory: Path) -> tuple[str, Path, Path] | None:
+    """Classify one capture directory as (metal-capture|gl-capture, root, raw)."""
     if directory.is_symlink() or not directory.is_dir():
         return None
-    for root_dir, raw_dir in (*((directory, directory / s) for s in subdirs), (directory, directory)):
-        if not raw_dir.is_symlink() and raw_dir.is_dir() and _has_entry(raw_dir, *any_of):
-            return root_dir, raw_dir
+    specs = (
+        ("metal-capture", ("metal-live",),
+         ("milestone-report.json", "metal-live-config.json", "request.json")),
+        ("gl-capture", ("acquisition", "gl-live"),
+         ("observation.json", "launch-receipt.json", "request.json")),
+    )
+    for kind, subs, markers in specs:
+        for sub in subs:
+            raw = directory / sub
+            if not raw.is_symlink() and raw.is_dir() and _has_entry(raw, *markers):
+                return kind, directory, raw
+        top_markers = markers[:-1] if kind == "metal-capture" else markers[:1]
+        if _has_entry(directory, *top_markers):
+            return kind, directory, directory
+    if _has_entry(directory, "request.json"):
+        try:
+            doc = _optional_fields(directory / "request.json", directory, ("mode",))
+            mode = (doc or {}).get("mode")
+        except (EvidenceError, OSError, ValueError, RecursionError):
+            return None
+        if mode in ("metal-live", None, "gl", "gl-live"):
+            kind = "metal-capture" if mode == "metal-live" else "gl-capture"
+            return kind, directory, directory
+    if _has_entry(directory, "launch-receipt.json"):
+        return "gl-capture", directory, directory
     return None
 
 
-def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, ("metal-live",), ("milestone-report.json", "metal-live-config.json"))
+def _capture_request(classified: tuple[str, Path, Path]) -> tuple[dict | None, str]:
+    ekind, root_dir, raw_dir = classified
+    fields = ("mode", "selection") if ekind == "metal-capture" else ("mode", "site", "selection")
+    req = _optional_fields(raw_dir / "request.json", root_dir, fields)
+    if req is None and root_dir != raw_dir:
+        req = _optional_fields(root_dir / "submitted-request.json", root_dir, fields)
+    default_mode = ("metal-live" if ekind == "metal-capture"
+                    else "gl-live" if raw_dir.name == "gl-live" else "gl")
+    return req, (req or {}).get("mode") or default_mode
 
 
-def _gl_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, ("acquisition", "gl-live"),
-                         ("observation.json", "launch-receipt.json", "request.json"))
+def _selection_meta(request: dict | None) -> dict | None:
+    if not isinstance(request, dict):
+        return None
+    meta = {k: request[k] for k in ("mode", "site", "function", "caller_rva") if k in request}
+    sel = request.get("selection")
+    if isinstance(sel, dict):
+        keys = ("function", "caller_rva", "start_clear", "present_indices",
+                "submissions", "occurrence")
+        meta["selection"] = {k: sel[k] for k in keys if k in sel}
+    return meta or None
 
 
-def _capture_summary(directory: Path, dirs_fn, filename: str, keys: tuple[str, ...], extra: dict) -> dict | None:
+def _normalize_rva(value: object) -> str | None:
+    if isinstance(value, bool) or value is None:
+        return None
     try:
-        pair = dirs_fn(directory)
-        data = None if pair is None else _optional_fields(
-            pair[1] / filename, pair[0], keys, max_bytes=TRACE_OBSERVATION_BYTES)
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, str):
+            text = value.strip()
+            parsed = int(text, 16 if text.lower().startswith("0x") else 10)
+        else:
+            return None
+    except ValueError:
+        return None
+    return f"0x{parsed:x}" if parsed >= 0 else None
+
+
+def _request_meta(directory: Path) -> tuple[str | None, dict | None]:
+    if directory.is_symlink() or not directory.is_dir():
+        return None, None
+    try:
+        if (directory / "acquisition.json").is_file():
+            _, mode, req = _trace_header(directory)
+            return "trace", {"mode": mode,
+                             **{k: req.get(k) for k in ("function", "caller_rva", "rva")}}
+        if (classified := _classify_capture(directory)) is not None:
+            req, mode = _capture_request(classified)
+            return classified[0], {"mode": mode, **(req or {})}
+    except (EvidenceError, OSError, ValueError, RecursionError):
+        return None, None
+    return None, None
+
+
+_DISCOVERY_PREFIXES = {
+    "trace": ("dsh-trace-",),
+    "metal-capture": ("dsh-metal-",),
+    "gl-capture": ("dsh-gl-", "dsh-capture-"),
+    "metal-live": ("dsh-metal-", "dsh-trace-"),
+    "gl-live": ("dsh-gl-", "dsh-trace-"),
+    "gl": ("dsh-capture-", "dsh-trace-"),
+}
+
+
+def _prefix_matches(name: str, kind: str | None, mode: str | None) -> bool:
+    return ((kind is None or name.startswith(_DISCOVERY_PREFIXES[kind]))
+            and (mode is None or name.startswith(_DISCOVERY_PREFIXES[mode])))
+
+
+def _capture_summary(directory: Path) -> tuple[str, dict] | None:
+    try:
+        classified = _classify_capture(directory)
+        if classified is None:
+            return None
+        kind, root_dir, raw_dir = classified
+        filename, key, keys, extra = (
+            ("milestone-report.json", "metal_capture",
+             ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"),
+             {"evidence_tier": "authentic-candidate"})
+            if kind == "metal-capture" else
+            ("observation.json", "gl_capture",
+             ("status", "submission_count", "frame_count"), {})
+        )
+        observed = _optional_fields(
+            raw_dir / filename, root_dir, keys, max_bytes=TRACE_OBSERVATION_BYTES)
+        req_doc, mode = _capture_request(classified)
     except (EvidenceError, OSError, ValueError, RecursionError):
         return None
-    return None if data is None else {"acquisition": str(directory), **extra, **data}
-
-
-def _metal_capture_summary(directory: Path) -> dict | None:
-    return _capture_summary(
-        directory, _metal_capture_dirs, "milestone-report.json",
-        ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"),
-        {"mode": "metal-live", "evidence_tier": "authentic-candidate"})
-
-
-def _gl_capture_summary(directory: Path) -> dict | None:
-    pair = _gl_capture_dirs(directory)
-    return None if pair is None else _capture_summary(
-        directory, lambda _: pair, "observation.json",
-        ("status", "submission_count", "frame_count"),
-        {"mode": "gl-live" if pair[1].name == "gl-live" else "gl"})
+    if observed is None and req_doc is None:
+        return None
+    return key, {"acquisition": str(directory), "mode": mode, **extra,
+                 "requested": _selection_meta(req_doc), "observed": observed}
 
 
 def _optional_receipt(raw_dir: Path, root_dir: Path, keys: tuple[str, ...]) -> dict | None:
@@ -320,21 +403,33 @@ def _optional_receipt(raw_dir: Path, root_dir: Path, keys: tuple[str, ...]) -> d
     return _optional_fields(path, root_dir, keys, max_bytes=RECEIPT_MAX_BYTES)
 
 
+def _inspect_capture_parts(directory: Path | str, expected_kind: str,
+                           data_name: str, data_limit: int,
+                           receipt_keys: tuple[str, ...]):
+    classified = _classify_capture(Path(directory))
+    if classified is None or classified[0] != expected_kind:
+        label = "metal-live" if expected_kind == "metal-capture" else "GL"
+        raise EvidenceError(f"directory is not a supported {label} capture")
+    _, root_dir, raw_dir = classified
+    req_raw, req = (_admitted_json(raw_dir / "request.json", root_dir)
+                    if _has_entry(raw_dir, "request.json") else (None, {}))
+    data_raw, data = (_admitted_json(raw_dir / data_name, root_dir, data_limit)
+                      if _has_entry(raw_dir, data_name) else (None, None))
+    receipt = _optional_receipt(raw_dir, root_dir, receipt_keys)
+    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir,
+                                  ("mode", "source", "library"))
+                 if root_dir != raw_dir else None)
+    return root_dir, raw_dir, req_raw, req, data_raw, data, receipt, admission
+
+
 def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
                           offset: int = 0) -> dict:
     """Summarize one retained exclusive-Metal capture with bounded paged events."""
-    pair = _metal_capture_dirs(Path(directory))
-    if pair is None:
-        raise EvidenceError("directory is not a supported metal-live capture")
-    root_dir, raw_dir = pair
-    req_raw, req = _admitted_json(raw_dir / "request.json", root_dir) if _has_entry(raw_dir, "request.json") else (None, {})
-    rep_raw, rep = _admitted_json(raw_dir / "milestone-report.json", root_dir, TRACE_OBSERVATION_BYTES) if _has_entry(raw_dir, "milestone-report.json") else (None, None)
+    _, _, req_raw, req, rep_raw, rep, receipt, admission = _inspect_capture_parts(
+        directory, "metal-capture", "milestone-report.json", TRACE_OBSERVATION_BYTES,
+        ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"))
     if req_raw is None and rep_raw is None:
         raise EvidenceError("metal capture has no request or milestone report")
-    receipt = _optional_receipt(
-        raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"))
-    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir, ("mode", "source", "library"))
-                 if root_dir != raw_dir else None)
     report_summary = {k: rep[k] for k in METAL_REPORT_FIELDS if k in rep} if isinstance(rep, dict) else None
     raw_events = rep.get("events") if isinstance(rep, dict) and isinstance(rep.get("events"), list) else []
     if report_summary is not None:
@@ -354,20 +449,11 @@ def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT
 def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
                        offset: int = 0) -> dict:
     """Summarize one retained GL rendering capture from declared metadata."""
-    pair = _gl_capture_dirs(Path(directory))
-    if pair is None:
-        raise EvidenceError("directory is not a supported GL capture")
-    root_dir, raw_dir = pair
-    obs_raw, obs = (_admitted_json(raw_dir / "observation.json", root_dir, RECEIPT_MAX_BYTES)
-                    if _has_entry(raw_dir, "observation.json") else (None, None))
-    req_raw, req = (_admitted_json(raw_dir / "request.json", root_dir)
-                    if _has_entry(raw_dir, "request.json") else (None, {}))
-    receipt = _optional_receipt(
-        raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "problems"))
+    root_dir, raw_dir, req_raw, req, obs_raw, obs, receipt, admission = _inspect_capture_parts(
+        directory, "gl-capture", "observation.json", RECEIPT_MAX_BYTES,
+        ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "cleanup", "problems"))
     if obs_raw is None and req_raw is None and receipt is None:
         raise EvidenceError("GL capture has no observation, request or launch receipt")
-    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir, ("mode", "source", "library"))
-                 if root_dir != raw_dir else None)
     subs = obs.get("submissions") if isinstance(obs, dict) and isinstance(obs.get("submissions"), list) else []
     paged = page([{k: s[k] for k in ("index", "kind", "caller_rva", "mode", "count",
                                      "native_program", "before", "after") if k in s}
@@ -432,16 +518,21 @@ def inspect_prepared_association(directory: Path | str, *, limit: int = DISCOVER
     }
 
 
-def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
-    """Enumerate declared evidence metadata, bounded and pageable.
-
-    The listing reads declared metadata only; retained trace summaries use
-    acquisition/request/lifecycle metadata and never observation payload bodies.
-    A collection that is absent is reported as
-    such rather than as an empty verified collection. Import records remain
-    declared metadata; their tier and reference members are not independently
-    re-verified here.
-    """
+def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0,
+              kind: str | None = None, mode: str | None = None,
+              function: str | None = None, caller_rva: str | None = None) -> dict:
+    """Enumerate declared evidence metadata; filter via prefix/request before paging."""
+    if kind is not None and kind not in ("trace", "gl-capture", "metal-capture"):
+        raise ValueError(f"unsupported kind filter {kind!r}")
+    if mode is not None and mode not in ("gl", "gl-live", "metal-live"):
+        raise ValueError(f"unsupported mode filter {mode!r}")
+    norm_caller = None if caller_rva is None else _normalize_rva(caller_rva)
+    if caller_rva is not None and norm_caller is None:
+        raise ValueError(f"invalid caller_rva filter {caller_rva!r}")
+    fn_query = function.strip().lower() if isinstance(function, str) and function.strip() else None
+    if function is not None and fn_query is None:
+        raise ValueError("function filter must be non-empty")
+    filtered = any(v is not None for v in (kind, mode, fn_query, norm_caller))
     evidence = root()
     binding = os.environ.get("EU4_AGENT_EVIDENCE")
 
@@ -508,6 +599,23 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
             except OSError:
                 return (0.0, entry.name)
         research_entries.sort(key=_mtime_key)
+    if filtered:
+        need_meta = fn_query is not None or norm_caller is not None or (
+            mode is not None and kind in (None, "trace"))
+        def _matches(entry: Path) -> bool:
+            if not _prefix_matches(entry.name, kind, mode):
+                return False
+            if not need_meta:
+                return True
+            ekind, meta = _request_meta(entry)
+            if ekind is None or meta is None or (kind and ekind != kind) or (mode and meta.get("mode") != mode):
+                return False
+            sel = meta.get("selection") if isinstance(meta.get("selection"), dict) else {}
+            found_fn = meta.get("function") or sel.get("function")
+            if fn_query and (not isinstance(found_fn, str) or found_fn.lower() != fn_query):
+                return False
+            return norm_caller is None or _normalize_rva(meta.get("caller_rva") or sel.get("caller_rva")) == norm_caller
+        research_entries = [entry for entry in research_entries if _matches(entry)]
     diagnostics = [
         {"path": str(entry.relative_to(evidence)),
          "kind": ("symlink" if entry.is_symlink() else
@@ -521,11 +629,8 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         if not directory.is_symlink() and (directory / "acquisition.json").is_file():
             if summary := _trace_summary(directory):
                 item["function_observation"] = summary
-        elif not directory.is_symlink():
-            if summary := _metal_capture_summary(directory):
-                item["metal_capture"] = summary
-            elif summary := _gl_capture_summary(directory):
-                item["gl_capture"] = summary
+        elif not directory.is_symlink() and (found := _capture_summary(directory)):
+            item[found[0]] = found[1]
     collections = {
         name: (False if binding and name != DIAGNOSTIC_TREE else (evidence / name).is_dir())
         for name in ("workloads", "import", "original", "qualification",
@@ -540,7 +645,10 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         "research": research_page,
         "qualification": page(requests),
         "limits": {"payloads_read": False, "trace_metadata_read": True,
-                   "listing_limit": limit, "offset": offset},
+                   "listing_limit": limit, "offset": offset,
+                   **({"filters": {k: v for k, v in (
+                       ("kind", kind), ("mode", mode), ("function", function),
+                       ("caller_rva", norm_caller)) if v is not None}} if filtered else {})},
     }
 
 
@@ -660,46 +768,54 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operation", type=int)
     parser.add_argument("--resource")
     parser.add_argument("--program")
+    parser.add_argument("--kind")
+    parser.add_argument("--mode")
+    parser.add_argument("--function")
+    parser.add_argument("--caller-rva")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--offset", type=int, default=0)
     arguments = parser.parse_args(argv)
     from tools import candidate as artifacts
     source = artifacts.source(str(Path(__file__).resolve().parent.parent))
+    retained_source = False
     try:
         if arguments.input is None:
             if any(value is not None for value in
                    (arguments.operation, arguments.resource, arguments.program)):
                 raise ValueError("inspection selectors require input")
+            retained_source = bool(os.environ.get("EU4_AGENT_EVIDENCE"))
             result = inventory(limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
-                               offset=arguments.offset)
+                               offset=arguments.offset, kind=arguments.kind, mode=arguments.mode,
+                               function=arguments.function, caller_rva=arguments.caller_rva)
         elif not (arguments.input / "workload.json").exists() and (
-                (arguments.input / "acquisition.json").exists()
-                or (arguments.input / "acquisition.json").is_symlink()
-                or _metal_capture_dirs(arguments.input) is not None
-                or _gl_capture_dirs(arguments.input) is not None
-                or (arguments.input / "association.json").exists()
-                or (arguments.input / "association.json").is_symlink()):
+                (classified := _classify_capture(arguments.input)) is not None
+                or _has_entry(arguments.input, "acquisition.json", "association.json")):
             if any(value is not None for value in
-                   (arguments.operation, arguments.resource, arguments.program)):
-                raise ValueError("workload selectors apply only to workloads")
+                   (arguments.operation, arguments.resource, arguments.program,
+                    arguments.kind, arguments.mode, arguments.function, arguments.caller_rva)):
+                raise ValueError("workload selectors and discovery filters do not apply here")
+            retained_source = True
             limit = DISCOVERY_LIMIT if arguments.limit is None else arguments.limit
-            if ((arguments.input / "acquisition.json").exists()
-                    or (arguments.input / "acquisition.json").is_symlink()):
+            if _has_entry(arguments.input, "acquisition.json"):
                 result = inspect_trace(arguments.input, limit=limit, offset=arguments.offset)
-            elif _metal_capture_dirs(arguments.input) is not None:
+            elif classified is not None and classified[0] == "metal-capture":
                 result = inspect_metal_capture(arguments.input, limit=limit, offset=arguments.offset)
-            elif _gl_capture_dirs(arguments.input) is not None:
+            elif classified is not None:
                 result = inspect_gl_capture(arguments.input, limit=limit, offset=arguments.offset)
             else:
                 result = inspect_prepared_association(arguments.input, limit=limit, offset=arguments.offset)
         else:
+            if any(value is not None for value in
+                   (arguments.kind, arguments.mode, arguments.function, arguments.caller_rva)):
+                raise ValueError("discovery filters apply only when input is omitted")
             from tools.workload_view import MAX_REFERENCES, inspect as inspect_workload
             result = inspect_workload(
                 arguments.input, operation=arguments.operation,
                 resource=arguments.resource, program=arguments.program,
                 limit=MAX_REFERENCES if arguments.limit is None else arguments.limit,
                 offset=arguments.offset)
-        payload = json.dumps({**result, "diagnostic": True, "source": source},
+        source_key = "inspector_source" if retained_source else "source"
+        payload = json.dumps({**result, "diagnostic": True, source_key: source},
                              indent=2, sort_keys=True)
         # ASCII JSON and the trailing newline must fit the DSH worker's stdout buffer.
         if len(payload) >= 512_000:

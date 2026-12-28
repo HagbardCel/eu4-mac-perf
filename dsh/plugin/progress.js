@@ -57,26 +57,49 @@ function covered(question, proof, settled) {
 }
 
 export function scientificProgress(saved, persist, reviewedEffects = null) {
+  // Single settlement slot holds only the latest settled root investigation;
+  // settling a new root investigation overwrites any prior slot.
   let state = saved?.version === 2 ? structuredClone(saved) : { version: 2, questions: [] }
   const recognizedEffects = new Set(Object.values(reviewedEffects ?? {}).flat())
   function publish(next) {
     persist(next)
     state = next
   }
+  function reopenIfInvalid(next, proof) {
+    if (active(next) || !next.settlement) return undefined
+    if (proof?.evaluated instanceof Set) {
+      const unevaluated = next.settlement.results.some(record =>
+        !record.stale && exact(record) && !proof.evaluated.has(record.id))
+      if (unevaluated) throw new Error('settlement proof check omitted retained records')
+    }
+    if (!covered(next.settlement, proof, true).missing.length) return undefined
+    const reopened = next.settlement
+    reopened.stage = 'og'
+    next.questions.push(reopened)
+    delete next.settlement
+    return reopened
+  }
 
   return {
     current: () => active(state),
-    records: () => (active(state) ?? state.settlement)?.results ?? [],
+    settlement: () => state.settlement
+      ? { id: state.settlement.id, results: state.settlement.results.length } : null,
+    records(action) {
+      if (action === 'defer')
+        return state.questions.length === 1 && state.settlement ? state.settlement.results : []
+      if (action === 'reconcile')
+        return !active(state) && state.settlement ? state.settlement.results : []
+      return (active(state) ?? state.settlement)?.results ?? []
+    },
+    reconcile(proof = () => false) {
+      const next = structuredClone(state)
+      if (reopenIfInvalid(next, proof)) publish(next)
+      return active(state)
+    },
     progress(args, proof = () => false) {
       const next = structuredClone(state)
-      let question = active(next)
+      let question = active(next) ?? (['open', 'admit'].includes(args.action) ? reopenIfInvalid(next, proof) : undefined)
       const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state), proof), ...extra })
-      if (!question && next.settlement && covered(next.settlement, proof, true).missing.length) {
-        question = next.settlement
-        question.stage = 'og'
-        next.questions.push(question)
-        delete next.settlement
-      }
       if (args.action === 'open' || args.action === 'depend') {
         if (args.action === 'open' && question) {
           if (!active(state)) publish(next)
@@ -103,6 +126,7 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         next.questions.pop()
         const parent = active(next)
         if (parent) parent.stage = 'og'
+        else reopenIfInvalid(next, proof)
         const deferred = { id: question.id, question: question.question, scope: question.scope,
           effects: question.effects, reason: args.reason, dossier: args.dossier }
         next.deferred = [...(next.deferred ?? []).slice(-31), deferred]

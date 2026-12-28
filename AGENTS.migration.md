@@ -10,11 +10,11 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 ### Immediate tools
 
-- Batch 3–6 independent reads/searches/comparisons per step (≤ 400 lines, 24 KiB). Use native `read`/`grep`/`glob` with tight ranges—avoid `bash` (`sed`/`cat`/`grep`/`rg`/`git show` of harness commits) for reading files (hits 3,000-token spill cap, speeds compaction); reserve `bash` for builds, tests, git status/diff, hashes and binary/evidence inspection.
-- [Build both Release architectures](README.md#build); run both `eu4-live-host` controls and focused tests (`tests.test_trace` for contract edits). Retry x86-64 once after Rosetta/CA SIGSEGV if arm64 passes.
-- For GL `eu4_replay` >16 draws, pass `observations` (e.g. `["<op>:<target>"]`); >16 unscheduled draws fail. For multi-submission or partial-clear `metal-live` captures past startup uploads, pass `"max_bytes": 2147483648` if needed. Prefer numeric `eu4_compare` over `read_image` loops unless diagnosing spatial artifacts.
-- Authentic O (`b3d38876…`) is immutable: **reuse matching retained O traces/captures (`dsh-trace-*`/`dsh-capture-*`)** instead of re-running `mode="gl"`. Do not re-trace settled CPU scopes unless changed—prioritize the open rendering frontier. For Metal-only refactors of settled functions, cover every affected material effect and applicable O/G/M requirement with representative invocations plus `eu4-live-host` controls.
-- Use `eu4_inspect` for retained evidence; pair O/G/M with `present_indices` and independent O runs for stability ([examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability)).
+- Batch 3–6 independent reads/searches per step (≤ 400 lines, 24 KiB). Use native `read`/`grep`/`glob`—avoid `bash` file reads or recursive `grep` over `.build/`; reserve `bash` for builds, tests, git, hashes and targeted checks.
+- [Build both Release archs](README.md#build); run both `eu4-live-host` controls and focused tests (`tests.test_trace` for contract edits). Retry x86-64 once after Rosetta/CA SIGSEGV if arm64 passes.
+- For GL `eu4_replay` >16 draws, pass `observations` (e.g. `["<op>:<target>"]`). For multi-submission or partial-clear `metal-live` captures past startup uploads, pass `"max_bytes": 2147483648` if needed. Prefer numeric `eu4_compare` over `read_image` loops.
+- Authentic O (`b3d38876…`) is immutable: **reuse matching retained O traces/captures (`dsh-trace-*`/`dsh-capture-*`)** instead of re-running `mode="gl"`. Skip re-tracing settled CPU scopes unless changed. For Metal-only refactors of settled functions, cover affected effects and applicable O/G/M checks with representative invocations plus `eu4-live-host`.
+- Use `eu4_inspect` (`kind`/`mode`/`function`/`caller_rva` filters) for retained evidence; pair O/G/M with `present_indices` and independent O runs ([examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability)). Passing `evidence:` for both `reference` and `actual` in `eu4_compare` runs `--reviewed-frames`.
 - Resolve interior callsites before decompiling; omit `out` for routine research/reviewed compares; log verified tables/offsets in dossiers.
 
 ## Investigate, choose the boundary, continue
@@ -39,7 +39,7 @@ Include replaced parts of mixed functions; related functions can form one capabi
 CPU uses `invocations`; GPU effects use `effect_occurrences`
 (`invocation_kind:"effect"`). Frames: `0x15ea6cb`/`presented-frame-pixels`;
 resolve: `0x15ece13`/`resolve-destination-pixels`; clear: `0x15ea552`/
-`clear-target-pixels`. Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
+`clear-target-pixels` (admits 1×/4× full-color clears; establishes resolved color-pixel correspondence, not per-sample or depth/stencil contents). Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
 Exact O/G permits `advance`; exact G/M and O/M are required before `settle`.
 `incomparable`/`unsupported` are diagnostic; use
 `reason`/`supersedes`.
@@ -67,7 +67,7 @@ Consecutive sessions may focus on G; carry open questions/M obligations in dossi
 - Follow [architecture](docs/architecture.md#owners): live/replay share one GL and one Metal backend; canonical typed workloads without live serialization round trips; separate resource identity from pending GPU updates; never substitute captured intermediates. Metal owns GPU storage, lifetime, pipelines, submission, sync, passes and live shader compilation.
 - Choose the smallest maintainable solution: extend existing owners, consolidate, remove superseded code, fix constants/offsets in `renderer/engine/*.hpp`, organize by functionality, never dispatch by case/caller/scene/expected output, resolve in-scope debt. **Migration LOC are informational only**—no budget checks or LOC pauses.
 - Read before editing; check diffs; preserve exit status (`&&`, `pipefail`); collect jobs; build both archs before controls/suites; run proportionate positive/negative checks; never weaken tests; write only to admitted outputs/scratch.
-- Only an approved clean validator can [qualify](docs/architecture.md#qualification) an immutable candidate (`eu4_qualify` checks `ALLOWLIST` vs. pinned `TRUSTED_ABI`: `renderer/engine/{function_adapters,gfx_draw,gfx_force_wireframe,gfx_set_constant_buffer}.hpp`, `renderer/{gl,metal}/backend.h`, `tools/workload_view.py`). Note legitimate ABI extensions in the dossier instead of blind `eu4_qualify`; **never revert reconciled `TRUSTED_ABI` files to chase a stale validator** (log the gap once and continue). Name revision/corpus; missing mandatory results prevent pass; never present candidate checks as qualification.
+- Only an approved clean validator can [qualify](docs/architecture.md#qualification) an immutable candidate (`eu4_qualify` checks `ALLOWLIST` vs. pinned `TRUSTED_ABI`: `renderer/engine/{function_adapters,gfx_draw,gfx_force_wireframe,gfx_set_constant_buffer}.hpp`, `renderer/{gl,metal}/backend.h`, `tools/workload_view.py`). Respect launch-time `validatorDrift` notices instead of blind `eu4_qualify`; **never revert reconciled `TRUSTED_ABI` files to chase a stale validator**. Name revision/corpus; missing mandatory results prevent pass; never present candidate checks as qualification.
 
 ## Authority and live safety
 

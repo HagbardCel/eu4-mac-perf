@@ -66,9 +66,25 @@ const contracts = {
   eu4_qualify: value => ['pass', 'fail', 'focused-exact', 'focused-fail']
     .includes(value.verdict) && Array.isArray(value.cases)
     && typeof value.candidate_commit === 'string' && typeof value.validator_commit === 'string',
-  eu4_inspect: value => value.diagnostic === true && isRecord(value.source)
+  eu4_inspect: value => value.diagnostic === true
+    && (isRecord(value.source) !== isRecord(value.inspector_source))
     && (typeof value.evidence_root === 'string'
       || (typeof value.input === 'string' && typeof value.sha256 === 'string')),
+}
+
+function validProofResult(value, expectedIds) {
+  if (value.disposition !== 'exact' || !Array.isArray(value.applicable) || !isRecord(value.rejected))
+    return false
+  const seen = new Set()
+  for (const id of value.applicable) {
+    if (typeof id !== 'string' || !expectedIds.has(id) || seen.has(id)) return false
+    seen.add(id)
+  }
+  for (const [id, reason] of Object.entries(value.rejected)) {
+    if (typeof reason !== 'string' || !reason || !expectedIds.has(id) || seen.has(id)) return false
+    seen.add(id)
+  }
+  return seen.size === expectedIds.size
 }
 
 function classifyStatic(definition, value) {
@@ -93,7 +109,8 @@ function classifyStatic(definition, value) {
       + `case=${prerequisite.id}; status=${prerequisite.status}; reason=${
         Array.isArray(prerequisite.problems) ? prerequisite.problems.map(String).join('; ') : ''}`,
     null, value)
-  if (!contracts[definition.name]?.(value))
+  if (!contracts[definition.name]?.(value)
+      || (definition.expectedProofIds && !validProofResult(value, definition.expectedProofIds)))
     return { ...operationalResult(`${definition.name} returned an unrecognized result`), candidateOutput: true }
   if (value.status === 'invalid') return { kind: 'request', message: value.detail ?? 'invalid request' }
   return value.request_error === true ? { kind: 'request' } : { kind: 'ok' }
@@ -480,7 +497,8 @@ export const DEFINITIONS = [
             ? 'no operator-authorized reconstructed-GL candidate is bound'
             : 'no operator-authorized Metal candidate is bound')
         }
-        if (args.replacement === undefined) throw new ToolError('replacement is required')
+        if (args.replacement === undefined) throw new ToolError(
+          'replacement is required for gl-live/metal-live (normalized export symbol from renderer/live/eu4_gl_live.cpp or eu4_metal_live.mm)')
         operator.candidate = mode[1]
         operator.candidateRole = mode[0]
       }
@@ -524,6 +542,12 @@ export const DEFINITIONS = [
       operation: { type: 'integer' },
       resource: { type: 'string' },
       program: { type: 'string' },
+      kind: { type: 'string', enum: ['trace', 'gl-capture', 'metal-capture'],
+        description: 'Filter discovery listing by acquisition kind.' },
+      mode: { type: 'string', enum: ['gl', 'gl-live', 'metal-live'],
+        description: 'Filter discovery listing by execution mode.' },
+      function: { type: 'string', description: 'Filter discovery listing by requested function name.' },
+      caller_rva: { type: 'string', description: 'Filter discovery listing by requested caller RVA (hex or decimal).' },
       limit: { type: 'integer' },
       offset: { type: 'integer' },
     },
@@ -532,8 +556,13 @@ export const DEFINITIONS = [
       if (args.input === undefined) {
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined)
           throw new ToolError('inspection selectors require input')
-        return optional(optional([], '--limit', args.limit), '--offset', args.offset)
+        let argv = optional(optional([], '--limit', args.limit), '--offset', args.offset)
+        for (const key of ['kind', 'mode', 'function', 'caller_rva'])
+          argv = optional(argv, `--${key.replaceAll('_', '-')}`, args[key])
+        return argv
       }
+      if (['kind', 'mode', 'function', 'caller_rva'].some(key => args[key] !== undefined))
+        throw new ToolError('discovery filters apply only when input is omitted')
       const argv = ['--input', source(args.input, 'input', config, 'directory')]
       if (args.operation !== undefined) argv.push('--operation', present(args.operation, 'operation'))
       if (args.resource !== undefined) argv.push('--resource', required(args.resource, 'resource'))
@@ -627,6 +656,8 @@ export const activeDefinitions = config => [...DEFINITIONS.filter(definition =>
   ...(config?.integrationCommit ? [progressTool] : [])]
 
 export function mountTools(ctx, config) {
+  config.session?.setProofCheck?.((agent, records, signal) =>
+    evaluateProof(ctx, config, records, { agent, signal }))
   const active = activeDefinitions(config)
   for (const definition of active) {
     ctx.effect(() => ctx.tools.register({
@@ -688,6 +719,23 @@ function decodeWorker(definition, worker, outcome) {
   return value
 }
 
+async function evaluateProof(ctx, config, records, exec) {
+  const exactRecords = records.filter(record => record.disposition === 'exact' && !record.stale)
+  const expectedProofIds = new Set(exactRecords.map(record => record.id))
+  const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }
+  const plan = { records: exactRecords, libraries, workspace: config.roots.candidate,
+    revision: config.integrationCommit, reviewedContract: config.reviewedContract }
+  const proofWorker = { name: 'eu4_live_compare', proof: true, expectedProofIds, privileged: true, module: 'validation.function_compare',
+    root: () => config.roots.integration, argv: () => ['--progress', JSON.stringify(plan)] }
+  const proofResult = exactRecords.length ? await invoke(ctx, config, proofWorker, {}, exec) : { applicable: [], rejected: {} }
+  const applicable = new Set(proofResult.applicable)
+  const rejected = proofResult.rejected
+  const proof = record => applicable.has(record.id)
+  proof.evaluated = new Set([...proofResult.applicable, ...Object.keys(rejected)])
+  proof.reason = record => rejected[record.id]
+  return proof
+}
+
 async function invoke(ctx, config, definition, args, exec) {
   const { session } = config
   if (!session.owns(exec.agent)) throw new Error('scientific tools are not available to this session')
@@ -706,17 +754,8 @@ async function invoke(ctx, config, definition, args, exec) {
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
   const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode === undefined))
   if (definition === progressTool || normalMetal) {
-    const records = science.records().filter(record => record.disposition === 'exact' && !record.stale)
-    const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }
-    const plan = { records, libraries, workspace: config.roots.candidate,
-      revision: config.integrationCommit, reviewedContract: config.reviewedContract }
-    const proofWorker = { name: 'eu4_live_compare', proof: true, privileged: true, module: 'validation.function_compare',
-      root: () => config.roots.integration, argv: () => ['--progress', JSON.stringify(plan)] }
-    const proofResult = records.length ? await invoke(ctx, config, proofWorker, {}, exec) : { applicable: [], rejected: {} }
-    const applicable = new Set(proofResult.applicable)
-    const rejected = proofResult.rejected ?? {}
-    const proof = record => applicable.has(record.id)
-    proof.reason = record => rejected[record.id]
+    const records = science.records(definition === progressTool ? args.action : 'admit')
+    const proof = await evaluateProof(ctx, config, records, exec)
     signal.throwIfAborted()
     if (definition === progressTool) return science.progress(args, proof)
     const allowed = science.progress({ action: 'admit' }, proof)

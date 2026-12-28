@@ -675,13 +675,13 @@ metadata without reading workload or shader payload bodies;
 other directories return a correctable exit-2 request refusal. With no input it
 enumerates admitted evidence; under autonomous confinement (`EU4_AGENT_EVIDENCE`)
 it suppresses inaccessible protected collections and orders `research` entries
-newest-first. The research listing is paginated from directory
-metadata first, then
-selected native-trace entries include a concise `function_observation` summary
-and Metal captures include a concise `metal_capture` summary (`status`,
-`boundary`, `boundary_kind`, `ops_executed`, `checkpoint_reached`) read from
-declared metadata without reading observation payload documents. Each metadata file is limited
-to 64 KiB for discovery. Oversized or malformed metadata and linked native
+newest-first. The research listing supports lightweight metadata filters (`kind`: `trace|gl-capture|metal-capture`,
+`mode`: `gl|gl-live|metal-live`, `function`, and hex/decimal `caller_rva`) narrowed by directory prefix
+and small request metadata before pagination, then enriches only the paginated page. Summaries separate
+`requested` metadata from `observed` report/observation metadata (so failed captures with valid request
+metadata remain discoverable). Retained evidence inspections report `inspector_source` rather than
+top-level `source` (candidate-workspace workloads keep `source`). GL capture receipts include `cleanup`.
+Each metadata file is limited to 64 KiB for discovery. Oversized or malformed metadata and linked native
 directories leave the directory listed without a summary. If a response would
 exceed the worker's 512,000-byte limit, reduce `--limit` and continue with
 `--offset`. On the reviewed evidence tree,
@@ -762,8 +762,26 @@ qualified observation records the executed `_GfxClear` boundary, caller,
 demonstrated invocation and logical target role; judge its retained
 `observed-0-post.bgra` through `eu4_compare --reviewed-frames <revision>`.
 Use effect `clear-target-pixels` with `effect_occurrences` for that boundary in
-`eu4_progress`. An unqualified clear remains a diagnostic observation and
-cannot advance or settle the investigation.
+`eu4_progress`. Full-color clears on supported `1×` and `4×` targets are admitted
+(matching sample counts required); this establishes **resolved color-pixel**
+correspondence, not per-sample values or depth/stencil contents. An unqualified
+clear remains a diagnostic observation (with `clear_witness_rejection` surfaced
+when omitted) and cannot advance or settle the investigation.
+
+`state.settlement` holds only the latest settled top-level investigation. When
+`eu4_progress defer` pops the last active question or a session starts / changes
+checkpoint, live library binaries, or workspace mutations with no active question,
+the plugin reconciles `state.settlement` using that settlement's own records via
+the authoritative `--progress` proof worker (never treating unevaluated records or
+proof-worker failures as invalidation). Active background jobs (`activeJobs()`)
+clear cached reconciliation and block `update_goal(complete)` until jobs finish
+and a fresh `pre-step` reconciliation completes; `classifyStatic` validates that
+the proof worker accounts for every submitted record ID exactly once across
+`applicable` and `rejected`, failing operationally on incomplete or malformed
+responses. Launch-time `TRUSTED_ABI` drift notices distinguish integration drift
+(refresh validator before the next session) from candidate drift (`eu4_qualify`
+reports `invalid_provenance`). The sandbox prepends the operator-controlled Python
+3.14 `bin` directory ahead of `/usr/bin` so `python3` matches the bound interpreter.
 
 ### Scientific progress
 

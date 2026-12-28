@@ -467,6 +467,17 @@ class ObservationComparisonTests(unittest.TestCase):
             invocation=2))["disposition"], "incomparable")
         self.assertEqual(mismatched(lambda c: c["clear_witness"]["target"].update(
             role="drawable"))["disposition"], "incomparable")
+        for samples, pixel_exact, expected_disp in ((4, True, "exact"), (4, False, "divergent")):
+            w = json.loads(json.dumps(witness))
+            w["target"]["samples"] = samples
+            res = fc.gpu_effect_record("/tmp/o.bgra", "/tmp/g.bgra",
+                                       clear("gl", w), clear("gl-live", w), pixel_exact=pixel_exact)
+            self.assertEqual(res["disposition"], expected_disp, res)
+        w1, w2, w4 = (json.loads(json.dumps(witness)) for _ in range(3))
+        w2["target"]["samples"], w4["target"]["samples"] = 2, 4
+        for left, right in ((w4, w1), (w2, w2)):
+            self.assertEqual(fc.gpu_effect_record("/tmp/o.bgra", "/tmp/g.bgra",
+                clear("gl", left), clear("gl-live", right), pixel_exact=True)["disposition"], "incomparable")
 
     def test_unqualified_diagnostic_frames_compare_without_gpu_effect(self):
         from types import SimpleNamespace
@@ -497,6 +508,18 @@ class ObservationComparisonTests(unittest.TestCase):
                                      "unestablished")
                     self.assertEqual(result["correspondence"]["scene_inputs"],
                                      "unestablished")
+            frames["o"][1]["clear_witness_rejection"] = "unsupported_sample_count:2"
+            diag = _reviewed_frames(SimpleNamespace(
+                reference=Path("o"), actual=Path("g"), width=None, height=None,
+                reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None))
+            self.assertEqual(diag["clear_witness_rejection"],
+                             {"reference": "unsupported_sample_count:2", "actual": None})
+            frames["g"][1]["anchor"] = {"entry": "_GfxClear", "caller": "0x1", "invocation": 1}
+            with self.assertRaisesRegex(EvidenceError, "reference clear witness rejected: unsupported_sample_count:2"):
+                _reviewed_frames(SimpleNamespace(
+                    reference=Path("o"), actual=Path("g"), width=None, height=None,
+                    reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None))
+            del frames["g"][1]["anchor"], frames["o"][1]["clear_witness_rejection"]
             for name in ("o2", "o3"):
                 data, record = frame("gl", "lower_left")
                 record.update(acquisition=name + "-acquisition",

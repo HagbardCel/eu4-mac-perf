@@ -278,19 +278,49 @@ class InventoryTests(unittest.TestCase):
         write(gl_live / "gl-live/observation.json", {"status": "unsupported", "reason": "depth_attachment_present",
                                                      "submission_count": 315, "frame_count": 1, "submissions": []})
         aborted = root / "research/dsh-capture-9j6mbq2q"
-        write(aborted / "acquisition/request.json", {"selection": {"mode": 4}})
-        write(aborted / "acquisition/launch-receipt.json", {"ok": False, "problems": ["cancelled"]})
+        write(aborted / "acquisition/request.json", {"selection": {"mode": 4, "caller_rva": 0x150d6eb}})
+        write(aborted / "acquisition/launch-receipt.json", {"ok": False, "cleanup": {"exit_code": 1}, "problems": ["cancelled"]})
+        failed_metal = root / "research/dsh-metal-ko2muhjx"
+        write(failed_metal / "metal-live/request.json", {"mode": "metal-live", "selection": {"start_clear": 1, "caller_rva": "0x150d6eb"}})
+        trace = root / "research/dsh-trace-aaaaaaaa"
+        write(trace / "acquisition.json", {"format": 1, "kind": "native-trace", "mode": "gl"})
+        write(trace / "native/request.json", {"mode": "gl", "function": "_GfxClear", "rva": "0x15ea552", "caller_rva": "0x146e986"})
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
             entries = {e["path"]: e for e in evidence.inventory()["research"]["entries"]}
             self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["mode"], "gl-live")
-            self.assertNotIn("gl_capture", entries["research/dsh-capture-9j6mbq2q"])
+            self.assertNotIn("status", entries["research/dsh-gl-7b5q8dv0"]["gl_capture"])
+            self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["observed"]["status"], "unsupported")
+            self.assertEqual(entries["research/dsh-capture-9j6mbq2q"]["gl_capture"]["observed"], None)
+            self.assertEqual(entries["research/dsh-capture-9j6mbq2q"]["gl_capture"]["requested"]["selection"]["caller_rva"], 0x150d6eb)
+            self.assertEqual(entries["research/dsh-metal-ko2muhjx"]["metal_capture"]["observed"], None)
+            # R03: raw gl-live request.json never misclassifies as metal-capture; outer/raw dirs agree.
+            for target, expect_kind in ((gl_live / "gl-live", "gl-capture"), (aborted / "acquisition", "gl-capture"),
+                                        (failed_metal, "metal-capture"), (failed_metal / "metal-live", "metal-capture")):
+                self.assertEqual(evidence._classify_capture(target)[0], expect_kind, target)
+            self.assertEqual([e["path"] for e in evidence.inventory(kind="gl-capture", caller_rva="0x150d6eb")["research"]["entries"]],
+                             ["research/dsh-capture-9j6mbq2q"])
+            self.assertEqual([e["path"] for e in evidence.inventory(mode="metal-live", caller_rva=str(0x150d6eb))["research"]["entries"]],
+                             ["research/dsh-metal-ko2muhjx"])
+            self.assertEqual([e["path"] for e in evidence.inventory(kind="trace", function="_gfxclear")["research"]["entries"]],
+                             ["research/dsh-trace-aaaaaaaa"])
+            with self.assertRaises(ValueError):
+                evidence.inventory(kind="unknown")
+            with self.assertRaises(ValueError):
+                evidence.inventory(caller_rva="not-an-rva")
             for target, expect_adm in ((gl_live, True), (gl_live / "gl-live", False)):
                 rep = evidence.inspect_gl_capture(target)
                 self.assertEqual((rep["kind"], rep["mode"], rep["observation"]["status"], bool(rep["admission"])),
                                  ("gl-capture", "gl-live", "unsupported", expect_adm))
             pre = evidence.inspect_gl_capture(aborted)
-            self.assertEqual((pre["kind"], pre["mode"], pre["observation"], pre["receipt"]["ok"]),
-                             ("gl-capture", "gl", None, False))
+            self.assertEqual((pre["kind"], pre["mode"], pre["observation"], pre["receipt"]["ok"], pre["receipt"]["cleanup"]),
+                             ("gl-capture", "gl", None, False, {"exit_code": 1}))
+            # Retained evidence CLI emits inspector_source rather than top-level source.
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(evidence.main(["--input", str(gl_live)]), 0)
+            cli = json.loads(buf.getvalue())
+            self.assertIn("inspector_source", cli)
+            self.assertNotIn("source", cli)
 
 
 class CorpusLocationTests(unittest.TestCase):

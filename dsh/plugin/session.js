@@ -253,8 +253,22 @@ export function createSession(ctx, config, scientific = []) {
       throw new ToolError('scientific continuation could not persist its investigation', true)
     }
   }, config.reviewedEffects ?? null)
-  let contextKey, compacted
+  let contextKey, compacted, proofCheck, checkedSettlementKey = null, mutationSeq = 0
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
+  const settlementKey = () => {
+    const libs = (config.liveLibs ?? []).map(path => {
+      try { const st = lstatSync(path); return [path, st.mtimeMs, st.size] } catch { return [path, null, null] }
+    })
+    return JSON.stringify([science?.settlement?.(), lastSettled, mutationSeq, libs])
+  }
+  const validatorDriftNotice = () => {
+    const d = config.validatorDrift, sha8 = String(d?.commit ?? '').slice(0, 8)
+    if (!d) return ''
+    return [
+      ...(d.integration?.length ? [`At launch, bound validator ${sha8} TRUSTED_ABI differed from integration (${d.integration.join(', ')}); refresh the approved validator before the next session.`] : []),
+      ...(d.candidate?.length ? [`At launch, candidate TRUSTED_ABI differed from bound validator ${sha8} (${d.candidate.join(', ')}); eu4_qualify will reject differing interfaces until reconciled—do not revert reconciled headers.`] : []),
+    ].join(' ')
+  }
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational, idleRounds = 0
   const anchor = SHA.test(String(config.anchor ?? '')) ? config.anchor : head
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
@@ -572,13 +586,32 @@ export function createSession(ctx, config, scientific = []) {
           live: Promise.resolve(true), tools: 0 }; admittedTurn = turn
       }
       if (science && !wrapupStep(agent, turn, messages)) {
+        if (!science.current() && science.settlement() && proofCheck) {
+          if (activeJobs().length > 0) {
+            checkedSettlementKey = null
+          } else {
+            const key = settlementKey()
+            if (key !== checkedSettlementKey) {
+              try {
+                const proof = await proofCheck(agent, science.records('reconcile'), stopController.signal)
+                if (closed()) return { kind: 'reject' }
+                science.reconcile(proof)
+                checkedSettlementKey = activeJobs().length === 0 && settlementKey() === key ? key : null
+              } catch (error) {
+                if (!closed()) failOperational(agent, { tool: 'eu4_progress', request: { action: 'reconcile' }, failure: error.message })
+                return { kind: 'reject' }
+              }
+            }
+          }
+        }
         const current = science.current()
         const key = JSON.stringify([turn, current?.id, current?.stage])
         if (key !== contextKey || compacted) {
           contextKey = key; compacted = false
-          const text = current
+          const drift = validatorDriftNotice()
+          const text = (current
             ? `Active scientific investigation: ${current.question} (${current.id}, stage ${current.stage}). Use eu4_progress and compare the required effects: ${current.effects.join(', ')}.`
-            : 'Use eu4_progress open for the earliest material gap in scientific evidence.'
+            : 'Use eu4_progress open for the earliest material gap in scientific evidence.') + (drift ? ` ${drift}` : '')
           return { ...decision, messages: [...(decision.messages ?? []), { id: randomUUID(), role: 'user',
             source: { kind: 'eu4-science', form: 'snapshot', sections: [{ name: 'eu4-science', text }] },
             content: [{ type: 'text', text }] }] }
@@ -598,8 +631,15 @@ export function createSession(ctx, config, scientific = []) {
     }
     const args = exec.arguments ?? {}
     const name = exec.name
-    if (science?.current() && name === 'update_goal' && args.action === 'complete')
-      return 'Settle the active scientific investigation before requesting goal completion.'
+    if (name === 'update_goal' && args.action === 'complete') {
+      if (science?.current())
+        return 'Settle the active scientific investigation before requesting goal completion.'
+      if (science?.settlement() && proofCheck
+          && (activeJobs().length > 0 || settlementKey() !== checkedSettlementKey))
+        return activeJobs().length > 0
+          ? 'Wait for active background jobs to finish and reconcile the settled investigation before requesting goal completion.'
+          : 'Reconcile the settled investigation before requesting goal completion.'
+    }
     const scientific = scientificTools.has(name)
     if (scientific && !ctx.tools.executable(name, exec.agent, exec.toolSet)
         || !scientific && typeof name === 'string' && name.startsWith('eu4_')) {
@@ -625,6 +665,7 @@ export function createSession(ctx, config, scientific = []) {
     if (readIssue === 'outside') {
       return 'read and search paths must stay inside the candidate workspace (use eu4_inspect for evidence)'
     }
+    if (['edit', 'write', 'apply_patch', 'bash'].includes(name)) mutationSeq += 1
     if (round) round.tools += 1
     return undefined
   }))
@@ -644,6 +685,7 @@ export function createSession(ctx, config, scientific = []) {
     modifiedPaths,
     trackLive,
     science,
+    setProofCheck: fn => { proofCheck = fn },
   }
 
   function remainingMs() {

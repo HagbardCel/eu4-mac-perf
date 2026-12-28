@@ -130,9 +130,9 @@ def _trusted_abi_paths(checkout: Path) -> list[str]:
     raise SystemExit(f"run: validator {qualify_file} does not declare TRUSTED_ABI")
 
 
-def verify_validator_abi(validator: Path, candidate: Path, validator_commit: str) -> None:
+def verify_validator_abi(validator: Path, candidate: Path, validator_commit: str) -> dict:
     if not (ROOT / "validation/qualify.py").is_file():
-        return
+        return {"commit": validator_commit, "integration": [], "candidate": []}
     trusted_abi = _trusted_abi_paths(validator)
     def differs(directory: Path, rel: str) -> bool:
         a, b = validator / rel, directory / rel
@@ -141,12 +141,13 @@ def verify_validator_abi(validator: Path, candidate: Path, validator_commit: str
     if root_drift:
         print(f"Warning: bound validator {validator_commit[:8]} TRUSTED_ABI drifts from "
               f"integration checkout ({', '.join(root_drift)}); refresh the approved "
-              "validator checkout before qualification", flush=True)
+              "validator checkout before commencing the next session", flush=True)
     cand_drift = [rel for rel in trusted_abi if differs(candidate, rel)]
     if cand_drift:
         print(f"Warning: candidate TRUSTED_ABI differs from validator {validator_commit[:8]} "
-              f"({', '.join(cand_drift)}); eu4_qualify will report invalid_provenance until reconciled",
-              flush=True)
+              f"({', '.join(cand_drift)}); scientific migration may continue, but "
+              "eu4_qualify will report invalid_provenance until reconciled", flush=True)
+    return {"commit": validator_commit, "integration": root_drift, "candidate": cand_drift}
 
 
 def run_once(command: list[str], *, env: dict | None = None, cwd: Path = ROOT,
@@ -296,11 +297,25 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
     ))
 
 
-def compiler_environment() -> dict:
+def python_bin_dir(executable: str | None = None) -> Path:
+    raw = Path(executable or sys.executable)
+    resolved = raw.resolve()
+    for base in (raw, resolved):
+        for candidate in (base.parent.parent / "libexec/bin", base.parent):
+            python3 = candidate / "python3"
+            if python3.is_file() and python3.resolve() == resolved:
+                return candidate
+    return resolved.parent
+
+
+def compiler_environment(py_bin: Path | None = None) -> dict:
     clang, clangxx, real_git = (run_once(["/usr/bin/xcrun", "--find", name]).strip()
                                 for name in ("clang", "clang++", "git"))
     sdk = run_once(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"]).strip()
-    return {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk, "GIT": real_git}
+    env = {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk, "GIT": real_git}
+    if py_bin is not None:
+        env["PYTHON_BIN"] = str(py_bin)
+    return env
 
 
 def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: list[str]) -> None:
@@ -319,8 +334,12 @@ def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: l
     safe.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
     compilers = json.loads(compiler_env)
     if compilers:
+        py_bin = compilers.pop("PYTHON_BIN", None)
         real_git = compilers.pop("GIT", None)
-        bins = list(dict.fromkeys(str(Path(p).parent) for p in (compilers.get("CC"), real_git) if p))
+        bins = list(dict.fromkeys([
+            *([py_bin] if py_bin else []),
+            *(str(Path(p).parent) for p in (compilers.get("CC"), real_git) if p),
+        ]))
         safe.update(compilers, PATH=":".join([*bins, safe.get("PATH", "/bin:/usr/bin")]))
     safe["EU4_AGENT_EVIDENCE"] = json.dumps([ACQUISITION, *DIAGNOSTICS])
     try:
@@ -534,9 +553,10 @@ def admit(paths: dict, args) -> dict:
         raise SystemExit("run: validator HEAD is not the approved validator commit")
     if git(validator, "status", "--porcelain").strip():
         raise SystemExit("run: validator checkout must be clean")
-    verify_validator_abi(validator, candidate, args.validator_commit)
+    drift = verify_validator_abi(validator, candidate, args.validator_commit)
     anchor = isolated_repository(paths, branch, head)
-    return {"branch": branch.removeprefix("refs/heads/"), "head": head, "anchor": anchor}
+    return {"branch": branch.removeprefix("refs/heads/"), "head": head, "anchor": anchor,
+            "validator_drift": drift}
 
 
 def dump_rows(text: str) -> dict[str, str]:
@@ -750,6 +770,7 @@ def main(argv: list[str] | None = None) -> int:
     science = recover_science(paths, identity)
     trusted["qualification_tmp"].mkdir(parents=True, exist_ok=True)
     python = sys.executable
+    py_bin = protect(python_bin_dir(python), paths["candidate"], writable_roots(), overlap=False)
     run_once([python, "-E", "-s", "-c", "import numpy"], timeout=30)
     paths["candidate"].joinpath(".build").mkdir(exist_ok=True)
     if trusted.get("emulation") is not None:
@@ -757,10 +778,11 @@ def main(argv: list[str] | None = None) -> int:
             tempfile.mkdtemp(prefix="eu4-ghidra-", dir="/private/tmp")).resolve()
     workspace = str(paths["candidate"])
     runner = [python, "-I", "-B", str(Path(__file__).resolve()), "--sandbox-worker",
-              workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment())]
-    probe = ("import pathlib,subprocess,sys\n"
+              workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment(py_bin))]
+    probe = ("import os,pathlib,subprocess,sys\n"
              "assert pathlib.Path('AGENTS.migration.md').read_bytes()\n"
              "assert len(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())==40\n"
+             "assert os.path.realpath(subprocess.check_output(['python3','-c','import sys; print(sys.executable)'],text=True).strip())==os.path.realpath(sys.executable)\n"
              "try: pathlib.Path(sys.argv[1]).read_bytes()\n"
              "except PermissionError: pass\n"
              "else: sys.exit('operator checkout was readable')\n"
@@ -841,6 +863,12 @@ def main(argv: list[str] | None = None) -> int:
                    "integrationCommit": integration_commit, "science": science,
                    "reviewedContract": sha256_file(ROOT / "validation/function_compare.py"),
                    "reviewedEffects": reviewed_effects(),
+                   **({"validatorDrift": identity["validator_drift"]}
+                      if (drift := identity.get("validator_drift") or {}).get("integration")
+                      or drift.get("candidate") else {}),
+                   **({"liveLibs": [p for p in (
+                       (live["capture"].get("candidate") or {}).get("path"),
+                       (live.get("candidateGl") or {}).get("path")) if p]} if live else {}),
                    "deadline": str(deadline), "stopPath": str(stop)},
     }
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),
@@ -861,7 +889,7 @@ def main(argv: list[str] | None = None) -> int:
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
     expired = time.time() >= deadline
     record = {
-        "candidate": {"path": workspace, **identity},
+        "candidate": {"path": workspace, **{k: v for k, v in identity.items() if k != "validator_drift"}},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
         "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None,
                      "source_policy": SOURCE_POLICY},

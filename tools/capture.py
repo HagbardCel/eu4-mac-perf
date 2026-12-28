@@ -646,8 +646,11 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                               (candidate_mode and (admission is None or not observation or
                                                    not observation.get("gl_installation")))):
         operational.append("the framebuffer has no authentic acquisition binding")
-    if frame is None and observation is not None and status != "complete":
+    if (frame is None and observation is not None and status != "complete"):
         scientific.append(f"status is {status!r}: {observation.get('reason', '')}")
+    if operational and process_outcome in ("failed", "crash"):
+        if preview := _stderr_preview(directory):
+            operational.append(f"game.stderr: {preview}")
     summary = {
         "ok": (frame is None and not operational and not scientific and status == "complete" and
                not current_problems),
@@ -871,6 +874,18 @@ def _restoration_state(path: Path, directory: Path) -> tuple[bool, list[str]]:
     return restored, problems
 
 
+def _stderr_preview(directory: Path, limit: int = 512) -> str | None:
+    path = directory / "game.stderr"
+    try:
+        resolved = admitted_output_file(path, directory)
+        with resolved.open("rb") as stream:
+            raw = stream.read(limit)
+    except (EvidenceError, OSError):
+        return None
+    text = " ".join(raw.decode("utf-8", errors="replace").split())
+    return text or None
+
+
 def _capture_failure(acquisition: Path | None, mode: str | None,
                      problems: list[str], *, outcome: str,
                      settled: bool = False, request_error: bool = False) -> dict:
@@ -998,6 +1013,9 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     elif selected_image:
         scientific_status = ("destination_observed" if effect else "workload_observed"
                              if workload else "frame_observed")
+    if operational and process_outcome in ("failed", "crash"):
+        if preview := _stderr_preview(directory):
+            operational.append(f"game.stderr: {preview}")
     return {
         "ok": ok, "status": (report or {}).get("status", "missing"),
         "frames": frames, "mode": "metal-live",
@@ -1007,7 +1025,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                         "process_outcome": process_outcome, "settled": settled},
         "scientific": {"status": scientific_status, "problems": scientific,
                        "diagnostics": diagnostics, "observed_boundary": observed},
-        "artifacts": len(frames) + bool(destination), "evidence_tier": "candidate", "evidence_class": "candidate",
+        "artifacts": len(frames) + bool(destination) + bool(direct and workload),
+        "evidence_tier": "candidate", "evidence_class": "candidate",
     }
 
 
@@ -1387,42 +1406,44 @@ def _admit_observation_frame(frame: dict, record: dict, *, payload: bytes,
                  prefix_sha256=prefix_sha256)
 
 
-def _clear_effect_witness(workload: dict, operation_index: int,
-                          target_index: int) -> dict | None:
-    """One full-color _GfxClear observation's canonical semantic inputs."""
+ADMITTED_CLEAR_SAMPLES = (1, 4)
+
+
+def _clear_effect_witness_detail(workload: dict, operation_index: int,
+                                 target_index: int) -> tuple[dict | None, str | None]:
+    """Build a full-color _GfxClear witness or explain why it is inadmissible."""
     operations = workload.get("operations") or []
     targets = workload.get("targets") or []
     if not (0 <= operation_index < len(operations) and
             0 <= target_index < len(targets)):
-        return None
+        return None, "missing_operation_or_target"
     operation, target = operations[operation_index], targets[target_index]
-    if (operation.get("kind") != "clear" or
-            operation.get("target") != target.get("id") or
-            target.get("samples") != 1 or
-            (_effective_clear_aspects(target, operation) & 1) == 0):
-        return None
+    if operation.get("kind") != "clear":
+        return None, "non_clear_operation"
+    if operation.get("target") != target.get("id"):
+        return None, "target_mismatch"
+    samples = target.get("samples")
+    if not _integer(samples) or samples not in ADMITTED_CLEAR_SAMPLES:
+        return None, f"unsupported_sample_count:{samples!r}"
+    if (_effective_clear_aspects(target, operation) & 1) == 0:
+        return None, "color_not_fully_cleared"
     state = operation.get("state") or {}
     scissor = state.get("scissor") or {}
     mask = operation.get("mask")
     color_mask = state.get("color_mask")
     color_bits = target.get("color_bits")
-    if (not isinstance(mask, int) or (mask & 0x4000) == 0 or
-            not isinstance(color_mask, list) or len(color_mask) != 4 or
+    color = operation.get("color")
+    if (not isinstance(color_mask, list) or len(color_mask) != 4 or
             not isinstance(color_bits, list) or len(color_bits) != 4 or
             not all(type(item) is int for item in color_mask) or
-            not all(type(item) is int for item in color_bits)):
-        return None
-    affected = [index for index in range(4)
-                if color_bits[index] > 0 and color_mask[index] != 0]
-    if len(affected) != sum(1 for item in color_bits if item > 0):
-        return None
-    if not affected:
-        return None
-    color = operation.get("color")
-    if (not isinstance(color, list) or len(color) != 4 or
+            not all(type(item) is int for item in color_bits) or
+            not isinstance(color, list) or len(color) != 4 or
             not all(isinstance(item, (int, float)) and not isinstance(item, bool)
                     for item in color)):
-        return None
+        return None, "malformed_clear_state"
+    affected = [index for index in range(4) if color_bits[index] > 0]
+    if not affected:
+        return None, "color_not_fully_cleared"
     gl_state = state.get("gl_state") if isinstance(state.get("gl_state"), dict) else {}
     return {
         "format": "eu4-clear-witness/v1",
@@ -1431,7 +1452,7 @@ def _clear_effect_witness(workload: dict, operation_index: int,
             "role": "drawable" if target.get("drawable") else "render-target",
             "width": target.get("width"), "height": target.get("height"),
             "internal_format": target.get("internal_format"),
-            "samples": target.get("samples"), "srgb": bool(target.get("srgb")),
+            "samples": samples, "srgb": bool(target.get("srgb")),
             "depth_bits": target.get("depth_bits"),
             "stencil_bits": target.get("stencil_bits"),
             "color_bits": list(color_bits)},
@@ -1446,7 +1467,19 @@ def _clear_effect_witness(workload: dict, operation_index: int,
                     **({"box": scissor.get("box")}
                        if scissor.get("enabled") else {})},
         "framebuffer_srgb": bool(gl_state.get("framebuffer_srgb", False)),
-    }
+    }, None
+
+
+def _apply_clear_witness(frame: dict, witness: dict | None, rejection: str | None,
+                         caller: object, invocation: object) -> None:
+    if rejection is None and witness is not None:
+        frame.update(kind="clear",
+                     anchor={"entry": "_GfxClear",
+                             "caller": f"0x{caller:x}",
+                             "invocation": invocation},
+                     clear_witness=witness)
+    else:
+        frame["clear_witness_rejection"] = rejection
 
 
 def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -> None:
@@ -2143,33 +2176,33 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                     selection.get("start_clear") and
                     selection.get("submissions", 1) == 1):
                 target_index = image["target"]
-                witness = _clear_effect_witness(workload, image["operation"],
-                                                target_index)
+                witness, rejection = _clear_effect_witness_detail(
+                    workload, image["operation"], target_index)
                 event = next((row for row in events
                               if row["operation_end"] == image["operation"] + 1), None)
                 boundary = event.get("clear_boundary") if isinstance(event, dict) else None
                 caller = selection.get("caller_rva")
-                qualified = (
-                    witness is not None and isinstance(boundary, dict) and
-                    _integer(caller) and
-                    _address(boundary.get("caller")) == caller and
-                    observation.get("start") == "selected_clear")
-                if qualified and request.get("mode") == "gl-live":
-                    try:
-                        installed = artifacts.gl_installation(
-                            observation.get("gl_installation"), request.get("site"))
-                    except ValueError:
-                        installed = {}
-                    qualified = (boundary.get("implementation") == "reconstructed" and
-                                 installed.get("clear") == 0x15ea552)
-                elif qualified:
-                    qualified = boundary.get("implementation") == "original"
-                if qualified:
-                    frame.update(kind="clear",
-                                 anchor={"entry": "_GfxClear",
-                                         "caller": f"0x{caller:x}",
-                                         "invocation": boundary["invocation"]},
-                                 clear_witness=witness)
+                if witness is not None:
+                    if not isinstance(boundary, dict):
+                        rejection = "missing_clear_boundary"
+                    elif not _integer(caller) or _address(boundary.get("caller")) != caller:
+                        rejection = "caller_mismatch"
+                    elif observation.get("start") != "selected_clear":
+                        rejection = "unexpected_start_kind"
+                    elif request.get("mode") == "gl-live":
+                        try:
+                            installed = artifacts.gl_installation(
+                                observation.get("gl_installation"), request.get("site"))
+                        except ValueError:
+                            installed = {}
+                        if (boundary.get("implementation") != "reconstructed" or
+                                installed.get("clear") != 0x15ea552):
+                            rejection = "uninstalled_clear_implementation"
+                    elif boundary.get("implementation") != "original":
+                        rejection = "unexpected_clear_implementation"
+                _apply_clear_witness(
+                    frame, witness, rejection, caller,
+                    boundary["invocation"] if isinstance(boundary, dict) else None)
 
 
 FRAME_IMAGE = re.compile(r"frame-[0-9]+-pre\.bgra")
@@ -2373,18 +2406,18 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 prefix_sha256=_semantic_prefix_sha256(manifest, operation))
             if (not texture_observation and selection.get("start_clear") and
                     selection.get("submissions", 1) == 1):
-                witness = _clear_effect_witness(manifest, operation, target_index)
+                witness, rejection = _clear_effect_witness_detail(
+                    manifest, operation, target_index)
                 caller = selection.get("caller_rva")
                 invocation = record.get("clear_invocation")
-                if (witness is not None and _integer(caller) and
-                        _address(record.get("caller_rva")) == caller and
-                        _address(window.get("caller_rva")) == caller and
-                        _integer(invocation) and 1 <= invocation <= 1000000):
-                    frame.update(kind="clear",
-                                 anchor={"entry": "_GfxClear",
-                                         "caller": f"0x{caller:x}",
-                                         "invocation": invocation},
-                                 clear_witness=witness)
+                if witness is not None:
+                    if (not _integer(caller) or
+                            _address(record.get("caller_rva")) != caller or
+                            _address(window.get("caller_rva")) != caller):
+                        rejection = "caller_mismatch"
+                    elif not _integer(invocation) or not 1 <= invocation <= 1000000:
+                        rejection = "missing_clear_invocation"
+                _apply_clear_witness(frame, witness, rejection, caller, invocation)
     else:
         for frame_record in frames:
             record = by_file.get(frame_record["file"])
