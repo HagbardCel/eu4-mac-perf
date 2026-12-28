@@ -13,9 +13,9 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 **Harness limits.** The operator-approved Window 13 PR 2 ceiling is **71,181
 LOC** (+167 over PR #381's earlier **71,014 LOC** ceiling, +291 over PR #379's
 **70,890 LOC**). The reviewed stack is ordered PR #381 (`03f0cd9e`, 71,156
-LOC) → PR #380 (`76c3dc41`, 70,401 LOC) → PR #382 (70,709 LOC); every
-intermediate and final state is below the approved ceiling, with **472 LOC**
-remaining at the stack head.
+LOC) → PR #380 (`76c3dc41`, 70,401 LOC, merged into this branch's history) →
+PR #382 (70,709 LOC); every intermediate and final state is below the approved
+ceiling, with **472 LOC** remaining at the stack head.
 Earlier approved increases remain: +289 LOC for PR #379 (70,601 → 70,890),
 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378
 including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
@@ -30,9 +30,10 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 ### Window 13 stack capture and Metal remediation (PR #382, stacked on PR #380, 2026-12-28)
 
-`harness/window13-capture-fixes` is stacked on `harness/shared-function-validation`
-(`76c3dc41`, PR #380, which is on corrected PR #381 `03f0cd9e`). It addresses
-deferred Window 13 item I6 plus PR #382 review findings F1, F5 and R3–R5
+`harness/window13-capture-fixes` is stacked on corrected PR #381
+(`03f0cd9e`); its history includes the reviewed PR #380 consolidation
+(`76c3dc41`) followed by the capture changes. It addresses deferred Window 13
+item I6 plus PR #382 review findings F1, F5 and R3–R5
 (**+308 net harness LOC** from `76c3dc41`, **0** migration LOC, **0** temporary
 overlap):
 
