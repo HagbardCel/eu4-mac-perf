@@ -12,9 +12,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 
 **Harness limits.** The prior approved PR #381 ceiling before review fixes
 was **71,014 LOC** (+124 over PR #379's **70,890 LOC**). The review-corrected
-PR #381 working head measures **71,107 LOC** (+93 net from `c138c2a4`,
-primarily direct `_settle()` grace-expiry race coverage and `eu4_progress`
-`replace_effects` correction controls; pending final review approval).
+PR #381 working head measures **71,130 LOC** (+116 net from `c138c2a4`,
+primarily direct `_settle()` grace-expiry race coverage and constrained
+`eu4_progress` `replace_effects` correction controls; pending final review
+approval).
 Earlier approved increases remain: +289 LOC for PR #379 (70,601 → 70,890),
 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378
 including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
@@ -30,7 +31,7 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 ### Window 13 harness remediation PR #381 review fixes F2–F4 (2026-12-28)
 
 Addresses review findings F2–F4 plus the `AGENTS.migration.md` Metal-refactor
-wording note (**+93 net harness LOC** from `c138c2a4`, **+217 net** from
+wording note (**+116 net harness LOC** from `c138c2a4`, **+240 net** from
 `2d68989d`, **0** migration LOC, **0** temporary overlap):
 
 - **F2 (`tools/original_process.py`, `tests/test_capture.py`):** Rechecks
@@ -44,8 +45,10 @@ wording note (**+93 net harness LOC** from `c138c2a4`, **+217 net** from
   while keeping `eu4_qualify` authoritative for candidate/validator provenance.
 - **F4 (`dsh/plugin/{progress,tools}.js`, `dsh/plugin/tests/integration.test.js`):**
   Adds explicit `replace_effects: true` correction on `eu4_progress` `advance`
-  (requiring `reason` and non-empty `effects`) while retaining valid evidence
-  and keeping the reviewed effect inventory advisory.
+  (requiring `reason`, non-empty `effects`, and a reviewed inventory) while
+  refusing removal of reviewed effect names or effects represented in retained
+  comparison records; valid evidence survives a typo correction and the
+  reviewed effect inventory stays advisory.
 - **`AGENTS.migration.md`:** Restores explicit wording requiring Metal-only
   refactor checks to cover every affected material effect and applicable
   O/G/M requirement (11,858 bytes ≤ 12 KiB).
@@ -54,14 +57,14 @@ wording note (**+93 net harness LOC** from `c138c2a4`, **+217 net** from
 | --- | ---: | ---: | ---: |
 | Harness — `_settle()` grace-expiry race guard (`tools/original_process.py`) | 15 | 3 | +12 |
 | Harness — Non-blocking validator ABI drift notice (`dsh/run.py`) | 3 | 3 | 0 |
-| Harness — `eu4_progress` `replace_effects` (`dsh/plugin/{progress,tools}.js`) | 10 | 2 | +8 |
-| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 78 | 5 | +73 |
-| **Total Harness (ΔH)** | **106** | **13** | **+93** |
+| Harness — `eu4_progress` constrained `replace_effects` (`dsh/plugin/{progress,tools}.js`) | 17 | 4 | +13 |
+| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 96 | 5 | +91 |
+| **Total Harness (ΔH)** | **131** | **15** | **+116** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,107 LOC** (`H_t`; **+93** from `c138c2a4`, **+217** from
-`2d68989d`, cumulative **+16,717** from B0 `54,390`; temporary overlap **0**),
-migration **14,356 LOC** (`M_t`, informational), total **85,463 LOC** (`C_t`).
+Harness **71,130 LOC** (`H_t`; **+116** from `c138c2a4`, **+240** from
+`2d68989d`, cumulative **+16,740** from B0 `54,390`; temporary overlap **0**),
+migration **14,356 LOC** (`M_t`, informational), total **85,486 LOC** (`C_t`).
 No unapproved ceiling increase is claimed; final ceiling confirmation is
 requested after reviewing the consolidated PR #381/#382 census.
 

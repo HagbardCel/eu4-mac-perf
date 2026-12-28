@@ -603,7 +603,7 @@ function parameterSchema(spec) {
 
 const progressTool = {
   name: 'eu4_progress',
-  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass replace_effects: true with id, reason and non-empty effects on advance to replace mistaken effect names while retaining evidence. Pass id, reason and dossier to defer without credit.',
+  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass replace_effects: true with id, reason and non-empty effects on advance to replace unrecognized mistaken effect names without dropping established obligations or retained evidence. Pass id, reason and dossier to defer without credit.',
   parameters: {
     action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle', 'defer'], required: true },
     id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },

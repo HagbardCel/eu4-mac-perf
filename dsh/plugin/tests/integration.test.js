@@ -961,6 +961,24 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   const replaced = typo.progress({ action: 'advance', id: typoId, effects: ['known-a'], replace_effects: true, reason: 'fix typo' })
   assert.deepEqual(replaced.active.effects, ['known-a'])
   assert.equal(replaced.warnings, undefined)
+  // Refuse to drop recognized outstanding obligations merely to reduce scope.
+  const guarded = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a', 'known-b'] })
+  const guardedId = guarded.progress({ ...resolveQuestion, effects: ['known-a', 'known-b'] }).active.id
+  const refused = guarded.progress({ action: 'advance', id: guardedId, effects: ['known-a'],
+    replace_effects: true, reason: 'drop outstanding effect' })
+  assert.equal(refused.ok, false)
+  assert.deepEqual(refused.active.effects, ['known-a', 'known-b'])
+  // Refuse to remove an effect already represented in retained evidence.
+  const represented = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a', 'known-b'] })
+  const representedId = represented.progress({ ...resolveQuestion, effects: ['known-a', 'known-b'] }).active.id
+  represented.observe(representedId, {}, resolveResult('gl', 'gl-live', { effects: ['known-a'] }), true)
+  assert.equal(represented.progress({ action: 'advance', id: representedId, effects: ['known-b'],
+    replace_effects: true, reason: 'drop represented effect' }).ok, false)
+  // Without a reviewed inventory, removal cannot be established as a name correction.
+  const unreviewed = scientificProgress(null, () => {})
+  const unreviewedId = unreviewed.progress({ ...resolveQuestion, effects: ['typo'] }).active.id
+  assert.equal(unreviewed.progress({ action: 'advance', id: unreviewedId, effects: ['known-a'],
+    replace_effects: true, reason: 'cannot verify' }).ok, false)
   // Advisory check still allows genuinely new candidate-side effects without blocking.
   const custom = typo.progress({ action: 'advance', id: typoId, effects: ['known-a', 'candidate-new'], replace_effects: true, reason: 'add candidate effect' })
   assert.deepEqual(custom.active.effects, ['known-a', 'candidate-new'])
