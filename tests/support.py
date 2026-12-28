@@ -855,10 +855,18 @@ def fake_process_run(lib: Path, place: Path, iso: Path, *,
     return fake_run
 
 
+_FAKE_GAMES = {}
+def fake_signal(pid, sig):
+    game = _FAKE_GAMES[pid]
+    if game.code is not None: raise ProcessLookupError(pid)
+    game.code = -int(sig)
+
+
 class FakeGame:
     """Configurable subprocess.Popen stub shared by GL and Metal owner tests."""
     def __init__(self, pid: int, *, on_poll=None, on_init=None):
         self.pid, self.polls, self.code, self._on_poll = pid, 0, None, on_poll
+        _FAKE_GAMES[pid] = self
         if on_init is not None:
             on_init()
 

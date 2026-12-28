@@ -12,10 +12,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 
 **Harness limits.** The operator-approved Window 13 PR 2 ceiling is **71,181
 LOC** (+167 over PR #381's earlier **71,014 LOC** ceiling, +291 over PR #379's
-**70,890 LOC**). The reviewed stack is ordered PR #381 (`03f0cd9e`, 71,156
-LOC) → PR #380 (`76c3dc41`, 70,401 LOC, merged into this branch's history) →
-PR #382 (70,709 LOC); every intermediate and final state is below the approved
-ceiling, with **472 LOC** remaining at the stack head.
+**70,890 LOC**). The final PR #382 head carries corrected PR #381 (`74575700`,
+71,180 LOC, 1 below the ceiling), the reviewed PR #380 consolidation
+(`76c3dc41`, 70,401 LOC), and the capture changes (70,733 LOC, 448 below the
+ceiling). Every promoted revision is below the approved ceiling.
 Earlier approved increases remain: +289 LOC for PR #379 (70,601 → 70,890),
 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378
 including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
@@ -31,11 +31,11 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 ### Window 13 stack capture and Metal remediation (PR #382, stacked on PR #380, 2026-12-28)
 
 `harness/window13-capture-fixes` is stacked on corrected PR #381
-(`03f0cd9e`); its history includes the reviewed PR #380 consolidation
-(`76c3dc41`) followed by the capture changes. It addresses deferred Window 13
-item I6 plus PR #382 review findings F1, F5 and R3–R5
-(**+308 net harness LOC** from `76c3dc41`, **0** migration LOC, **0** temporary
-overlap):
+(`74575700`); its history includes the reviewed PR #380 consolidation
+(`76c3dc41`) followed by the capture changes. The capture stage adds **+308
+net harness LOC** from `76c3dc41`; the final branch head also carries corrected
+PR #381's **+24 LOC** signal-attribution fix (**0** migration LOC, **0**
+temporary overlap):
 
 - **F1 / R3 / R4 — Startup context reanchor (`tools/capture/gl_interpose.mm`, `tests/direct_workload.mm`, `tests/test_capture.py`):** Reanchors only
   across distinct CGL share groups and never after canonical operations or
@@ -69,11 +69,13 @@ overlap):
 | **Total Harness (ΔH)** | **355** | **47** | **+308** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **70,709 LOC** (`H_t`; **+308** from `76c3dc41`, **−181** from
-redevelopment `2d68989d` `70,890`, **472** below the approved `71,181`
-ceiling, cumulative **+16,319** from B0 `54,390`; temporary overlap **0**),
-migration **14,356 LOC** (`M_t`, informational), total **85,065 LOC** (`C_t`).
-The raw maintained changed-file diff is +355/-47.
+Harness **70,733 LOC** (`H_t`; **+332** from `76c3dc41`, **−157** from
+redevelopment `2d68989d` `70,890`, **448** below the approved `71,181`
+ceiling, cumulative **+16,343** from B0 `54,390`; temporary overlap **0**),
+migration **14,356 LOC** (`M_t`, informational), total **85,089 LOC** (`C_t`).
+The capture-stage table is +355/-47 = +308 from `76c3dc41`; the final branch
+diff including the corrected PR #381 signal-attribution commit is +417/-85 =
++332.
 
 Authentic reacquisitions against the corrected builds:
 
@@ -168,15 +170,17 @@ by this PR.
 ### Window 13 harness remediation PR #381 review fixes F2–F4 and R1–R2 (2026-12-28)
 
 Addresses review findings F2–F4 and R1–R2 plus the `AGENTS.migration.md`
-Metal-refactor wording note (**+142 net harness LOC** from `c138c2a4`,
-**+266 net** from `2d68989d`, **0** migration LOC, **0** temporary overlap):
+Metal-refactor wording note (**+166 net harness LOC** from `c138c2a4`,
+**+290 net** from `2d68989d`, **0** migration LOC, **0** temporary overlap):
 
 - **F2 (`tools/original_process.py`, `tests/test_capture.py`):** Rechecks
-  `game.poll()` after `SIGTERM` grace timeout before escalating, uses the
-  process `kill()` mechanism consistently so `ProcessLookupError` /
-  `PermissionError` leaves `sigkill = False`, and tests `_settle()` directly
-  across grace-expiry race, disappearance during escalation, and genuine
-  owner `SIGKILL`.
+  `game.poll()` after the `SIGTERM` grace timeout before escalating, delivers
+  `SIGTERM` and `SIGKILL` via `os.kill(game.pid, ...)`, and sets owner
+  termination or escalation flags only after the corresponding syscall
+  succeeds. Signal failures re-poll and record the actual process outcome
+  without owner attribution. Controls mock signal delivery for the external-kill
+  race and failed syscall, and exercise successful escalation with a real
+  orphaned child.
 - **F3 (`dsh/run.py`, `dsh/README.md`, `tests/test_launcher.py`):** Makes
   integration-vs-validator `TRUSTED_ABI` drift a non-blocking startup warning
   while keeping `eu4_qualify` authoritative for candidate/validator provenance.
@@ -189,28 +193,27 @@ Metal-refactor wording note (**+142 net harness LOC** from `c138c2a4`,
   inventory remains diagnostic only. Controls cover simultaneous scope/effect
   replacement, correction followed by replacement, and a candidate-specific
   represented effect.
-- **R2 (`tools/original_process.py`):** Removes the test-specific
-  `subprocess.Popen` branch; escalation consistently calls the process
-  `kill()` mechanism and records owner `SIGKILL` only after polling confirms
-  the child is still live.
+- **R2 (`tools/original_process.py`, `tests/test_capture.py`):** Removes the
+  test-specific `subprocess.Popen` cleanup branch; the existing single-owner
+  cleanup path uses direct signal syscalls and the regression control mocks the
+  signal-delivery mechanism.
 - **`AGENTS.migration.md`:** Restores explicit wording requiring Metal-only
   refactor checks to cover every affected material effect and applicable
   O/G/M requirement (11,858 bytes ≤ 12 KiB).
 
 | Role / Responsibility | Added from `c138c2a4` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — `_settle()` grace-expiry race guard (`tools/original_process.py`) | 16 | 7 | +9 |
+| Harness — `_settle()` signal attribution and escalation (`tools/original_process.py`) | 33 | 18 | +15 |
 | Harness — Non-blocking validator ABI drift notice (`dsh/run.py`) | 3 | 3 | 0 |
 | Harness — `eu4_progress` constrained `replace_effects` (`dsh/plugin/{progress,tools}.js`) | 19 | 5 | +14 |
-| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 129 | 10 | +119 |
-| **Total Harness (ΔH)** | **167** | **25** | **+142** |
+| Harness — Direct `_settle()`, drift-warning & `replace_effects` controls (`tests/test_{capture,launcher}.py`, `dsh/plugin/tests/integration.test.js`) | 174 | 37 | +137 |
+| **Total Harness (ΔH)** | **229** | **63** | **+166** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,156 LOC** (`H_t`; **+142** from `c138c2a4`, **+266** from
-`2d68989d`, cumulative **+16,766** from B0 `54,390`; temporary overlap **0**),
-migration **14,356 LOC** (`M_t`, informational), total **85,512 LOC** (`C_t`).
-No unapproved ceiling increase is claimed; final ceiling confirmation is
-requested after reviewing the consolidated PR #381/#382 census.
+Harness **71,180 LOC** (`H_t`; **+166** from `c138c2a4`, **+290** from
+`2d68989d`, cumulative **+16,790** from B0 `54,390`; temporary overlap **0**),
+migration **14,356 LOC** (`M_t`, informational), total **85,536 LOC** (`C_t`).
+The active approved ceiling is **71,181 LOC**.
 
 ### Window 13 harness remediation PR 1 (`harness/window13-remediation`, 2026-12-28)
 
