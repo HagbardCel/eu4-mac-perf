@@ -32,8 +32,8 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 Remediates the issues diagnosed from autonomous Window 14 (`session-16640f21`,
 candidate `777e976` → `a2bbe2b`; integration base `5768da22`) plus PR #383
-review findings R01–R08 and consolidations (**+444 net harness LOC**, **0**
-migration LOC, **0** temporary overlap, **4 LOC below** the existing
+review findings R01–R10 and consolidations (**+443 net harness LOC**, **0**
+migration LOC, **0** temporary overlap, **5 LOC below** the existing
 **71,181 LOC** ceiling with no ceiling increase):
 
 - **Metal live request key-count bound (`renderer/live/eu4_metal_live.mm`):**
@@ -41,32 +41,34 @@ migration LOC, **0** temporary overlap, **4 LOC below** the existing
   `dict.count != expected` validation. Native `EU4_TEST_METAL_CONFIG` controls
   cover 10-key direct clear, 14-key max config, and an extra-key refusal.
 - **MSAA clear-witness admission, rejection diagnostics, stderr preview & Metal artifact count (`tools/capture.py`, `tools/compare.py`, `validation/function_compare.py`):**
-  Admitted supported `1×` and `4×` full-color clears (`ADMITTED_CLEAR_SAMPLES = (1, 4)`, shared with `validation/function_compare.py`; matching sample counts required; establishes **resolved color-pixel** correspondence only, not per-sample or depth/stencil contents) through single-path `_clear_effect_witness_detail()` reusing `_effective_clear_aspects()` (obsolete `_clear_effect_witness()` wrapper removed). Surfaces diagnostic `clear_witness_rejection` when both sides are unqualified and inside `EvidenceError` on one-sided anchor mismatch (R07), truly bounded `stream.read(limit)` `game.stderr` preview on `failed`/`crash` operational outcomes (R08, ignoring symlinks), and verified direct workload count in `_verify_metal()["artifacts"]`.
+  Admitted supported `1×` and `4×` full-color clears (`ADMITTED_CLEAR_SAMPLES = (1, 4)`, shared with `validation/function_compare.py`; matching sample counts required; establishes **resolved color-pixel** correspondence only, not per-sample or depth/stencil contents) through single-path `_clear_effect_witness_detail()` reusing `_effective_clear_aspects()` and shared `_apply_clear_witness()` (obsolete `_clear_effect_witness()` wrapper removed). Surfaces diagnostic `clear_witness_rejection` when both sides are unqualified and inside `EvidenceError` on one-sided anchor mismatch (R07), truly bounded `stream.read(limit)` `game.stderr` preview on `failed`/`crash` operational outcomes (R08, ignoring symlinks), and verified direct workload count in `_verify_metal()["artifacts"]`.
 - **Progress settlement reconciliation, validator drift & sandbox `python3` PATH (`dsh/plugin/{progress,session,tools}.js`, `dsh/run.py`):**
-  Consolidated `records()` and `settlement()`, added `reopenIfInvalid()` (refusing unevaluated records), `reconcile()`, and validated active-question prerequisites before reconciliation (R05). Wires `evaluateProof()` via `setProofCheck()` on `pre-step`, gated by `settlementKey()` including `mutationSeq` (incremented on mutating tools and enforced synchronously on `update_goal(complete)`, R04). Distinguishes launch-time integration drift (refresh validator) from candidate drift (`eu4_qualify` rejects differing interfaces, R06). Resolves Homebrew `libexec/bin/python3` from the unresolved interpreter path, verifies identity against the bound interpreter, and checks `python3` through `PATH` in the startup sandbox probe (R02).
+  Consolidated `records()` and `settlement()`, added `reopenIfInvalid()` (refusing unevaluated records), `reconcile()`, and validated active-question prerequisites before reconciliation (R05). Wires `evaluateProof()` via `setProofCheck()` on `pre-step`, gated by `settlementKey()` including `mutationSeq` (incremented on mutating tools and enforced synchronously on `update_goal(complete)`, R04). Active background jobs (`activeJobs()`) clear cached reconciliation and refuse `update_goal(complete)` until jobs finish and fresh reconciliation runs (R09); `classifyStatic` validates that the `--progress` proof worker accounts for every submitted record ID exactly once across `applicable` and `rejected`, deriving `proof.evaluated` from the validated response and failing operationally on incomplete/malformed payloads (R10). Distinguishes launch-time integration drift (refresh validator) from candidate drift (`eu4_qualify` rejects differing interfaces, R06). Resolves Homebrew `libexec/bin/python3` from the unresolved interpreter path, verifies identity against the bound interpreter, and checks `python3` through `PATH` in the startup sandbox probe (R02).
 - **Unified `eu4_inspect` classification, filtering & DSH contract (`tools/evidence.py`, `dsh/plugin/tools.js`):**
-  Unified capture classification in `_classify_capture()` (preventing raw `gl-live/request.json` from being misclassified as Metal, R03), removed flat/nested `observed` duplication, filtered by directory prefix and small request metadata (`--kind`, `--mode`, `--function`, hex/decimal `--caller-rva`) before pagination, added `cleanup` to `inspect_gl_capture` receipts, emitted `inspector_source` for retained evidence (keeping `source` for workspace workloads), and updated `contracts.eu4_inspect` to accept either exclusively (R01).
+  Unified capture classification in `_classify_capture()` (preventing raw `gl-live/request.json` from being misclassified as Metal, R03), shared `_capture_request()`, `_inspect_capture_parts()`, and `_DISCOVERY_PREFIXES`, removed flat/nested `observed` duplication, filtered by directory prefix and small request metadata (`--kind`, `--mode`, `--function`, hex/decimal `--caller-rva`) before pagination, added `cleanup` to `inspect_gl_capture` receipts, emitted `inspector_source` for retained evidence (keeping `source` for workspace workloads), and updated `contracts.eu4_inspect` to accept either exclusively (R01).
+- **Test consolidation (`tests/test_capture.py`, `dsh/plugin/tests/integration.test.js`):**
+  Added shared `run_metal_host()` and `CaptureRoleRoutingTests._write_gl_observation()` helpers across duplicated Metal host and GL observation fixtures (including folding the `_verify_metal()["artifacts"]` check into `test_workload_replay_unavailable_is_operational_across_modes` and the history-budget case into the parameterized byte-boundary loop), and registered `t.after(() => h.finishWriters())` plus local `guard()` in the settlement reconciliation integration test.
 
 | Role / Responsibility | Added from `5768da22` | Removed | Net |
 | --- | ---: | ---: | ---: |
 | Harness — Metal config upper-bound removal (`renderer/live/eu4_metal_live.mm`) | 1 | 1 | 0 |
-| Harness — MSAA clear witness, diagnostics, stderr & artifact count (`tools/capture.py`, `tools/compare.py`, `validation/function_compare.py`) | 95 | 51 | +44 |
-| Harness — Settlement reconciliation, drift notice, tool contract & `python3` PATH (`dsh/plugin/{progress,session,tools}.js`, `dsh/run.py`) | 149 | 40 | +109 |
-| Harness — Unified `eu4_inspect` classification, filtering, `cleanup` & `inspector_source` (`tools/evidence.py`) | 138 | 59 | +79 |
-| Harness — Parameterized positive & negative controls (`tests/test_{capture,compare,evidence,launcher,workload}.py`, `dsh/plugin/tests/integration.test.js`) | 222 | 10 | +212 |
-| **Total Harness (ΔH)** | **605** | **161** | **+444** |
+| Harness — MSAA clear witness, diagnostics, stderr & artifact count (`tools/capture.py`, `tools/compare.py`, `validation/function_compare.py`) | 105 | 61 | +44 |
+| Harness — Settlement reconciliation, R09/R10 guards, drift notice, tool contract & `python3` PATH (`dsh/plugin/{progress,session,tools}.js`, `dsh/run.py`) | 174 | 41 | +133 |
+| Harness — Unified `eu4_inspect` classification, filtering, `cleanup` & `inspector_source` (`tools/evidence.py`) | 195 | 79 | +116 |
+| Harness — Parameterized positive & negative controls (`tests/test_{capture,compare,evidence,launcher,workload}.py`, `dsh/plugin/tests/integration.test.js`) | 349 | 199 | +150 |
+| **Total Harness (ΔH)** | **824** | **381** | **+443** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,177 LOC** (`H_t`; **+444** from `5768da22` `70,733`, **4** below
-the approved `71,181` ceiling, cumulative **+16,787** from B0 `54,390`;
+Harness **71,176 LOC** (`H_t`; **+443** from `5768da22` `70,733`, **5** below
+the approved `71,181` ceiling, cumulative **+16,786** from B0 `54,390`;
 temporary overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
-**85,533 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md` at
+**85,532 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md` at
 11,907 bytes ≤ 12 KiB, `dsh/README.md`, `docs/budget.md`) are outside the
 census.
 
 Verification (final PR #383 code):
-- **Builds & native controls:** both Release architectures current; `eu4-live-host` passed **410/410** (`arm64`) and **414/414** (`x86_64`).
-- **Complete automated suites:** Python suite `python3.14 -m unittest discover -s tests` passed **370 tests (366 passed, 4 skipped GHIDRA/JAVA-dependent, 0 failures, 0 errors)**; DSH integration suite passed **33/33**.
+- **Builds & native controls:** both Release architectures current (`renderer/live/eu4_metal_live.mm` unchanged since `b626fcc5`); `eu4-live-host` passed **410/410** (`arm64`) and **414/414** (`x86_64`) at `b626fcc5`.
+- **Complete automated suites:** Python suite `python3.14 -m unittest discover -s tests` passed **370 tests (366 passed, 4 skipped GHIDRA/JAVA-dependent, 0 failures, 0 errors)**; DSH integration suite `node --test dsh/plugin/tests/integration.test.js` passed **33/33** (including R09 background-job and R10 malformed proof-worker regression tests).
 - **Local Mac reproductions:** `python_bin_dir(sys.executable)` returned `/opt/homebrew/opt/python@3.14/libexec/bin` resolving `python3` to `3.14.11`; confined `tools.evidence --kind metal-capture --caller-rva 0x150d6eb --limit 5` returned `inspector_source` (no `source`) with nested-only `requested`/`observed` in sub-second time (returning both `dsh-metal-ela0uz5f` and `dsh-metal-ko2muhjx`).
 - **Authorized live 10-key Metal direct-clear verification (at `4352ec52`, `renderer/live/eu4_metal_live.mm` unchanged):** `dsh-metal-ela0uz5f` (`libeu4-metal-live.dylib` `8ac49d09…`) passed harness acceptance (`ok: true`, `operational.ok: true`, `artifacts: 1`, `ops_executed: 13573`, display/settings restored); reviewed comparisons vs retained O (`dsh-capture-lcsneys8`) and G (`dsh-gl-ley6cqxy`) both returned `exact: true`, `0` mismatched pixels, `execution_boundary: "matched"`, and `gpu_effect.disposition: "exact"` (`clear-target-pixels`).
 

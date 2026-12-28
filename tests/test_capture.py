@@ -100,6 +100,29 @@ def acquisition_patches(target, evidence, primary, mocks, *extra):
         yield [stack.enter_context(patch) for patch in extra]
 
 
+def run_metal_host(case, prefix, sequence, *, caller="0x1234",
+                   extra_env=None, config=None, **selectors):
+    host_binary = support.build("x86_64") / "eu4-live-host"
+    if not host_binary.is_file():
+        case.skipTest("native x86_64 live host is not built")
+    native = host_binary.resolve()
+    raw = support.scratch(case, prefix=prefix)
+    cfg = raw / "metal-live-config.json"
+    if config is None:
+        req = capture.prepare(raw, executable=native, library=native,
+                              metal=True, **selectors)
+        cfg.write_text(json.dumps(original_process._metal_live_config(
+            raw / "milestone-report.json", req)))
+    else:
+        req = None
+        cfg.write_text(json.dumps(config(raw) if callable(config) else config))
+    env = dict(os.environ, EU4_TEST_METAL_CONFIG=str(cfg),
+               EU4_TEST_METAL_SEQUENCE=sequence, EU4_TEST_METAL_CALLER=caller,
+               **(extra_env or {}))
+    done = subprocess.run([str(native)], env=env, capture_output=True, text=True, timeout=60)
+    return raw, done, req
+
+
 class CaptureTests(unittest.TestCase):
     def prepare(self, **selectors) -> Path:
         directory = support.scratch(self, prefix="capture-")
@@ -658,25 +681,11 @@ class CaptureTests(unittest.TestCase):
                 self.assertIn(fragment, " ".join(problems))
 
     def test_metal_direct_destination_observation_contract(self):
-        host_binary = support.build("x86_64") / "eu4-live-host"
-        if not host_binary.is_file():
-            self.skipTest("native x86_64 live host is not built")
-        native = host_binary.resolve()
-
         def generate(sequence, **selectors):
-            raw = support.scratch(self, prefix="metal-destination-")
-            request = capture.prepare(raw, executable=native, library=native,
-                                      metal=True, max_bytes=100000, **selectors)
-            config = raw / "metal-live-config.json"
-            config.write_text(json.dumps(original_process._metal_live_config(
-                raw / "milestone-report.json", request)))
-            environment = dict(os.environ, EU4_TEST_METAL_CONFIG=str(config),
-                               EU4_TEST_METAL_SEQUENCE=sequence,
-                               EU4_TEST_METAL_CALLER="0x1234")
-            if sequence == "C,R":
-                environment["EU4_TEST_METAL_DEST_EXTENT"] = "8x2"
-            completed = subprocess.run([str(native)], env=environment,
-                                       capture_output=True, text=True, timeout=60)
+            extra = {"EU4_TEST_METAL_DEST_EXTENT": "8x2"} if sequence == "C,R" else None
+            raw, completed, request = run_metal_host(
+                self, "metal-destination-", sequence, extra_env=extra,
+                max_bytes=100000, **selectors)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             for name in ("launch-receipt.json", "display-restoration.json"):
                 (raw / name).write_text("{}")
@@ -1680,28 +1689,40 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             seen.update(raw=raw, executable=Path(executable), library=Path(library),
                         candidate=Path(candidate) if candidate else None,
                         effective=effective, duration=kwargs.get("duration"))
-            digest = sha256_file(raw / "request.json")
-            observation = {
-                "request_sha256": digest, "status": "incomplete", "pid": 51515,
-                "artifacts": [], "process": {
-                    "architecture": "x86_64", "macos_build": "test",
-                    "main_image_matched": True, "image_base": "0x100000000",
-                    "sha256": sha256_file(fixture.exe),
-                    "library_sha256": sha256_file(fixture.observer),
-                    "candidate_library_sha256": effective["library"]["sha256"],
-                    "candidate_loaded": True}}
-            (raw / "observation.json").write_text(json.dumps(observation) + "\n")
-            receipt = acquisition_receipt(
-                effective, _launch["display"], request_sha256=digest,
-                observation_sha256=sha256_file(raw / "observation.json"),
-                loaded_paths=[effective["library"]["path"],
-                              effective["observer"]["path"]])
-            (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
-            return receipt
+            return self._write_gl_observation(
+                fixture, _launch, raw, observation={"status": "incomplete", "artifacts": []},
+                process_extra={"candidate_library_sha256": effective["library"]["sha256"],
+                               "candidate_loaded": True},
+                loaded_paths=[effective["library"]["path"], effective["observer"]["path"]])
 
         with self.patched(fixture, runner=runner):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         return result, seen
+
+    def _write_gl_observation(self, fixture, launch, raw, *, observation, pid=51515,
+                              window_id=None, candidate=None, gl_installation=None,
+                              process_extra=None, loaded_paths=None):
+        effective = capture.load_request(raw)
+        digest = sha256_file(raw / "request.json")
+        process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
+                       image_base="0x100000000", sha256=sha256_file(fixture.exe),
+                       library_sha256=sha256_file(fixture.observer), **(process_extra or {}))
+        loaded = list(loaded_paths) if loaded_paths is not None else [str(fixture.observer)]
+        if candidate:
+            if gl_installation is not None:
+                observation["gl_installation"] = gl_installation
+            process.update(candidate_loaded=True, candidate_library_sha256=sha256_file(candidate))
+            if loaded_paths is None:
+                loaded.append(str(candidate))
+        observation.update(pid=pid, request_sha256=digest, process=process)
+        report = raw / "observation.json"
+        report.write_text(json.dumps(observation) + "\n")
+        receipt = acquisition_receipt(effective, launch["display"], request_sha256=digest, pid=pid,
+                                      observation_sha256=sha256_file(report), loaded_paths=loaded)
+        if window_id is not None:
+            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": window_id})
+        (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+        return receipt
 
     def test_clear_boundary_invocations_are_ordered_per_caller(self):
         seen = {}
@@ -1730,37 +1751,23 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             nonlocal window_id
             effective = capture.load_request(raw)
             window_id += 1
-            payload = pixels
-            (raw / frame_name).write_bytes(payload)
-            process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
-                           image_base="0x100000000", sha256=sha256_file(fixture.exe),
-                           library_sha256=sha256_file(fixture.observer))
+            (raw / frame_name).write_bytes(pixels)
             before = dict(width=2, height=1, samples=4, context="0x1", draw_framebuffer=0,
                           read_framebuffer=0, draw_buffer=0x405, format=0x8058, framebuffer_status=0x8cd5)
-            digest = sha256_file(raw / "request.json")
             observation = dict(status="unsupported", projection="unavailable", reason="depth_attachment_present",
-                               pid=pid, request_sha256=digest, process=process, frame_count=1,
-                               requested_boundary_reached=True, start="after_present", start_presentation=1, thread=1,
+                               frame_count=1, requested_boundary_reached=True, start="after_present",
+                               start_presentation=1, thread=1,
                                submissions=[dict(kind="NSOpenGLContext.flushBuffer", image=frame_name, frame=0,
                                                  side="before_swap", forwarded=True, sequence=0, thread=1,
                                                  context="0x1", before=before, engine_present_index=ordinal,
                                                  engine_caller_rva="0x1234")],
-                               artifacts=[dict(path=frame_name, bytes=8, sha256=sha256_bytes(payload))])
+                               artifacts=[dict(path=frame_name, bytes=8, sha256=sha256_bytes(pixels))])
             if "present_indices" in effective["selection"]:
                 observation.update(start="engine_present", status="complete", reason="",
                     context=dict(profile=0x1000, vendor="test", renderer="test", version="test"))
-            loaded = [str(fixture.observer)]
-            if candidate:
-                observation["gl_installation"] = "present 015ea6cb _GfxPresent\n"
-                process.update(candidate_loaded=True, candidate_library_sha256=sha256_file(candidate))
-                loaded.append(str(candidate))
-            report = raw / "observation.json"
-            report.write_text(json.dumps(observation))
-            receipt = acquisition_receipt(effective, launch["display"], request_sha256=digest, pid=pid,
-                                          observation_sha256=sha256_file(report), loaded_paths=loaded)
-            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": window_id})
-            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
-            return receipt
+            return self._write_gl_observation(
+                fixture, launch, raw, pid=pid, window_id=window_id, observation=observation,
+                candidate=candidate, gl_installation="present 015ea6cb _GfxPresent\n")
 
         with self.patched(fixture, runner=run):
             original = capture._acquire_direct(fixture.operator, "gl", selection={"frames": 1})
@@ -1828,13 +1835,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         region = [0, 0, 2, 1]
 
         def run(launch, raw, *, candidate=None, **_kwargs):
-            effective = capture.load_request(raw)
-            pid = 61 if candidate else 62
             pixels = bytes((0, 0, int(bool(candidate)), 255)) * 2
             (raw / dst_name).write_bytes(pixels)
-            process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
-                           image_base="0x100000000", sha256=sha256_file(fixture.exe),
-                           caller_rva="0xed7926", library_sha256=sha256_file(fixture.observer))
             witness = dict(context="0x1", width=2, height=1, samples=0, format=0x8058,
                            draw_framebuffer=0, draw_buffer=0, attachment_type=0x1702,
                            attachment_level=0, attachment_name=3 if candidate else 2)
@@ -1844,25 +1846,17 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                          native=dict(read_framebuffer=0, read_buffer=0x405, texture_target=0x0DE1,
                                      level=0, source_region=region, destination_offset=[0, 0],
                                      destination_texture=witness["attachment_name"]))
-            digest = sha256_file(raw / "request.json")
             observation = dict(status="complete", projection="unavailable", start="selected_transfer",
                                stop="transfer_index", requested_boundary_reached=True,
-                               submission_count=1, frame_count=0, operation_count=0, thread=1, pid=pid,
-                               request_sha256=digest, process=process, retained_bytes=8, submissions=[event],
+                               submission_count=1, frame_count=0, operation_count=0, thread=1,
+                               retained_bytes=8, submissions=[event],
                                context=dict(profile=0x1000, vendor="test", renderer="test", version="test"),
                                artifacts=[dict(path=dst_name, bytes=8, sha256=sha256_bytes(pixels))])
-            loaded = [str(fixture.observer)]
-            if candidate:
-                observation["gl_installation"] = "resolve 015ece13 _GfxResolve\n"
-                process.update(candidate_loaded=True, candidate_library_sha256=sha256_file(candidate))
-                loaded.append(str(candidate))
-            report = raw / "observation.json"
-            report.write_text(json.dumps(observation))
-            receipt = acquisition_receipt(effective, launch["display"], request_sha256=digest, pid=pid,
-                                          observation_sha256=sha256_file(report), loaded_paths=loaded)
-            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 91})
-            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
-            return receipt
+            return self._write_gl_observation(
+                fixture, launch, raw, pid=61 if candidate else 62, window_id=91,
+                observation=observation, candidate=candidate,
+                gl_installation="resolve 015ece13 _GfxResolve\n",
+                process_extra={"caller_rva": "0xed7926"})
 
         with self.patched(fixture, runner=run):
             selection = {"transfer": 1, "caller_rva": "0xed7926"}
@@ -1950,12 +1944,15 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                       "scientific": {"status": "initialized", "problems": [], "diagnostics": []}, "observed": {}}
         with (mock.patch.object(capture, "_launch_document", return_value=(launch, None)),
               mock.patch.object(capture, "_restoration_state", return_value=(True, [])),
-              mock.patch.object(original_process, "evaluate_metal_observation", return_value=evaluation),
-              mock.patch.object(capture, "_verify_metal_workload",
-                                side_effect=capture.ReplayUnavailable("no report (exit -11)"))):
-            result = capture._verify_metal(raw, request, "a" * 64, [])
-        self.assertEqual((result["ok"], result["operational"]["ok"], result["scientific"]["problems"]), (False, False, []))
-        self.assertIn("exit -11", " ".join(result["operational"]["problems"]))
+              mock.patch.object(original_process, "evaluate_metal_observation", return_value=evaluation)):
+            with mock.patch.object(capture, "_verify_metal_workload",
+                                   side_effect=capture.ReplayUnavailable("no report (exit -11)")):
+                result = capture._verify_metal(raw, request, "a" * 64, [])
+            self.assertEqual((result["ok"], result["operational"]["ok"], result["scientific"]["problems"]), (False, False, []))
+            self.assertIn("exit -11", " ".join(result["operational"]["problems"]))
+            with mock.patch.object(capture, "_verify_metal_workload", return_value=str(raw)):
+                verified = capture._verify_metal(raw, request, "a" * 64, [])
+            self.assertEqual((verified["ok"], verified["artifacts"]), (True, 1), verified)
         # Original / reconstructed GL capture admission host failure -> operational.
         gl_raw = support.scratch(self, prefix="gl-replay-unavail-")
         gl_req = {"format": 1, "executable": {"path": "/exe", "sha256": "c" * 64},
@@ -1974,78 +1971,27 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertIn("exit -11", " ".join(gl_result["operational"]["problems"]))
 
     def test_metal_direct_large_submission_window_is_safe(self):
-        host_binary = support.build("x86_64") / "eu4-live-host"
-        if not host_binary.is_file():
-            self.skipTest("native x86_64 live host is not built")
-        native = host_binary.resolve()
-        raw = support.scratch(self, prefix="metal-direct-large-")
-        request = capture.prepare(raw, executable=native, library=native, metal=True,
-                                  submissions=100000)
-        config_path = raw / "metal-live-config.json"
-        config_path.write_text(json.dumps(
-            original_process._metal_live_config(raw / "milestone-report.json", request)))
-        completed = subprocess.run(
-            [str(native)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
-                     EU4_TEST_METAL_SEQUENCE=",".join("C" * 9),
-                     EU4_TEST_METAL_CALLER="0x1234"))
+        raw, completed, _ = run_metal_host(
+            self, "metal-direct-large-", ",".join("C" * 9), submissions=100000)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         report = json.loads((raw / "milestone-report.json").read_text())
         self.assertEqual(report.get("ops_executed"), 9)
         self.assertNotIn("direct_observation", report)
 
     def test_metal_direct_retained_byte_boundary(self):
-        host_binary = support.build("x86_64") / "eu4-live-host"
-        if not host_binary.is_file():
-            self.skipTest("native x86_64 live host is not built")
-        native = host_binary.resolve()
-        raw = support.scratch(self, prefix="metal-direct-budget-")
-        request = capture.prepare(raw, executable=native, library=native, metal=True,
-                                  mode=4, submissions=1, max_bytes=330)
-        config_path = raw / "metal-live-config.json"
-        config_path.write_text(json.dumps(
-            original_process._metal_live_config(raw / "milestone-report.json", request)))
-        completed = subprocess.run(
-            [str(native)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
-                     EU4_TEST_METAL_SEQUENCE="C,D", EU4_TEST_METAL_CALLER="0x1234"))
+        raw, completed, _ = run_metal_host(
+            self, "metal-direct-budget-", "C,D", mode=4, submissions=1, max_bytes=330)
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("byte limit", completed.stderr)
         self.assertFalse((raw / "workload.json").exists())
         self.assertFalse((raw / "observations.json").exists())
         self.assertFalse((raw / "observed-1-post.bgra").exists())
 
-        # A historical captured payload may exceed the budget together with
-        # the observation while the projected minimal clear workload fits.
-        # The predecessor draw retains 2000 payload bytes; the projected
-        # single-clear workload serializes to about 1.5 KB, but the combined
-        # pre-projection payload plus the 32-byte observation would be 2355.
-        raw = support.scratch(self, prefix="metal-direct-history-budget-")
-        request = capture.prepare(raw, executable=native, library=native, metal=True,
-                                  start_clear=1, max_bytes=2340)
-        config_path = raw / "metal-live-config.json"
-        config_path.write_text(json.dumps(
-            original_process._metal_live_config(raw / "milestone-report.json", request)))
-        completed = subprocess.run(
-            [str(native)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
-                     EU4_TEST_METAL_SEQUENCE="D,C", EU4_TEST_METAL_CALLER="0x1234",
-                     EU4_TEST_METAL_HISTORY_BYTES="2000"))
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        report = json.loads((raw / "milestone-report.json").read_text())
-        self.assertFalse(report.get("direct_failed"), report)
-        self.assertTrue((raw / "workload.json").is_file())
-        self.assertTrue((raw / "observations.json").is_file())
-        self.assertTrue((raw / "observed-0-post.bgra").is_file())
-        workload = json.loads((raw / "workload.json").read_text())
-        self.assertEqual([operation["kind"] for operation in workload["operations"]],
-                         ["clear"])
-        self.assertEqual(workload["resources"], [])
-
         # Full-color single clears project a minimal replayable workload across
         # buffer, texture, target-after-overflow, and predecessor-op overflows;
         # partial, masked, and multi-submission requests must still fail closed.
         cases = (
+            ("history-budget-2000", "D,C", 1, None, {"EU4_TEST_METAL_HISTORY_BYTES": "2000"}, None),
             ("full-buffer-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_HISTORY_BYTES": "4000"}, None),
             ("full-texture-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_TEXTURE_BYTES": "4000"}, None),
             ("full-program-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_PROGRAM_BYTES": "4000"}, None),
@@ -2058,18 +2004,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         )
         for label, seq, subs, caller_sel, extra_env, err_text in cases:
             with self.subTest(case=label):
-                out = support.scratch(self, prefix=f"metal-direct-{label}-")
                 kw = {"caller_rva": caller_sel} if caller_sel is not None else {}
-                req = capture.prepare(out, executable=native, library=native, metal=True,
-                                      start_clear=1, submissions=subs, max_bytes=2340, **kw)
-                cfg = out / "metal-live-config.json"
-                cfg.write_text(json.dumps(
-                    original_process._metal_live_config(out / "milestone-report.json", req)))
-                res = subprocess.run(
-                    [str(native)], capture_output=True, text=True, timeout=60,
-                    env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(cfg),
-                             EU4_TEST_METAL_SEQUENCE=seq, EU4_TEST_METAL_CALLER="0x1234",
-                             **extra_env))
+                out, res, _ = run_metal_host(
+                    self, f"metal-direct-{label}-", seq, extra_env=extra_env,
+                    start_clear=1, submissions=subs, max_bytes=2340, **kw)
                 if err_text is not None:
                     if res.returncode != 0:
                         self.assertIn(err_text, res.stderr)
@@ -2087,6 +2025,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 workload = json.loads((out / "workload.json").read_text())
                 self.assertEqual([op["kind"] for op in workload["operations"]], ["clear"])
                 self.assertEqual(workload["resources"], [])
+                self.assertTrue((out / "observed-0-post.bgra").is_file())
                 obs = json.loads((out / "observations.json").read_text())
                 for backend in ("gl", "metal"):
                     replayed, _, _ = support.replay_run(self, backend, out, observations=[(0, 0)])
@@ -2095,22 +2034,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     self.assertTrue(diff["exact"], (label, backend, diff))
 
     def test_metal_direct_rejects_non_array_uniform_padding(self):
-        host_binary = support.build("x86_64") / "eu4-live-host"
-        if not host_binary.is_file():
-            self.skipTest("native x86_64 live build is not available")
-        native = host_binary.resolve()
-        raw = support.scratch(self, prefix="metal-scalar-uniform-")
-        request = capture.prepare(raw, executable=native, library=native, metal=True,
-                                  mode=4, submissions=1, max_bytes=2**20)
-        config = raw / "metal-live-config.json"
-        config.write_text(json.dumps(original_process._metal_live_config(
-            raw / "milestone-report.json", request)))
-        completed = subprocess.run(
-            [str(native)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(config),
-                     EU4_TEST_METAL_SEQUENCE="C,D",
-                     EU4_TEST_METAL_CALLER="0x1234",
-                     EU4_TEST_METAL_SCALAR_UNIFORM="1"))
+        raw, completed, _ = run_metal_host(
+            self, "metal-scalar-uniform-", "C,D",
+            extra_env={"EU4_TEST_METAL_SCALAR_UNIFORM": "1"},
+            mode=4, submissions=1, max_bytes=2**20)
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("captured uniform UNIFORM0 has 7 elements", completed.stderr)
         self.assertFalse((raw / "workload.json").exists())
@@ -3007,14 +2934,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         def event(sequence, frame, *, selected, image=None, engine=None):
             item = {"sequence": sequence, "frame": frame, "thread": 1,
                     "kind": "NSOpenGLContext.flushBuffer", "side": "before_swap",
-                    "forwarded": True, "context": "0x1", "before": continuity}
+                    "forwarded": True, "context": "0x1", "before": continuity,
+                    "selected": selected}
             if selected:
-                item["selected"] = True
-                item["image"] = image
-                item["engine_present_index"] = engine
-                item["engine_caller_rva"] = "0x1234"
-            else:
-                item["selected"] = False
+                item.update(image=image, engine_present_index=engine, engine_caller_rva="0x1234")
             return item
         observation = {
             "status": "complete", "projection": "complete", "start": "context_activation",
@@ -3032,21 +2955,17 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 {"path": "frame-1-pre.bgra", "bytes": 8, "sha256": "d" * 64},
             ],
         }
-        scientific = []
-        capture._verify_observation(request, observation, retained, [], scientific)
-        self.assertEqual(scientific, [])
-        malformed = json.loads(json.dumps(observation))
-        malformed["submissions"][0]["image"] = "frame-0-pre.bgra"
-        malformed_scientific = []
-        capture._verify_observation(request, malformed, retained, [], malformed_scientific)
-        self.assertIn("unselected presentation retained",
-                      " ".join(malformed_scientific))
-        malformed = json.loads(json.dumps(observation))
-        malformed["frame_count"] = 1
-        malformed_scientific = []
-        capture._verify_observation(request, malformed, retained, [], malformed_scientific)
-        self.assertIn("observed presentations disagree",
-                      " ".join(malformed_scientific))
+        self.assertEqual(verify_problems(capture._verify_observation, request, observation, retained, []), [])
+        for mutate, fragment in (
+            (lambda doc: doc["submissions"][0].__setitem__("image", "frame-0-pre.bgra"),
+             "unselected presentation retained"),
+            (lambda doc: doc.__setitem__("frame_count", 1),
+             "observed presentations disagree"),
+        ):
+            malformed = json.loads(json.dumps(observation))
+            mutate(malformed)
+            self.assertIn(fragment, " ".join(
+                verify_problems(capture._verify_observation, request, malformed, retained, [])))
 
     def test_duration_does_not_shrink_the_launch_budget_and_infeasible_requests_refuse(self):
         fixture = self.fixture(gl_live=False)
@@ -3740,58 +3659,52 @@ class PreparedReferenceResolverTests(unittest.TestCase):
                          (True, True, 9, "terminated"), (cleanup, problems))
 
     def test_metal_config_accepts_full_key_sets_and_rejects_extra_key(self):
-        host = support.build("x86_64") / "eu4-live-host"
-        if not host.is_file():
-            self.skipTest("native x86_64 live host is not built")
-        raw = support.scratch(self, prefix="metal-config-keys-")
-        base = {"schema": "eu4-metal-live/v1", "report_path": str(raw / "milestone-report.json"),
+        def base(raw):
+            return {
+                "schema": "eu4-metal-live/v1",
+                "report_path": str(raw / "milestone-report.json"),
                 "executable_sha256": "a" * 64, "library_sha256": "b" * 64,
-                "max_bytes": 2**31, "duration_ms": 120000, "workload_operations": 4096}
+                "max_bytes": 2**31, "duration_ms": 120000, "workload_operations": 4096,
+            }
         cases = (
-            ("direct-clear-10", {**base, "start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1}, "C", 0),
-            ("direct-draw-14", {**base, "mode": 4, "first": 0, "count": 3, "caller_rva": 0x1234,
-                                "submissions": 1, "prepared_programs_dir": str(raw),
-                                "prepared_association_sha256": "c" * 64}, "D", 0),
-            ("extra-key-11", {**base, "start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1,
-                              "unexpected": 1}, "C", 2),
+            ("direct-clear-10", lambda _r: {"start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1}, "C", 0),
+            ("direct-draw-14", lambda r: {"mode": 4, "first": 0, "count": 3, "caller_rva": 0x1234,
+                                          "submissions": 1, "prepared_programs_dir": str(r),
+                                          "prepared_association_sha256": "c" * 64}, "D", 0),
+            ("extra-key-11", lambda _r: {"start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1,
+                                         "unexpected": 1}, "C", 2),
         )
-        for name, config, sequence, expected in cases:
+        for name, extra, sequence, expected in cases:
             with self.subTest(case=name):
-                path = raw / f"{name}.json"
-                path.write_text(json.dumps(config))
-                env = dict(os.environ, EU4_TEST_METAL_CONFIG=str(path), EU4_TEST_METAL_SEQUENCE=sequence,
-                           EU4_TEST_METAL_CLEAR_TARGET="1", EU4_TEST_METAL_CALLER="0x150d6eb")
-                done = subprocess.run([str(host)], env=env, capture_output=True, text=True, timeout=60)
+                _, done, _ = run_metal_host(
+                    self, f"metal-config-{name}-", sequence, caller="0x150d6eb",
+                    extra_env={"EU4_TEST_METAL_CLEAR_TARGET": "1"},
+                    config=lambda raw, extra=extra: {**base(raw), **extra(raw)})
                 self.assertEqual(done.returncode, expected, done.stderr)
 
-    def test_clear_witness_samples_stderr_preview_and_metal_artifacts(self):
+    def test_clear_witness_samples_and_stderr_preview(self):
         def wl(samples=4, scissor_enabled=False, box=None, color_mask=None):
-            return {"targets": [{"id": "t0", "drawable": True, "width": 4, "height": 2, "internal_format": 0x8058,
-                                 "samples": samples, "srgb": False, "depth_bits": 32, "stencil_bits": 8, "color_bits": [8, 8, 8, 8]}],
-                    "operations": [{"kind": "clear", "target": "t0", "mask": 0x4500, "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
-                                    "state": {"color_mask": color_mask or [1, 1, 1, 1], "depth": {"write": True},
-                                              "scissor": {"enabled": scissor_enabled, "box": box or [0, 0, 4, 2]}}}]}
+            return {"targets": [{"id": "t0", "drawable": True, "width": 4, "height": 2,
+                                 "internal_format": 0x8058, "samples": samples, "srgb": False,
+                                 "depth_bits": 32, "stencil_bits": 8, "color_bits": [8, 8, 8, 8]}],
+                    "operations": [{"kind": "clear", "target": "t0", "mask": 0x4500,
+                                    "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+                                    "state": {"color_mask": color_mask or [1, 1, 1, 1],
+                                              "depth": {"write": True},
+                                              "scissor": {"enabled": scissor_enabled,
+                                                          "box": box or [0, 0, 4, 2]}}}]}
         w4, r4 = capture._clear_effect_witness_detail(wl(4), 0, 0)
         self.assertEqual((r4, w4["target"]["samples"]), (None, 4))
-        for bad, reason in ((wl(2), "unsupported_sample_count:2"), (wl(4, True, [0, 0, 2, 2]), "color_not_fully_cleared"), (wl(4, color_mask=[1, 1, 1, 0]), "color_not_fully_cleared")):
+        bad_cases = (
+            (wl(2), "unsupported_sample_count:2"),
+            (wl(4, True, [0, 0, 2, 2]), "color_not_fully_cleared"),
+            (wl(4, color_mask=[1, 1, 1, 0]), "color_not_fully_cleared"),
+        )
+        for bad, reason in bad_cases:
             self.assertEqual(capture._clear_effect_witness_detail(bad, 0, 0), (None, reason))
-        raw, link_dir = support.scratch(self, prefix="stderr-preview-"), support.scratch(self, prefix="stderr-symlink-")
+        raw = support.scratch(self, prefix="stderr-preview-")
+        link_dir = support.scratch(self, prefix="stderr-symlink-")
         (raw / "game.stderr").write_text("line1\n  eu4_metal_live: invalid live request\n")
         (link_dir / "game.stderr").symlink_to(raw / "game.stderr")
         self.assertEqual(capture._stderr_preview(raw), "line1 eu4_metal_live: invalid live request")
         self.assertIsNone(capture._stderr_preview(link_dir))
-        metal_dir = support.scratch(self, prefix="metal-artifact-count-")
-        req = {"format": 1, "mode": "metal-live", "executable": {"path": "/e", "sha256": "a" * 64},
-               "library": {"path": "/l", "sha256": "b" * 64}, "selection": {"start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1}}
-        (metal_dir / "request.json").write_text(json.dumps(req))
-        (metal_dir / "metal-live-config.json").write_text(json.dumps(original_process._metal_live_config(metal_dir / "milestone-report.json", req)))
-        (metal_dir / "milestone-report.json").write_text(json.dumps({"status": "initialized", "handoff_verified": True}))
-        (metal_dir / "display-restoration.json").write_text(json.dumps({"restored": True, "cancelled": False}))
-        (metal_dir / "launch-receipt.json").write_text(json.dumps({"pid": 1}))
-        with (mock.patch.object(original_process, "evaluate_metal_observation", return_value={"ok": True, "operational": {"process_outcome": "exited", "problems": []}, "scientific": {"status": "complete", "problems": []}, "observed": {}}),
-              mock.patch.object(original_process, "direct_launch_state", return_value="terminated"),
-              mock.patch.object(capture, "_verify_metal_workload", return_value=str(metal_dir)),
-              mock.patch.object(capture, "_restoration_state", return_value=(True, [])),
-              mock.patch.object(capture, "_digest_binding")):
-            verified = capture._verify_metal(metal_dir, req, "r", [])
-        self.assertEqual((verified["ok"], verified["artifacts"]), (True, 1), verified)

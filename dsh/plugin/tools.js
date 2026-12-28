@@ -72,6 +72,21 @@ const contracts = {
       || (typeof value.input === 'string' && typeof value.sha256 === 'string')),
 }
 
+function validProofResult(value, expectedIds) {
+  if (value.disposition !== 'exact' || !Array.isArray(value.applicable) || !isRecord(value.rejected))
+    return false
+  const seen = new Set()
+  for (const id of value.applicable) {
+    if (typeof id !== 'string' || !expectedIds.has(id) || seen.has(id)) return false
+    seen.add(id)
+  }
+  for (const [id, reason] of Object.entries(value.rejected)) {
+    if (typeof reason !== 'string' || !reason || !expectedIds.has(id) || seen.has(id)) return false
+    seen.add(id)
+  }
+  return seen.size === expectedIds.size
+}
+
 function classifyStatic(definition, value) {
   if (value.operational !== undefined) {
     const operational = value.operational
@@ -94,7 +109,8 @@ function classifyStatic(definition, value) {
       + `case=${prerequisite.id}; status=${prerequisite.status}; reason=${
         Array.isArray(prerequisite.problems) ? prerequisite.problems.map(String).join('; ') : ''}`,
     null, value)
-  if (!contracts[definition.name]?.(value))
+  if (!contracts[definition.name]?.(value)
+      || (definition.expectedProofIds && !validProofResult(value, definition.expectedProofIds)))
     return { ...operationalResult(`${definition.name} returned an unrecognized result`), candidateOutput: true }
   if (value.status === 'invalid') return { kind: 'request', message: value.detail ?? 'invalid request' }
   return value.request_error === true ? { kind: 'request' } : { kind: 'ok' }
@@ -705,16 +721,17 @@ function decodeWorker(definition, worker, outcome) {
 
 async function evaluateProof(ctx, config, records, exec) {
   const exactRecords = records.filter(record => record.disposition === 'exact' && !record.stale)
+  const expectedProofIds = new Set(exactRecords.map(record => record.id))
   const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }
   const plan = { records: exactRecords, libraries, workspace: config.roots.candidate,
     revision: config.integrationCommit, reviewedContract: config.reviewedContract }
-  const proofWorker = { name: 'eu4_live_compare', proof: true, privileged: true, module: 'validation.function_compare',
+  const proofWorker = { name: 'eu4_live_compare', proof: true, expectedProofIds, privileged: true, module: 'validation.function_compare',
     root: () => config.roots.integration, argv: () => ['--progress', JSON.stringify(plan)] }
   const proofResult = exactRecords.length ? await invoke(ctx, config, proofWorker, {}, exec) : { applicable: [], rejected: {} }
   const applicable = new Set(proofResult.applicable)
-  const rejected = proofResult.rejected ?? {}
+  const rejected = proofResult.rejected
   const proof = record => applicable.has(record.id)
-  proof.evaluated = new Set(exactRecords.map(record => record.id))
+  proof.evaluated = new Set([...proofResult.applicable, ...Object.keys(rejected)])
   proof.reason = record => rejected[record.id]
   return proof
 }

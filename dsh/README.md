@@ -770,13 +770,18 @@ when omitted) and cannot advance or settle the investigation.
 
 `state.settlement` holds only the latest settled top-level investigation. When
 `eu4_progress defer` pops the last active question or a session starts / changes
-checkpoint or live library binaries with no active question, the plugin reconciles
-`state.settlement` using that settlement's own records via the authoritative
-`--progress` proof worker (never treating unevaluated records or proof-worker
-failures as invalidation). Launch-time `TRUSTED_ABI` drift notices distinguish
-integration drift (refresh validator before the next session) from candidate drift
-(`eu4_qualify` reports `invalid_provenance`). The sandbox prepends the operator-controlled
-Python 3.14 `bin` directory ahead of `/usr/bin` so `python3` matches the bound interpreter.
+checkpoint, live library binaries, or workspace mutations with no active question,
+the plugin reconciles `state.settlement` using that settlement's own records via
+the authoritative `--progress` proof worker (never treating unevaluated records or
+proof-worker failures as invalidation). Active background jobs (`activeJobs()`)
+clear cached reconciliation and block `update_goal(complete)` until jobs finish
+and a fresh `pre-step` reconciliation completes; `classifyStatic` validates that
+the proof worker accounts for every submitted record ID exactly once across
+`applicable` and `rejected`, failing operationally on incomplete or malformed
+responses. Launch-time `TRUSTED_ABI` drift notices distinguish integration drift
+(refresh validator before the next session) from candidate drift (`eu4_qualify`
+reports `invalid_provenance`). The sandbox prepends the operator-controlled Python
+3.14 `bin` directory ahead of `/usr/bin` so `python3` matches the bound interpreter.
 
 ### Scientific progress
 

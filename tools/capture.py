@@ -1470,6 +1470,18 @@ def _clear_effect_witness_detail(workload: dict, operation_index: int,
     }, None
 
 
+def _apply_clear_witness(frame: dict, witness: dict | None, rejection: str | None,
+                         caller: object, invocation: object) -> None:
+    if rejection is None and witness is not None:
+        frame.update(kind="clear",
+                     anchor={"entry": "_GfxClear",
+                             "caller": f"0x{caller:x}",
+                             "invocation": invocation},
+                     clear_witness=witness)
+    else:
+        frame["clear_witness_rejection"] = rejection
+
+
 def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -> None:
     for field in ("width", "height"):
         if target[field] != before[field]:
@@ -2188,14 +2200,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                             rejection = "uninstalled_clear_implementation"
                     elif boundary.get("implementation") != "original":
                         rejection = "unexpected_clear_implementation"
-                if rejection is None:
-                    frame.update(kind="clear",
-                                 anchor={"entry": "_GfxClear",
-                                         "caller": f"0x{caller:x}",
-                                         "invocation": boundary["invocation"]},
-                                 clear_witness=witness)
-                else:
-                    frame["clear_witness_rejection"] = rejection
+                _apply_clear_witness(
+                    frame, witness, rejection, caller,
+                    boundary["invocation"] if isinstance(boundary, dict) else None)
 
 
 FRAME_IMAGE = re.compile(r"frame-[0-9]+-pre\.bgra")
@@ -2410,14 +2417,7 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                         rejection = "caller_mismatch"
                     elif not _integer(invocation) or not 1 <= invocation <= 1000000:
                         rejection = "missing_clear_invocation"
-                if rejection is None:
-                    frame.update(kind="clear",
-                                 anchor={"entry": "_GfxClear",
-                                         "caller": f"0x{caller:x}",
-                                         "invocation": invocation},
-                                 clear_witness=witness)
-                else:
-                    frame["clear_witness_rejection"] = rejection
+                _apply_clear_witness(frame, witness, rejection, caller, invocation)
     else:
         for frame_record in frames:
             record = by_file.get(frame_record["file"])

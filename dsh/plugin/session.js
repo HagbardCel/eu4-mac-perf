@@ -587,16 +587,20 @@ export function createSession(ctx, config, scientific = []) {
       }
       if (science && !wrapupStep(agent, turn, messages)) {
         if (!science.current() && science.settlement() && proofCheck) {
-          const key = settlementKey()
-          if (key !== checkedSettlementKey) {
-            try {
-              const proof = await proofCheck(agent, science.records('reconcile'), stopController.signal)
-              if (closed()) return { kind: 'reject' }
-              science.reconcile(proof)
-              checkedSettlementKey = key
-            } catch (error) {
-              if (!closed()) failOperational(agent, { tool: 'eu4_progress', request: { action: 'reconcile' }, failure: error.message })
-              return { kind: 'reject' }
+          if (activeJobs().length > 0) {
+            checkedSettlementKey = null
+          } else {
+            const key = settlementKey()
+            if (key !== checkedSettlementKey) {
+              try {
+                const proof = await proofCheck(agent, science.records('reconcile'), stopController.signal)
+                if (closed()) return { kind: 'reject' }
+                science.reconcile(proof)
+                checkedSettlementKey = activeJobs().length === 0 && settlementKey() === key ? key : null
+              } catch (error) {
+                if (!closed()) failOperational(agent, { tool: 'eu4_progress', request: { action: 'reconcile' }, failure: error.message })
+                return { kind: 'reject' }
+              }
             }
           }
         }
@@ -630,8 +634,11 @@ export function createSession(ctx, config, scientific = []) {
     if (name === 'update_goal' && args.action === 'complete') {
       if (science?.current())
         return 'Settle the active scientific investigation before requesting goal completion.'
-      if (science?.settlement() && proofCheck && settlementKey() !== checkedSettlementKey)
-        return 'Reconcile the settled investigation before requesting goal completion.'
+      if (science?.settlement() && proofCheck
+          && (activeJobs().length > 0 || settlementKey() !== checkedSettlementKey))
+        return activeJobs().length > 0
+          ? 'Wait for active background jobs to finish and reconcile the settled investigation before requesting goal completion.'
+          : 'Reconcile the settled investigation before requesting goal completion.'
     }
     const scientific = scientificTools.has(name)
     if (scientific && !ctx.tools.executable(name, exec.agent, exec.toolSet)

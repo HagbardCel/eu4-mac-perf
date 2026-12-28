@@ -1052,7 +1052,8 @@ test('reviewed GPU effects enter the existing scientific progression state', asy
     if (index >= 0) {
       const plan = JSON.parse(spec.argv[index + 1])
       return settledWorker({ disposition: 'exact',
-        applicable: plan.records.map(record => record.id) }, { exitCode: 0, signal: null })()
+        applicable: plan.records.map(record => record.id), rejected: {} },
+      { exitCode: 0, signal: null })()
     }
     return settledWorker({}, { exitCode: 0, signal: null })()
   }
@@ -2034,7 +2035,7 @@ test('pinned DSH instruction loader renders only AGENTS.migration.md without tru
 })
 
 test('settlement reconciliation selects exact records, runs on transitions only, and fails operationally', async t => {
-  let validA = true, failProof = false, proofCalls = 0
+  let validA = true, failProof = false, proofPayload = null, proofCalls = 0
   const settledA = () => ({ version: 2, questions: [], settlement: {
     id: 'q-a', question: 'Settle A', scope: resolveScope, stage: 'metal', effects: resolveQuestion.effects,
     results: [['r-og', 'gl/gl-live', ['o', 'g']], ['r-gm', 'gl-live/metal-live', ['g', 'm']],
@@ -2047,6 +2048,7 @@ test('settlement reconciliation selects exact records, runs on transitions only,
     if (idx < 0) return settledWorker({}, { exitCode: 0, signal: null })()
     proofCalls += 1
     if (failProof) return settledWorker({}, { exitCode: 1, signal: 'SIGKILL' })()
+    if (proofPayload !== null) return settledWorker(proofPayload, { exitCode: 0, signal: null })()
     const plan = JSON.parse(spec.argv[idx + 1])
     return settledWorker({ disposition: 'exact',
       applicable: plan.records.filter(r => r.question === 'q-a' && validA).map(r => r.id),
@@ -2055,35 +2057,36 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   }
   const start = (extra = {}) => {
     const h = sessionHarness(t, { integrationCommit: COMMIT, science: settledA(), worker: makeWorker(), ...extra })
+    t.after(() => h.finishWriters())
     return { h, flow: flowFor(h) }
   }
+  const guard = (s, name, args) => sessionGuard(s.h)({ agent: s.flow.agent, name, arguments: args })
   // 1) Startup with valid A checks once across steps; launch-time integration drift notice does not claim invalid_provenance.
   validA = true; failProof = false; proofCalls = 0
   const s1 = start({ validatorDrift: { commit: '173b0e75' + '0'.repeat(32), integration: ['renderer/metal/backend.h'], candidate: [] } })
+  const exec = (name, args) => s1.h.mounted.get(name).execute(args, { agent: s1.flow.agent })
   const msg1 = (await s1.flow.admit(1)).messages[0].content[0].text
   assert.match(msg1, /earliest material gap.*refresh the approved validator/)
   assert.doesNotMatch(msg1, /eu4_qualify/)
   assert.equal((await s1.flow.admit(1)).messages?.length ?? 0, 0)
   assert.deepEqual([proofCalls, s1.h.launch().science.settlement.id], [1, 'q-a'])
-  // R04: mutating tool invalidates cached settlementKey -> goal completion refused before next pre-step, which reopens A.
-  assert.equal(sessionGuard(s1.h)({ agent: s1.flow.agent, name: 'edit', arguments: { file_path: 'renderer/a.c' } }), undefined)
-  assert.match(sessionGuard(s1.h)({ agent: s1.flow.agent, name: 'update_goal', arguments: { action: 'complete' } }), /Reconcile/)
+  // R04: mutating tool invalidates cached settlementKey -> goal completion refused before next pre-step.
+  assert.equal(guard(s1, 'edit', { file_path: 'renderer/a.c' }), undefined)
+  assert.match(guard(s1, 'update_goal', { action: 'complete' }), /Reconcile/)
   for (const [payload, ok] of [[{ diagnostic: true, evidence_root: '/e', inspector_source: { head: COMMIT } }, true],
       [{ diagnostic: true, input: '/w', sha256: 'a', source: { head: COMMIT } }, true],
       [{ diagnostic: true, evidence_root: '/e' }, false]]) {
     const ic = sessionHarness(t, { worker: () => settledWorker(payload, { exitCode: 0, signal: null })() })
+    t.after(() => ic.finishWriters())
     const iflow = flowFor(ic); assert.equal((await iflow.admit(1)).kind, 'enter')
     const p = ic.mounted.get('eu4_inspect').execute({}, { agent: iflow.agent })
     if (ok) assert.equal((await p).diagnostic, true); else await assert.rejects(p, /malformed|unrecognized|operational/)
-    ic.finishWriters()
   }
   // R05: invalid defer with no active question returns ordinary error without throwing internal reconciliation error.
-  const badDef = await s1.h.mounted.get('eu4_progress').execute(
-    { action: 'defer', id: 'stale', reason: 'gap', dossier: 'docs/x.md' }, { agent: s1.flow.agent })
+  const badDef = await exec('eu4_progress', { action: 'defer', id: 'stale', reason: 'gap', dossier: 'docs/x.md' })
   assert.deepEqual([badDef.ok, badDef.detail], [false, 'Use the current investigation ID.'])
   // 2) Defer B when A stays valid keeps A settled (evaluates A's records, not B's).
   proofCalls = 0
-  const exec = (name, args) => s1.h.mounted.get(name).execute(args, { agent: s1.flow.agent })
   const b1 = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } })
   assert.equal(proofCalls, 1)
   proofCalls = 0
@@ -2101,10 +2104,32 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   const s2 = start({ validatorDrift: { commit: '173b0e75' + '0'.repeat(32), integration: [], candidate: ['abi.h'] } })
   assert.match((await s2.flow.admit(1)).messages[0].content[0].text, /q-a, stage og.*eu4_qualify will reject/)
   assert.equal(proofCalls, 1)
-  // 5) Proof worker failure during startup fails operationally without reopening A.
-  validA = false; failProof = true; proofCalls = 0
-  const s3 = start()
-  assert.deepEqual([(await s3.flow.admit(1)).kind, s3.h.launch().disposition, s3.h.launch().science.settlement.id],
-    ['reject', 'operational-error', 'q-a'])
-  s1.h.finishWriters(); s2.h.finishWriters(); s3.h.finishWriters()
+  // 5) R09: background job blocks cached reconciliation and goal completion until finished and re-verified.
+  validA = true; proofCalls = 0
+  const bg = start()
+  assert.deepEqual([(await bg.flow.admit(1)).kind, proofCalls], ['enter', 1])
+  assert.equal(guard(bg, 'bash', { command: 'true', run_in_background: true }), undefined)
+  bg.h.jobs.push({ id: 'bg-1' })
+  assert.deepEqual([(await bg.flow.admit(1)).kind, proofCalls], ['enter', 1])
+  assert.match(guard(bg, 'update_goal', { action: 'complete' }), /background jobs/i)
+  validA = false
+  bg.h.jobs[0].finishedAt = Date.now()
+  assert.match(guard(bg, 'update_goal', { action: 'complete' }), /Reconcile/)
+  assert.match((await bg.flow.admit(1)).messages[0].content[0].text, /q-a, stage og/)
+  assert.deepEqual([proofCalls, bg.h.launch().science.settlement], [2, undefined])
+  assert.match(guard(bg, 'update_goal', { action: 'complete' }), /Settle/)
+  // 6) R10: worker failure or incomplete/malformed proof responses fail operationally without invalidating A.
+  for (const payload of [
+    null,
+    { disposition: 'exact' },
+    { disposition: 'exact', applicable: ['r-og', 'r-gm'], rejected: {} },
+    { disposition: 'exact', applicable: ['r-og', 'r-gm', 'r-om'], rejected: { 'r-om': 'dup' } },
+    { disposition: 'exact', applicable: ['r-og', 'r-gm'], rejected: { 'r-om': '' } },
+  ]) {
+    failProof = payload === null; proofPayload = payload
+    const bad = start()
+    assert.deepEqual([(await bad.flow.admit(1)).kind, bad.h.launch().disposition,
+      bad.h.launch().science.settlement.id], ['reject', 'operational-error', 'q-a'])
+  }
+  failProof = false; proofPayload = null
 })
