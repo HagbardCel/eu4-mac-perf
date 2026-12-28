@@ -79,7 +79,10 @@ The launcher refuses to start unless:
   tracking a readable, non-empty, non-symlink `AGENTS.migration.md` brief
   within the 65,536-byte instruction limit that matches the integration
   checkout's `AGENTS.migration.md` byte-for-byte;
-- the validator is a distinct, clean checkout at exactly the approved commit;
+- the validator is a distinct, clean checkout at exactly the approved commit,
+  and its `TRUSTED_ABI` files match the integration checkout (candidate-only
+  `TRUSTED_ABI` differences emit a non-blocking startup warning so intentional
+  candidate ABI extensions are not blocked);
 - the candidate and the integration checkout do not overlap; the candidate,
   validator, evidence root, dedicated DSH home, trusted interpreter and candidate
   Git metadata are not inside writable temporary storage;
@@ -104,7 +107,7 @@ The launcher refuses to start unless:
   `tool-skill`, `planning`, `delegation`, `tool-ask-user`, `tool-todo`,
   `tool-web`, `present`, `tool-office`, `tool-plugin-manager`), disable
   `preset-standard.compaction.tool-result-pruner`, and bind a
-  `compaction-basic` `modelPolicies` threshold (`thresholdRatio: 0.22`,
+  `compaction-basic` `modelPolicies` threshold (`thresholdRatio: 0.28`,
   `retainTokens: 40000`) for `opencode-go/deepseek-v4.1-flash`;
 - the read-only [static corpus](#scientific-tools) opens and its provenance
   matches the index and pinned executable;
@@ -281,7 +284,10 @@ or resume, automate the browser or add a supervisor.
 2. If trusted tooling changed, use the updated integration checkout for the
    launcher, plugin and privileged tools, and rebuild both Release architectures
    there (`cmake --build .build/arm64 && cmake --build .build/x86_64`) so the
-   integration `eu4-gl-host` stays current for live workload preflight. Candidate-side diagnostics run from
+   integration `eu4-gl-host` stays current for live workload preflight. Whenever
+   a merged PR updates any `TRUSTED_ABI` file, also refresh the approved clean
+   validator checkout (the launcher refuses launch if the bound validator's
+   `TRUSTED_ABI` drifts from the integration checkout). Candidate-side diagnostics run from
    the workspace. Apply only needed reviewed changes there as ordinary linear
    maintenance commits **outside DSH**, after settlement. For overlapping edits,
    reconcile the relevant hunks against the retained implementation. Avoid

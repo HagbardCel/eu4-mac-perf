@@ -141,7 +141,13 @@ function candidate(value, name, config) {
 /** A model-supplied input may also name the one agent-readable diagnostic class. */
 function source(value, name, config, kind = 'file') {
   const prefix = 'evidence:'
-  if (!value.startsWith(prefix)) return candidate(value, name, config)
+  if (!value.startsWith(prefix)) {
+    try { return candidate(value, name, config) } catch (error) {
+      if (error instanceof ToolError)
+        throw new ToolError(`${name} must be a candidate-relative path inside the workspace or evidence:<path> (relative to research/)`)
+      throw error
+    }
+  }
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
   const refused = () => new ToolError(
@@ -395,6 +401,7 @@ export const DEFINITIONS = [
       + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
       + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
       + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. '
+      + 'For metal-live direct/selected captures past startup texture uploads, pass max_bytes: 2147483648. '
       + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },

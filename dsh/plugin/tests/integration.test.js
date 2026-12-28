@@ -564,7 +564,7 @@ test('scientific tools route to their execution roots with confinement', async t
   await assert.rejects(routing.execute('eu4_translate', { input: 'in', out: '../evidence' }),
     /candidate-relative path/)
   await assert.rejects(routing.execute('eu4_compare', {
-    ...COMPARE, reference_manifest: '../evidence/q.json' }), /candidate-relative path/)
+    ...COMPARE, reference_manifest: '../evidence/q.json' }), /candidate-relative path.*evidence:<path>/)
   await assert.rejects(routing.execute('eu4_compare', {
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
@@ -950,6 +950,15 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(recovered.current(), undefined)
   assert.equal(deferSaved.state.deferred.length, 2)
   assert.equal(recovered.progress({ ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } }).ok, true)
+  const warned = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] }).progress({
+    ...resolveQuestion, effects: ['known-a', 'legacy-typo'],
+  })
+  assert.equal(warned.ok, true)
+  assert.match(warned.warnings?.[0] ?? '', /legacy-typo.*known-a/)
+  const clean = scientificProgress(null, () => {}, { [resolveScope.entry]: ['known-a'] }).progress({
+    ...resolveQuestion, effects: ['known-a'],
+  })
+  assert.equal(clean.warnings, undefined)
 })
 
 test('reviewed GPU effects enter the existing scientific progression state', async t => {

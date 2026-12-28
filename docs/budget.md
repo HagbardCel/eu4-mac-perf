@@ -10,20 +10,65 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active approved ceiling is **70,890 LOC** (operator
-approved +289 LOC over the previous **70,601 LOC** PR #378 ceiling for PR #379:
-initial approval to 70,760 LOC and final review-corrected approval to 70,890
-LOC). Earlier approved increases remain: 6,035 LOC for PR #378
-(64,566 → 70,601), 1,506 LOC from 63,060 for PR #378 including Window 10
-tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
-(`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
-other work. Preserve historical records. Report any breach and resolve it
-before further growth. Promotion and merge require compliance with the
-approved ceiling.
+**Harness limits.** The active approved ceiling is **71,050 LOC** (operator
+approved working ceiling for Window 13 remediation over the previous **70,890 LOC**
+PR #379 ceiling; measured PR 1 head is **71,014 LOC**, 36 LOC below ceiling,
+ratcheting on merge). Earlier approved increases remain: +289 LOC for PR #379
+(70,601 → 70,890), 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from
+63,060 for PR #378 including Window 10 tooling fixes T1–T3, and 3,220 LOC from
+59,780 for PR #376 (`c245449a` → `af34bcb6`). Only measured harness savings
+free capacity for other work. Preserve historical records. Report any breach
+and resolve it before further growth. Promotion and merge require compliance
+with the approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 13 harness remediation PR 1 (`harness/window13-remediation`, 2026-12-28)
+
+Addresses the P0/P1 issues diagnosed from autonomous Window 13
+(`session-702427e4`, candidate `afc7283..eac2f05`; **+124 net harness LOC**
+from `2d68989d`, **0** migration LOC, **0** temporary overlap):
+
+- **I1 — Owner-escalated `SIGKILL` classification (`tools/original_process.py`):**
+  Records explicit `cleanup["sigkill"]` in `_settle()` when `SIGTERM` grace
+  expires and the owner invokes `game.kill()`. Admits `(-SIGKILL, SIGKILL)` as
+  `"terminated"` in `launch_process_outcome()` **only** when both
+  `terminated_by_owner` and `sigkill` are `True`, keeping external/unowned
+  `SIGKILL` and other signals as `"crash"`.
+- **I2 — Multi-file `TRUSTED_ABI` reporting & launch preflight (`validation/qualify.py`, `dsh/run.py`):**
+  Collects all redefined `TRUSTED_ABI` paths in `qualify.materialise()` instead
+  of failing on the first mismatch. Refuses launch in `dsh/run.py:admit()` when
+  the bound validator's `TRUSTED_ABI` drifts from the integration checkout
+  (`ROOT`), while printing a non-blocking warning if only the candidate differs.
+- **I3 & I4 — Tooling guardrails & diagnostics (`dsh/run.py`, `dsh/plugin/{session,progress,tools}.js`, `tools/capture.py`):**
+  Exports reviewed `LIVE_EFFECTS`/`GPU_EFFECTS` into `EU4_DSH_BINDINGS` so
+  `eu4_progress` emits non-blocking `warnings` on unrecognized effect names for
+  known entries; clarifies `evidence:<path>` in `tools.js:source()` path
+  errors; documents and surfaces `selection.max_bytes` guidance on `metal-live`
+  `byte_limit`; bumps `compaction-basic` `thresholdRatio` from `0.22` to `0.28`.
+- **I5 — Migration brief & operating guide (`AGENTS.migration.md`, `dsh/README.md`):**
+  Tightens O-evidence reuse, stale-validator handling, migration-frontier focus,
+  and native-file-tool discipline within the 12 KiB rendered instruction budget.
+
+| Role / Responsibility | Added from `2d68989d` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Owner-escalated `SIGKILL` classification (`tools/original_process.py`) | 10 | 3 | +7 |
+| Harness — Multi-file `TRUSTED_ABI` provenance reporting (`validation/qualify.py`) | 8 | 7 | +1 |
+| Harness — Validator ABI preflight, reviewed effects & compaction threshold (`dsh/run.py`) | 45 | 1 | +44 |
+| Harness — DSH progress/tool diagnostics (`dsh/plugin/{progress,session,tools}.js`) | 16 | 4 | +12 |
+| Harness — Metal `byte_limit` guidance (`tools/capture.py`) | 3 | 1 | +2 |
+| Harness — Parameterized positive & negative controls (`tests/test_{capture,launcher,qualification}.py`, `dsh/plugin/tests/integration.test.js`) | 60 | 2 | +58 |
+| **Total Harness (ΔH)** | **142** | **18** | **+124** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **71,014 LOC** (`H_t`; **+124** net from `2d68989d`, **36 below** the
+approved **71,050 LOC** working ceiling; cumulative **+16,624** from B0
+`54,390`; temporary overlap **0**), migration **14,356 LOC** (`M_t`,
+informational), total **85,370 LOC** (`C_t`). Documentation updates
+(`AGENTS.migration.md`, `dsh/README.md`, `docs/budget.md`) are outside the
+census.
 
 ### Window 12 harness remediation (PR #379, review-corrected 2026-12-28)
 

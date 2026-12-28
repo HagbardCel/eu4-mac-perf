@@ -570,6 +570,7 @@ def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
         if game:
             rc = game.poll()
             terminated_by_owner = False
+            sigkill = False
             if rc is None and wait_for_native_exit and not stopped():
                 try:
                     rc = game.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))
@@ -581,11 +582,13 @@ def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
                 try:
                     rc = game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
                 except subprocess.TimeoutExpired:
+                    sigkill = True
                     game.kill()
                     rc = game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
                 if rc is None:
                     rc = game.poll()
             cleanup["terminated_by_owner"] = terminated_by_owner
+            cleanup["sigkill"] = sigkill
             cleanup["exit_code"] = rc
             cleanup["signal"] = (-rc if isinstance(rc, int) and rc < 0 else None)
             cleanup["terminated"] = game.poll() is not None
@@ -944,10 +947,14 @@ def launch_process_outcome(launch: dict, *, gl_refused: bool = False) -> tuple[s
         if launch.get("mode") == "gl-live" and cleanup.get("terminated_by_owner") is False and rc == 4 and sig is None:
             return "reconstruction_refused", []
         return "failed", ["G refusal did not establish natural exit 4"]
-    if sig is not None and (not by_owner or sig != signal.SIGTERM):
+    owner_sigkill = by_owner and cleanup.get("sigkill") is True
+    allowed_owner_signals = {signal.SIGTERM, *((signal.SIGKILL,) if owner_sigkill else ())}
+    if sig is not None and (not by_owner or sig not in allowed_owner_signals):
         return "crash", [f"subprocess crashed with signal {sig}"]
-    if by_owner and type(rc) is int and ((rc, sig) in ((0, None),
-                                                       (-signal.SIGTERM, signal.SIGTERM))):
+    if by_owner and type(rc) is int and (
+        (rc, sig) in ((0, None), (-signal.SIGTERM, signal.SIGTERM))
+        or (owner_sigkill and (rc, sig) == (-signal.SIGKILL, signal.SIGKILL))
+    ):
         return "terminated", []
     if sig is None and type(rc) is int and rc == 0:
         return "exited", []

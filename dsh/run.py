@@ -9,6 +9,7 @@ It does not run a second agent runtime.
 from __future__ import annotations
 
 import argparse
+import ast
 import fcntl
 import json
 import os
@@ -76,7 +77,7 @@ COMPACTION_BASIC_BLOCK = (
     "              modelPolicies:\n"
     "                - provider: opencode-go\n"
     "                  model: deepseek-v4.1-flash\n"
-    "                  thresholdRatio: 0.22\n"
+    "                  thresholdRatio: 0.28\n"
     "                  retainTokens: 40000\n")
 TOOL_RESULT_PRUNER_BLOCK = (
     "            name: '@deepseek-ai/dsh-compaction-tool-result-pruner'\n"
@@ -103,6 +104,47 @@ GOAL = (f"/goal Drive the autonomous native Metal migration of authentic EU4 def
 sys.path.insert(0, str(ROOT))
 from tools import candidate as artifacts, evidence as evidence_store, live_session, process as bounded_run, replay as replay_tool, research  # noqa: E402
 from tools.evidence import sha256_file  # noqa: E402
+from validation import function_compare as fc  # noqa: E402
+
+
+def reviewed_effects() -> dict[str, list[str]]:
+    effects: dict[str, list[str]] = {entry: list(names) for entry, names in fc.LIVE_EFFECTS.items()}
+    for spec in fc.GPU_EFFECTS.values():
+        effects.setdefault(spec["entry"], []).append(spec["effect"])
+    return {entry: list(dict.fromkeys(names)) for entry, names in effects.items()}
+
+
+def _trusted_abi_paths(checkout: Path) -> list[str]:
+    qualify_file = checkout / "validation/qualify.py"
+    try:
+        tree = ast.parse(qualify_file.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeError) as error:
+        raise SystemExit(f"run: cannot read validator TRUSTED_ABI from {qualify_file}: {error}") from None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TRUSTED_ABI" for t in node.targets):
+            value = ast.literal_eval(node.value)
+            if isinstance(value, (tuple, list)) and all(isinstance(item, str) for item in value):
+                return list(value)
+    raise SystemExit(f"run: validator {qualify_file} does not declare TRUSTED_ABI")
+
+
+def verify_validator_abi(validator: Path, candidate: Path, validator_commit: str) -> None:
+    if not (ROOT / "validation/qualify.py").is_file():
+        return
+    trusted_abi = _trusted_abi_paths(validator)
+    def differs(directory: Path, rel: str) -> bool:
+        a, b = validator / rel, directory / rel
+        return not (a.is_file() and b.is_file()) or a.read_bytes() != b.read_bytes()
+    root_drift = [rel for rel in trusted_abi if differs(ROOT, rel)]
+    if root_drift:
+        raise SystemExit(
+            f"run: bound validator {validator_commit[:8]} TRUSTED_ABI drifts from integration checkout "
+            f"({', '.join(root_drift)}); refresh the approved validator checkout")
+    cand_drift = [rel for rel in trusted_abi if differs(candidate, rel)]
+    if cand_drift:
+        print(f"Warning: candidate TRUSTED_ABI differs from validator {validator_commit[:8]} "
+              f"({', '.join(cand_drift)}); eu4_qualify will report invalid_provenance until reconciled",
+              flush=True)
 
 
 def run_once(command: list[str], *, env: dict | None = None, cwd: Path = ROOT,
@@ -490,6 +532,7 @@ def admit(paths: dict, args) -> dict:
         raise SystemExit("run: validator HEAD is not the approved validator commit")
     if git(validator, "status", "--porcelain").strip():
         raise SystemExit("run: validator checkout must be clean")
+    verify_validator_abi(validator, candidate, args.validator_commit)
     anchor = isolated_repository(paths, branch, head)
     return {"branch": branch.removeprefix("refs/heads/"), "head": head, "anchor": anchor}
 
@@ -795,6 +838,7 @@ def main(argv: list[str] | None = None) -> int:
                    "anchor": identity.get("anchor", identity["head"]),
                    "integrationCommit": integration_commit, "science": science,
                    "reviewedContract": sha256_file(ROOT / "validation/function_compare.py"),
+                   "reviewedEffects": reviewed_effects(),
                    "deadline": str(deadline), "stopPath": str(stop)},
     }
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),

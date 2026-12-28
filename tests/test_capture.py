@@ -3555,3 +3555,23 @@ class PreparedReferenceResolverTests(unittest.TestCase):
                 capture.prepare(out, executable=f.exe, library=f.library,
                                 metal=True, prepared_programs="missing")
             self.assertFalse(out.exists())
+
+    def test_owner_sigkill_and_byte_limit_hint(self):
+        base = {"pid": 1234, "cleanup": {"started": True, "identity_mismatch": False,
+                                         "terminated": True, "reaped": True}}
+        for label, extra, expected in (
+            ("owner-sigterm", {"terminated_by_owner": True, "sigkill": False, "exit_code": -15, "signal": 15}, "terminated"),
+            ("owner-sigkill", {"terminated_by_owner": True, "sigkill": True, "exit_code": -9, "signal": 9}, "terminated"),
+            ("external-sigkill-unowned", {"terminated_by_owner": False, "sigkill": False, "exit_code": -9, "signal": 9}, "crash"),
+            ("external-sigkill-unflagged", {"terminated_by_owner": True, "sigkill": False, "exit_code": -9, "signal": 9}, "crash"),
+            ("external-sigkill-legacy", {"terminated_by_owner": True, "exit_code": -9, "signal": 9}, "crash"),
+            ("owner-sigsegv", {"terminated_by_owner": True, "sigkill": True, "exit_code": -11, "signal": 11}, "crash"),
+        ):
+            with self.subTest(case=label):
+                outcome, problems = original_process.launch_process_outcome(
+                    {**base, "cleanup": {**base["cleanup"], **extra}})
+                self.assertEqual(outcome, expected, problems)
+                self.assertEqual(bool(problems), expected != "terminated")
+        with self.assertRaisesRegex(capture.EvidenceError, r"byte_limit.*selection\.max_bytes"):
+            capture._verify_metal_workload(
+                support.scratch(self), {"workload_problem": "byte_limit"}, {}, [])

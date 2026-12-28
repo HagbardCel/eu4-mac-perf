@@ -405,7 +405,7 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
             f"candidate HEAD {head} is not the requested commit {commit}")
     if git(candidate, "status", "--porcelain").strip():
         raise QualificationProblem("invalid_provenance", "candidate worktree is dirty")
-    digests = {}
+    digests, redefined = {}, []
     for relative in ALLOWLIST:
         try:
             body = subprocess.run(
@@ -415,16 +415,17 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
             raise QualificationProblem(
                 "invalid_provenance",
                 f"candidate has no {relative}: {error.stderr.decode().strip()}") from error
-        if relative in TRUSTED_ABI:
-            trusted = (REPO_ROOT / relative).read_bytes()
-            if body != trusted:
-                raise QualificationProblem(
-                    "invalid_provenance",
-                    f"candidate redefines the trusted interface {relative}")
+        if relative in TRUSTED_ABI and body != (REPO_ROOT / relative).read_bytes():
+            redefined.append(relative)
+            continue
         path = destination / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
         digests[relative] = sha256_bytes(body)
+    if redefined:
+        raise QualificationProblem(
+            "invalid_provenance",
+            "candidate redefines the trusted interface " + ", ".join(redefined))
     return digests
 
 def compiler_flags(tools: dict, architecture: str) -> list[str]:

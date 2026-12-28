@@ -2222,7 +2222,9 @@ def _resolve_anchor(selection: dict) -> dict:
 def _verify_metal_workload(directory: Path, report: dict, selection: dict, frames: list,
                            *, frame: dict | None = None, direct: bool = False) -> str:
     if report.get("workload_problem") or not _digest(report.get("workload_sha256")):
-        raise EvidenceError(f'the candidate workload was not retained: {report.get("workload_problem", "missing digest")}')
+        problem = report.get("workload_problem", "missing digest")
+        hint = " (increase selection.max_bytes, up to 2147483648)" if problem == "byte_limit" else ""
+        raise EvidenceError(f"the candidate workload was not retained: {problem}{hint}")
     path = admitted_output_file(directory / "workload.json", directory)
     maximum = selection.get("max_bytes", 256 * 2**20)
     size = _bounded("workload extent", path.stat().st_size, 1, maximum)
