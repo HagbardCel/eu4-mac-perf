@@ -23,16 +23,96 @@ executed through the trusted generic host with its typed ABI adapter.
 
 ## One implementation per mechanism
 
-`validation/function_compare.py` owns the shared mechanisms and, for live
-observation comparison, one canonical identity check plus one bounded
-function-contract table. A new live function reuses those primitives rather
-than creating another comparison framework.
+`validation/function_compare.py` owns the shared mechanisms. The offline
+differential uses one host serializer, one observation parser and one
+normalized comparison. Live observation comparison uses one canonical identity
+check, one `Invocation`/`RegionPair` observation view, one set of semantic
+primitives and one bounded `LiveContract` registry. A new live function
+declares its semantics and reuses those primitives rather than creating
+another comparison framework.
+
+### Live semantic contracts
+
+`LIVE_CONTRACTS` is keyed by the canonical hexadecimal function-entry RVA and
+each value is a small immutable `LiveContract` record:
+
+| Field | Meaning |
+| --- | --- |
+| `function` | Canonical recovered function identity |
+| `effects` | Existing CPU effects directly established by the contract |
+| `normalize` | Function-specific semantic extraction over an `Invocation` |
+| `evaluate` | Required semantic comparison, including `failed_effects` |
+| `diagnose_inputs` | Optional established incoming-input diagnostics |
+| `gpu_effect` | Supplemental GPU observation kind and effect name, if any |
+
+`Invocation` owns admission checks, entry/exit register access, image base,
+caller RVA, exact region extents and the common provenance metadata, so a
+normalizer returns only semantic fields. `RegionPair` exposes
+`entry_address`, `exit_address`, `pre`, `post`, `same_address` and
+`same_bytes` independently: address identity is an admission or preservation
+classification chosen by the contract, not automatically an incomplete
+observation. Exit-only returned-object observations use `Invocation.region()`
+directly.
+
+Shared primitives cover typed decoding (`u32`, `u64`, `i32`, `s32`), register
+and address checks, `changed_offsets`, `unexpected_changes`,
+`consequential_bytes`, `project_identity_words`, `field_findings`,
+`snapshot_values` (master snapshot extraction, copy correctness, outside
+preservation and explicitly excluded cross-run padding), `effective_count` and
+the shared shader-header layout and location arrays. Backend representation
+policies remain explicit: numeric identity is compared for GL/GL pairs, omitted
+across Metal where declared, compared by presence/absence where required, and
+shader locations compare numeric values for GL/GL and activity across Metal.
+
+`compare_live(entry, reference, candidate)` is the one live comparison path.
+It selects the explicit entry's contract, applies the canonical identity and
+offered mode-pair checks, builds the common normalized metadata, checks
+provenance, executable, invocation and caller correspondence, then runs the
+contract evaluator, which uses `field_findings()` for field equality where
+applicable. `compare_retained()` selects
+the entry, calls `compare_live()` and attaches receipt identity, effects and
+input diagnostics. `effects` come only from the selected contract and only on
+an exact result; `GPU_EFFECTS` is derived from the same registry, but GPU
+effect evidence keeps its separate witnesses and pixel authority. Input
+diagnostics are contract-declared via `diagnose_inputs` and never change the
+local disposition or scientific progression rule.
+
+To extend a live contract, use one of these ordinary patterns rather than a new
+subsystem:
+
+1. **State setter with shared snapshot semantics.** `_GfxSetDepthStencilState`
+   normalizes its handle/master/state pairs with `Invocation.region_pair()`,
+   calls `snapshot_values()` for the `master+0x30` `0x24`-byte snapshot and
+   reports the five constructor padding bytes only as cross-run exclusions.
+   Its evaluator checks preservation and copy correctness before comparing
+   fields. A new setter adds a `LiveContract` record with its own `partial`
+   normalizer/evaluator parameters and fixtures built from `make_live_state`.
+2. **Function requiring a small semantic callback.**
+   `_GfxSetRenderTarget` keeps its explicit expected-master construction in the
+   normalizer (target dimensions or observed window defaults, stored target
+   pointer and cleared viewport fields), then uses the shared address,
+   preservation, field and result helpers. `_GfxClearTexture` similarly keeps
+   its conditional flag transformation and uses `project_identity_words()` for
+   the cross-Metal presence policy. These are function-specific callbacks, not
+   configuration languages or generic memory patchers.
+
+Tests use the shared builders in `tests/test_trace.py`: `memory_region`,
+`patch_memory` and `make_live_state` own the common request/observation/record
+envelope, image base, return address, tier, executable fingerprint and copies
+of supplied state while still permitting deliberately inconsistent provenance.
+Function fixtures retain only addresses, registers, memory contents, ABI
+offsets and behavioral cases. The central registry test checks the 25-entry
+inventory, exact effects, the three supplemental GPU associations and positive
+O/G, G/M and O/M directions; common admission and identity controls are
+parameterized centrally, while distinct semantic mutations remain per family.
 
 | Mechanism | Owner |
 | --- | --- |
 | Host-input serialization | `protocol_text` over the declared per-function protocol fields |
-| Observation parsing | `host_observation` (candidate) and `original_observation` (emulated or authentic-translated), including function identity, payload decoding, memory extents and completion checks |
-| Effect comparison | `compare_observation`: normalized pre-state, post-state, return values and pointer roles, plus declared-change containment |
+| Offline observation parsing | `host_observation` (candidate) and `original_observation` (emulated or authentic-translated), including function identity, payload decoding, memory extents and completion checks |
+| Offline effect comparison | `compare_observation`: normalized pre-state, post-state, return values and pointer roles, plus declared-change containment |
+| Live observation access and semantic comparison | `Invocation`, `RegionPair`, shared primitives, `LiveContract`, `compare_live` and `compare_retained` |
+| Rendering and pixel comparison | `tools/compare.py`; GPU-effect witnesses remain separate from CPU contracts |
 
 `renderer/engine/function_experiments.py` declares only the function-specific
 roles: which register/pointer maps to which memory extent, which scalar roles the
@@ -78,19 +158,21 @@ output of the current revision.
 ## Limitations
 
 - The original static/host differential still wires two functions; the live
-  comparison table supports depth-state creation, vertex-buffer binding and
-  the review's extension demonstration for `_GfxCreateBlendState` creation
-  (`0x15e9d11`, shared create-state comparator, padding byte `0x03` excluded).
-  A new live function uses the same ordinary O → G → M workflow: implement or
-  reuse the reconstructed entry, add one bounded row to the existing GL live
-  registration table (`renderer/live/eu4_gl_live.cpp`), export the Metal
-  replacement symbol in `renderer/live/eu4_metal_live.mm`, add the
-  function-specific contract to `LIVE_CONTRACTS` in
-  `validation/function_compare.py`, and reacquire authentic observations after
+  comparison table centralizes all 25 migrated contracts (including depth and
+  blend creation, the shared snapshot setters, draw operations, resource,
+  texture and shader lifecycle, and scene boundaries). A new live function uses
+  the same ordinary O → G → M workflow: implement or reuse the reconstructed
+  entry, add one bounded row to the existing GL live registration table
+  (`renderer/live/eu4_gl_live.cpp`), export the Metal replacement symbol in
+  `renderer/live/eu4_metal_live.mm`, add one `LiveContract` record to
+  `LIVE_CONTRACTS` in `validation/function_compare.py` using the shared
+  primitives, add independently authored positive/material-negative fixtures
+  through the shared test helpers, and reacquire authentic observations after
   consequential source changes. Live observations report the observed artifact
   and unverified source association separately from the current candidate and
-  durable checkpoint. A new function adds its typed adapter/contract and
-  regression, not another serializer, parser, observer or comparator.
+  durable checkpoint. A new function adds its typed ABI contract and
+  regression data, not another serializer, parser, observer, comparator or
+  fixture framework.
 - Required identity-corpus prerequisites are operational failures, not ordinary
   scientific mismatches (including the authentic-reference CLI exit 1/status
   unavailable path); scientific identity disagreements remain incomparable. The

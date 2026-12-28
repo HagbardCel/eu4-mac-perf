@@ -30,7 +30,7 @@ Include replaced parts of mixed functions; related functions can form one capabi
 
 1. Establish original semantics, ABI, state, resource interactions and GL effects via O and static research.
 2. Implement/reuse faithful G and prove dispatch/ownership without delegating claimed effects (**never call original EU4 RVAs via `g_image_base + rva`**, e.g. `SShaderOpenGL::SetAll`; issue GL/GLEW or GL backend calls directly). CPU effects need no artificial draw.
-3. **Evaluate authentic O/G and call `eu4_progress advance` before normal M work.** Extend missing contracts in `validation/function_compare.py`; record a material negative comparison (`control: true`) and pass its ID in `controls` on the exact candidate comparison.
+3. **Evaluate authentic O/G and call `eu4_progress advance` before normal M work.** Add one `LiveContract` to `LIVE_CONTRACTS` in `validation/function_compare.py`, reusing shared observation helpers and fixtures; record a material negative comparison (`control: true`) and pass its ID in `controls` on the exact candidate comparison.
 4. Continue G until rendering effects are established. For M, implement/reuse native M (read `live-seams.md` first), verify exclusive dispatch and compare G/M and O/M over the same observations. Log limits/regressions; `eu4_progress settle` with dossier before opening the next question. Never hardcode MSL by shader digest.
 5. After a consequential edit, call `eu4_progress advance` with `changed` and `reason`, collect fresh observations/comparisons, then call `advance` with ID alone.
 

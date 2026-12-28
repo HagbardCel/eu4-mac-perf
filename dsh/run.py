@@ -108,7 +108,9 @@ from validation import function_compare as fc  # noqa: E402
 
 
 def reviewed_effects() -> dict[str, list[str]]:
-    effects: dict[str, list[str]] = {entry: list(names) for entry, names in fc.LIVE_EFFECTS.items()}
+    effects: dict[str, list[str]] = {
+        entry: list(contract.effects)
+        for entry, contract in fc.LIVE_CONTRACTS.items()}
     for spec in fc.GPU_EFFECTS.values():
         effects.setdefault(spec["entry"], []).append(spec["effect"])
     return {entry: list(dict.fromkeys(names)) for entry, names in effects.items()}

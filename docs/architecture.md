@@ -145,6 +145,35 @@ constructs typed state and supplies backend-owned resources directly, never
 through a serialized round trip. Live execution and retained replay share each
 backend's implementation.
 
+The permanent division is by responsibility:
+
+- **Authentic acquisition and admission.** The existing function-observation
+  adapter (`tools/trace.py`) and capture/admission path (`tools/capture.py`)
+  observe all three configurations, own process ownership, dispatch and exact
+  invocation selection, and retain the request/observation provenance. They do
+  not decide semantic equivalence.
+- **Live semantic contracts.** `validation/function_compare.py` owns
+  `Invocation`/`RegionPair` observation access, the shared comparison
+  primitives, `LiveContract` declarations and `compare_live`; `compare_retained`
+  is the public retained-evidence entry point. All live contract declarations
+  and comparison semantics remain in that file so the existing contract SHA
+  covers the acceptance criteria. CPU effects, input diagnostics and
+  supplemental GPU effect identity are declared there; a CPU agreement never
+  creates GPU-effect credit.
+- **Rendering and pixel comparison.** `tools/compare.py` owns image decoding,
+  pixel comparison and the frame/resolve/clear witnesses' pixel authority.
+  `validation/function_compare.py` retains the distinct GPU effect evaluation
+  and progress admission rules, which are not interchangeable with CPU
+  contracts.
+- **Comparator regression fixtures.** Shared builders and tests under
+  `tests/` construct synthetic observations and semantic mutations. Native
+  acquisition controls remain separate and are not replaced by synthetic
+  fixtures.
+- **Independent qualification.** The approved clean validator owns references,
+  trusted execution, the frozen corpus, rules and verdicts. The offline
+  function differential host and corpus keep their separate continuing role and
+  are not merged with live observation comparison.
+
 Live functional equivalence and independent regression qualification are
 distinct requirements. One function-observation adapter (`tools/trace.py`)
 observes all three configurations, and one pairwise contract
@@ -173,7 +202,10 @@ live equivalence.
 | Live execution configurations, replacement tables and patching | `renderer/live/` |
 | Live process ownership and shared launch envelope | `tools/original_process.py` owns process execution, cleanup and its standalone receipts; `tools/live_session.py` is the sole owner of the shared host lease, display isolation and windowed-settings preparation/restoration for envelope-managed launches |
 | Autonomous session, continuation and tool dispatch | DSH runtime; `dsh/` supplies only the bound session and CLI mappings |
-| Observation comparison               | `tools/compare.py`, `validation/function_compare.py` |
+| Authentic function observation acquisition and admission | `tools/trace.py`, `tools/capture.py` |
+| Live function semantic contracts and comparison | `validation/function_compare.py` |
+| Rendering, pixel and GPU witness comparison | `tools/compare.py` (pixels and witnesses); `validation/function_compare.py` (GPU effect correspondence and progression admission) |
+| Shared comparator regression fixtures | `tests/test_trace.py` and existing test helpers |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
 | Shader translation                   | Metal owns dynamic translation during authentic execution; `tools/shader_translate.py` is the current offline preparation path until replaced |

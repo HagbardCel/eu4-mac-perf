@@ -28,6 +28,78 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Shared live function validation consolidation (PR #380, stacked on PR #381, 2026-12-28)
+
+`harness/shared-function-validation` is stacked directly on
+`harness/window13-remediation` (`03f0cd9e`, corrected PR #381) and consolidates
+all 25 live CPU contracts in `validation/function_compare.py` into shared
+`Invocation`/`RegionPair` observation access, shared semantic primitives
+(typed decoding, write sets, preservation, identity-word projection, field
+comparison, snapshot semantics, effective counts and shader layout), and one
+`LiveContract` registry with `compare_live()` as the common path and
+`compare_retained()` as the public entry point. CPU effects derive from
+contract declarations; the three supplemental GPU associations derive from the
+same registry while GPU evaluation, progress and pixel authorities remain
+separate. The obsolete `LIVE_EFFECTS`, per-function `compare_*` wrappers and
+duplicate fixtures were removed; contract declarations and comparison semantics
+remain in the digest-covered comparator file. The reviewed-effect bindings
+introduced by Window 13 PR 1 now derive from the contract registry in
+`dsh/run.py`, preserving the same effect names. No acquisition, evidence,
+progression, qualification, native host or validator behavior was changed;
+migration LOC are unchanged and temporary overlap is zero.
+
+Review corrections C1–C4 made the contract evaluator mandatory, removed the
+redundant registry `fields` declarations, inlined the single-use
+`require_register()` forwarding, removed the unused RVA from normalized
+metadata, reused `nonzero=True` for repeated register checks, added the
+correlated zero-handle control for `_GfxSetBlendState` alongside the valid
+null-RSI case, and reused `_comparison_result()` in evaluators whose result
+semantics already matched it.
+
+| Responsibility | Before | Added | Removed | Net |
+| --- | ---: | ---: | ---: | ---: |
+| Shared comparator infrastructure | 281 | 392 | 100 | +292 |
+| Individual function contracts | 2,761 | 1,491 | 2,210 | -719 |
+| Common testing fixtures | 0 | 73 | 0 | +73 |
+| Specific semantic regression tests | 2,918 | 1,455 | 1,858 | -403 |
+| Other maintained source | 65,196 | 3 | 1 | +2 |
+| **Total harness** | **71,156** | **3,414** | **4,169** | **-755** |
+| **Migration** | **14,356** | **0** | **0** | **0** |
+
+The census uses the [reproducible census](#reproducing-the-census) at
+`03f0cd9e` and the working tree: harness **70,401 LOC** (`H_t`; **-755**,
+**755** below the approved **71,181 LOC** ceiling; temporary overlap **0**),
+migration **14,356 LOC** unchanged (informational), total **84,757 LOC**
+(`C_t`). Gross additions/removals are responsibility-local line changes
+(relocated or reclassified lines count in both responsibilities); the raw
+changed-file diff is +3,615/-4,370. The measured reduction is 95 LOC less than
+the lower bound of the 850-1,400 range: retained function-specific normalizers
+and evaluators (including texture initialization, clear, rasterizer and
+render-target special transitions) remain in "Individual function contracts"
+(-719 net), the shared infrastructure adds +292 LOC, and all distinct semantic
+regression controls remain in the consolidated test section (-403 net). No
+semantic control, padding exclusion or `failed_effects` classification was
+removed to fit the estimate.
+
+Temporary characterization used the baseline comparator from `2d68989d`
+(`83ed8e6c…`; unchanged through PR #382) loaded outside the maintained source
+tree and the current contract fixtures. It exercised **84,161 cases** over all
+25 contracts and the three O/G, G/M and O/M directions, including byte-level
+entry/exit memory mutations on either side, register mutations, missing
+observations, inconsistent pointer identities, and correlated zero-register /
+zero-address controls. Dispositions agreed in all 84,161 cases (0 mismatches);
+54 same-disposition cases differed only in diagnostic wording, with identical
+excluded offsets and failed-effect classifications. The targeted correlated
+null-handle control agrees with the baseline as `incomplete` for both null and
+non-null RSI state shapes, while the valid null-RSI descriptor remains exact.
+The baseline file, characterization script and generated observations were not
+committed.
+
+Verification (working tree, 2026-12-28): `tests.test_trace` passes all 135
+comparator/fixture controls; the final stacked verification is recorded in
+PR #382 after restacking. No live EU4 session or qualification run was launched
+by this PR.
+
 ### Window 13 harness remediation PR #381 review fixes F2–F4 and R1–R2 (2026-12-28)
 
 Addresses review findings F2–F4 and R1–R2 plus the `AGENTS.migration.md`
