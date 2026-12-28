@@ -1526,6 +1526,7 @@ class CaptureTests(unittest.TestCase):
                     loaded=(scenario != "missing_lsof"))
 
                 with (mock.patch.object(original_process, "TARGET", target),
+                      mock.patch.object(original_process.os, "kill", side_effect=support.fake_signal),
                       mock.patch.object(original_process.subprocess, "Popen", side_effect=make_game),
                       mock.patch.object(original_process.process, "run", side_effect=fake_run),
                       mock.patch.object(original_process.time, "sleep")):
@@ -2085,6 +2086,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                       mock.patch.object(capture, "TARGET_PATH", target)):
                     with (mock.patch.object(original_process.subprocess, "Popen",
                                             side_effect=spawn_game),
+                          mock.patch.object(original_process.os, "kill",
+                                            side_effect=support.fake_signal),
                           mock.patch.object(original_process.process, "run",
                                             side_effect=base_run),
                           mock.patch.object(original_process.time, "monotonic",
@@ -3578,7 +3581,20 @@ class PreparedReferenceResolverTests(unittest.TestCase):
             capture._verify_metal_workload(
                 support.scratch(self), {"workload_problem": "byte_limit"}, {}, [])
 
-        # Exercise _settle() directly across grace-expiry race and real escalation.
+        # Mocked signal delivery plus a real escalation cover the race and failure paths.
+        class StubGame:
+            def __init__(self, code=None, *, external_at_wait=None):
+                self.pid, self.code, self._waits, self._external = 424242, code, 0, external_at_wait
+            def poll(self):
+                return self.code
+            def wait(self, timeout=None):
+                self._waits += 1
+                if self._waits == 1:
+                    if self._external is not None:
+                        self.code = self._external
+                    raise subprocess.TimeoutExpired("stub", timeout)
+                return self.code
+
         def settle_game(game):
             out = support.scratch(self, prefix="settle-sigkill-")
             receipt = original_process._settle(
@@ -3586,34 +3602,24 @@ class PreparedReferenceResolverTests(unittest.TestCase):
                 time.monotonic() + 10.0, "test", finalize=lambda _: None)
             return receipt["cleanup"], original_process.launch_process_outcome(receipt)
 
-        class RacingStub:
-            def __init__(self, *, race_at_poll=None, kill_error=None):
-                self.pid, self.killed, self.code, self._waits = 424242, False, None, 0
-                self._race, self._kill_err = race_at_poll, kill_error
-            def poll(self):
-                if self.code is None and self._waits >= 1 and self._race is not None:
-                    self.code = self._race
-                return self.code
-            def terminate(self):
-                pass
-            def kill(self):
-                self.killed = True
-                if self._kill_err is not None:
-                    raise self._kill_err
-                self.code = -9
-            def wait(self, timeout=None):
-                self._waits += 1
-                if self._waits == 1:
-                    raise subprocess.TimeoutExpired("stub", timeout)
-                self.code = -9 if self.code is None else self.code
-                return self.code
+        raced = StubGame(external_at_wait=-9)
+        with mock.patch.object(original_process.os, "kill", return_value=None) as signal_kill:
+            cleanup, (outcome, problems) = settle_game(raced)
+        self.assertEqual([call.args[1] for call in signal_kill.call_args_list], [signal.SIGTERM])
+        self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
 
-        raced = RacingStub(race_at_poll=-9)
-        cleanup, (outcome, problems) = settle_game(raced)
-        self.assertFalse(raced.killed)
+        lost_kill = StubGame()
+        def kill_failed(_, sig):
+            if sig == signal.SIGTERM:
+                return None
+            lost_kill.code = -9
+            raise ProcessLookupError()
+        with mock.patch.object(original_process.os, "kill", side_effect=kill_failed) as signal_kill:
+            cleanup, (outcome, problems) = settle_game(lost_kill)
+        self.assertEqual([call.args[1] for call in signal_kill.call_args_list],
+                         [signal.SIGTERM, signal.SIGKILL])
         self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
-        cleanup, (outcome, problems) = settle_game(RacingStub(kill_error=ProcessLookupError()))
-        self.assertEqual((cleanup["sigkill"], outcome), (False, "crash"), (cleanup, problems))
+
         with subprocess.Popen(
             [sys.executable, "-c",
              "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
@@ -3621,11 +3627,14 @@ class PreparedReferenceResolverTests(unittest.TestCase):
             stdout=subprocess.PIPE, text=True) as escalated:
             try:
                 self.assertEqual(escalated.stdout.readline().strip(), "r")
-                with mock.patch.object(original_process, "TERMINATION_GRACE", 0.2):
+                with mock.patch.object(original_process, "TERMINATION_GRACE", 0.2), \
+                        mock.patch.object(original_process.os, "kill", wraps=os.kill) as signal_kill:
                     cleanup, (outcome, problems) = settle_game(escalated)
             finally:
                 if escalated.poll() is None:
                     escalated.kill()
                     escalated.wait()
+        self.assertEqual([call.args[1] for call in signal_kill.call_args_list],
+                         [signal.SIGTERM, signal.SIGKILL])
         self.assertEqual((cleanup["terminated_by_owner"], cleanup["sigkill"], cleanup["signal"], outcome),
                          (True, True, 9, "terminated"), (cleanup, problems))

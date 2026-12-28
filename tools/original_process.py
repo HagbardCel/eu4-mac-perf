@@ -576,26 +576,32 @@ def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
                     rc = game.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))
                 except subprocess.TimeoutExpired:
                     rc = game.poll()
-            if rc is None:
-                terminated_by_owner = True
-                game.terminate()
+            def wait_for(timeout):
                 try:
-                    rc = game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
+                    return game.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    # Recheck before escalating so an external kill racing with
-                    # grace expiry is not attributed to owner escalation.
+                    return game.poll()
+
+            if rc is None:
+                try:
+                    os.kill(game.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
                     rc = game.poll()
-                    if rc is None:
+                else:
+                    terminated_by_owner = True
+                if rc is None:
+                    rc = wait_for(max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
+                    if rc is None and terminated_by_owner:
+                        # Recheck before escalating so an external kill racing with
+                        # grace expiry is not attributed to owner escalation.
                         try:
-                            game.kill()
+                            os.kill(game.pid, signal.SIGKILL)
                         except (ProcessLookupError, PermissionError):
                             rc = game.poll()
                         else:
                             sigkill = True
                         if rc is None:
-                            rc = game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
-                if rc is None:
-                    rc = game.poll()
+                            rc = wait_for(max(0, min(2, deadline - time.monotonic())))
             cleanup["terminated_by_owner"] = terminated_by_owner
             cleanup["sigkill"] = sigkill
             cleanup["exit_code"] = rc
