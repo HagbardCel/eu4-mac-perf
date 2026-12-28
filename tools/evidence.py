@@ -267,34 +267,35 @@ def _has_entry(directory: Path, *names: str) -> bool:
     return any((directory / n).exists() or (directory / n).is_symlink() for n in names)
 
 
-def _capture_dirs(directory: Path, subdirs: tuple[str, ...],
-                  any_of: tuple[str, ...]) -> tuple[Path, Path] | None:
+def _classify_capture(directory: Path) -> tuple[str, Path, Path] | None:
+    """Classify one capture directory as (metal-capture|gl-capture, root, raw)."""
     if directory.is_symlink() or not directory.is_dir():
         return None
-    for root_dir, raw_dir in (*((directory, directory / s) for s in subdirs), (directory, directory)):
-        if not raw_dir.is_symlink() and raw_dir.is_dir() and _has_entry(raw_dir, *any_of):
-            return root_dir, raw_dir
-    return None
-
-
-def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, ("metal-live",), ("milestone-report.json", "metal-live-config.json", "request.json"))
-
-
-def _gl_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, ("acquisition", "gl-live"),
-                         ("observation.json", "launch-receipt.json", "request.json"))
+    for kind, subs, markers in (
+            ("metal-capture", ("metal-live",), ("milestone-report.json", "metal-live-config.json", "request.json")),
+            ("gl-capture", ("acquisition", "gl-live"), ("observation.json", "launch-receipt.json", "request.json"))):
+        for sub in subs:
+            raw = directory / sub
+            if not raw.is_symlink() and raw.is_dir() and _has_entry(raw, *markers):
+                return kind, directory, raw
+        if _has_entry(directory, *markers[:-1] if kind == "metal-capture" else markers[:1]):
+            return kind, directory, directory
+    if _has_entry(directory, "request.json"):
+        try:
+            mode = (_optional_fields(directory / "request.json", directory, ("mode",)) or {}).get("mode")
+        except (EvidenceError, OSError, ValueError, RecursionError):
+            return None
+        if mode in ("metal-live", None, "gl", "gl-live"):
+            return ("metal-capture" if mode == "metal-live" else "gl-capture"), directory, directory
+    return ("gl-capture", directory, directory) if _has_entry(directory, "launch-receipt.json") else None
 
 
 def _selection_meta(request: dict | None) -> dict | None:
     if not isinstance(request, dict):
         return None
     meta = {k: request[k] for k in ("mode", "site", "function", "caller_rva") if k in request}
-    selection = request.get("selection")
-    if isinstance(selection, dict):
-        meta["selection"] = {k: selection[k] for k in (
-            "function", "caller_rva", "start_clear", "present_indices", "submissions", "occurrence")
-            if k in selection}
+    if isinstance(sel := request.get("selection"), dict):
+        meta["selection"] = {k: sel[k] for k in ("function", "caller_rva", "start_clear", "present_indices", "submissions", "occurrence") if k in sel}
     return meta or None
 
 
@@ -302,9 +303,7 @@ def _normalize_rva(value: object) -> str | None:
     if isinstance(value, bool) or value is None:
         return None
     try:
-        parsed = value if isinstance(value, int) else (
-            int(value.strip(), 16 if value.strip().lower().startswith("0x") else 10)
-            if isinstance(value, str) else -1)
+        parsed = value if isinstance(value, int) else (int(value.strip(), 16 if value.strip().lower().startswith("0x") else 10) if isinstance(value, str) else -1)
     except ValueError:
         return None
     return f"0x{parsed:x}" if parsed >= 0 else None
@@ -317,61 +316,44 @@ def _request_meta(directory: Path) -> tuple[str | None, dict | None]:
         if (directory / "acquisition.json").is_file():
             _, mode, req = _trace_header(directory)
             return "trace", {"mode": mode, **{k: req.get(k) for k in ("function", "caller_rva", "rva")}}
-        for entry_kind, dirs_fn, extra in (("metal-capture", _metal_capture_dirs, ("mode", "selection")),
-                                           ("gl-capture", _gl_capture_dirs, ("mode", "site", "selection"))):
-            if (pair := dirs_fn(directory)) is not None:
-                root_dir, raw_dir = pair
-                req = (_optional_fields(raw_dir / "request.json", root_dir, extra)
-                       or _optional_fields(root_dir / "submitted-request.json", root_dir, extra))
-                mode = ((req or {}).get("mode") or ("metal-live" if entry_kind == "metal-capture"
-                        else "gl-live" if raw_dir.name == "gl-live" else "gl"))
-                return entry_kind, {"mode": mode, **(req or {})}
+        if (classified := _classify_capture(directory)) is not None:
+            ekind, root_dir, raw_dir = classified
+            extra = ("mode", "selection") if ekind == "metal-capture" else ("mode", "site", "selection")
+            req = _optional_fields(raw_dir / "request.json", root_dir, extra) or _optional_fields(root_dir / "submitted-request.json", root_dir, extra)
+            mode = (req or {}).get("mode") or ("metal-live" if ekind == "metal-capture" else "gl-live" if raw_dir.name == "gl-live" else "gl")
+            return ekind, {"mode": mode, **(req or {})}
     except (EvidenceError, OSError, ValueError, RecursionError):
         return None, None
     return None, None
 
 
 def _prefix_matches(name: str, kind: str | None, mode: str | None) -> bool:
-    prefixes = {"trace": ("dsh-trace-",), "metal-capture": ("dsh-metal-",),
-                "gl-capture": ("dsh-gl-", "dsh-capture-")}
-    mode_prefixes = {"metal-live": ("dsh-metal-", "dsh-trace-"),
-                     "gl-live": ("dsh-gl-", "dsh-trace-"), "gl": ("dsh-capture-", "dsh-trace-")}
-    return ((kind is None or name.startswith(prefixes[kind]))
-            and (mode is None or name.startswith(mode_prefixes[mode])))
+    prefixes = {"trace": ("dsh-trace-",), "metal-capture": ("dsh-metal-",), "gl-capture": ("dsh-gl-", "dsh-capture-")}
+    mode_prefixes = {"metal-live": ("dsh-metal-", "dsh-trace-"), "gl-live": ("dsh-gl-", "dsh-trace-"), "gl": ("dsh-capture-", "dsh-trace-")}
+    return (kind is None or name.startswith(prefixes[kind])) and (mode is None or name.startswith(mode_prefixes[mode]))
 
 
-def _capture_summary(directory: Path, dirs_fn, filename: str, keys: tuple[str, ...], extra: dict) -> dict | None:
+def _capture_summary(directory: Path) -> tuple[str, dict] | None:
     try:
-        pair = dirs_fn(directory)
-        if pair is None:
+        classified = _classify_capture(directory)
+        if classified is None:
             return None
-        root_dir, raw_dir = pair
+        kind, root_dir, raw_dir = classified
+        if kind == "metal-capture":
+            filename, keys, key = "milestone-report.json", ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"), "metal_capture"
+            mode, extra = "metal-live", {"evidence_tier": "authentic-candidate"}
+        else:
+            filename, keys, key = "observation.json", ("status", "submission_count", "frame_count"), "gl_capture"
+            mode, extra = ("gl-live" if raw_dir.name == "gl-live" else "gl"), {}
         observed = _optional_fields(raw_dir / filename, root_dir, keys, max_bytes=TRACE_OBSERVATION_BYTES)
-        req_doc = _optional_fields(raw_dir / "request.json", root_dir, ("mode", "site", "selection"))
-        if req_doc is None and root_dir != raw_dir:
-            req_doc = _optional_fields(root_dir / "submitted-request.json", root_dir, ("mode", "site", "selection"))
+        req_doc = _optional_fields(raw_dir / "request.json", root_dir, ("mode", "site", "selection")) or (
+            _optional_fields(root_dir / "submitted-request.json", root_dir, ("mode", "site", "selection")) if root_dir != raw_dir else None)
     except (EvidenceError, OSError, ValueError, RecursionError):
         return None
     if observed is None and req_doc is None:
         return None
-    requested = _selection_meta(req_doc)
-    return {"acquisition": str(directory), **extra, **(observed or {}),
-            "requested": requested, "observed": observed}
-
-
-def _metal_capture_summary(directory: Path) -> dict | None:
-    return _capture_summary(
-        directory, _metal_capture_dirs, "milestone-report.json",
-        ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"),
-        {"mode": "metal-live", "evidence_tier": "authentic-candidate"})
-
-
-def _gl_capture_summary(directory: Path) -> dict | None:
-    pair = _gl_capture_dirs(directory)
-    return None if pair is None else _capture_summary(
-        directory, lambda _: pair, "observation.json",
-        ("status", "submission_count", "frame_count"),
-        {"mode": "gl-live" if pair[1].name == "gl-live" else "gl"})
+    return key, {"acquisition": str(directory), "mode": (req_doc or {}).get("mode", mode),
+                 **extra, "requested": _selection_meta(req_doc), "observed": observed}
 
 
 def _optional_receipt(raw_dir: Path, root_dir: Path, keys: tuple[str, ...]) -> dict | None:
@@ -386,10 +368,10 @@ def _optional_receipt(raw_dir: Path, root_dir: Path, keys: tuple[str, ...]) -> d
 def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
                           offset: int = 0) -> dict:
     """Summarize one retained exclusive-Metal capture with bounded paged events."""
-    pair = _metal_capture_dirs(Path(directory))
-    if pair is None:
+    classified = _classify_capture(Path(directory))
+    if classified is None or classified[0] != "metal-capture":
         raise EvidenceError("directory is not a supported metal-live capture")
-    root_dir, raw_dir = pair
+    _, root_dir, raw_dir = classified
     req_raw, req = _admitted_json(raw_dir / "request.json", root_dir) if _has_entry(raw_dir, "request.json") else (None, {})
     rep_raw, rep = _admitted_json(raw_dir / "milestone-report.json", root_dir, TRACE_OBSERVATION_BYTES) if _has_entry(raw_dir, "milestone-report.json") else (None, None)
     if req_raw is None and rep_raw is None:
@@ -417,10 +399,10 @@ def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT
 def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
                        offset: int = 0) -> dict:
     """Summarize one retained GL rendering capture from declared metadata."""
-    pair = _gl_capture_dirs(Path(directory))
-    if pair is None:
+    classified = _classify_capture(Path(directory))
+    if classified is None or classified[0] != "gl-capture":
         raise EvidenceError("directory is not a supported GL capture")
-    root_dir, raw_dir = pair
+    _, root_dir, raw_dir = classified
     obs_raw, obs = (_admitted_json(raw_dir / "observation.json", root_dir, RECEIPT_MAX_BYTES)
                     if _has_entry(raw_dir, "observation.json") else (None, None))
     req_raw, req = (_admitted_json(raw_dir / "request.json", root_dir)
@@ -606,11 +588,8 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0,
         if not directory.is_symlink() and (directory / "acquisition.json").is_file():
             if summary := _trace_summary(directory):
                 item["function_observation"] = summary
-        elif not directory.is_symlink():
-            if summary := _metal_capture_summary(directory):
-                item["metal_capture"] = summary
-            elif summary := _gl_capture_summary(directory):
-                item["gl_capture"] = summary
+        elif not directory.is_symlink() and (found := _capture_summary(directory)):
+            item[found[0]] = found[1]
     collections = {
         name: (False if binding and name != DIAGNOSTIC_TREE else (evidence / name).is_dir())
         for name in ("workloads", "import", "original", "qualification",
@@ -770,8 +749,7 @@ def main(argv: list[str] | None = None) -> int:
         elif not (arguments.input / "workload.json").exists() and (
                 (arguments.input / "acquisition.json").exists()
                 or (arguments.input / "acquisition.json").is_symlink()
-                or _metal_capture_dirs(arguments.input) is not None
-                or _gl_capture_dirs(arguments.input) is not None
+                or (classified := _classify_capture(arguments.input)) is not None
                 or (arguments.input / "association.json").exists()
                 or (arguments.input / "association.json").is_symlink()):
             if any(value is not None for value in
@@ -783,9 +761,9 @@ def main(argv: list[str] | None = None) -> int:
             if ((arguments.input / "acquisition.json").exists()
                     or (arguments.input / "acquisition.json").is_symlink()):
                 result = inspect_trace(arguments.input, limit=limit, offset=arguments.offset)
-            elif _metal_capture_dirs(arguments.input) is not None:
+            elif classified is not None and classified[0] == "metal-capture":
                 result = inspect_metal_capture(arguments.input, limit=limit, offset=arguments.offset)
-            elif _gl_capture_dirs(arguments.input) is not None:
+            elif classified is not None:
                 result = inspect_gl_capture(arguments.input, limit=limit, offset=arguments.offset)
             else:
                 result = inspect_prepared_association(arguments.input, limit=limit, offset=arguments.offset)

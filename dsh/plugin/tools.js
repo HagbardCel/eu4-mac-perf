@@ -66,7 +66,8 @@ const contracts = {
   eu4_qualify: value => ['pass', 'fail', 'focused-exact', 'focused-fail']
     .includes(value.verdict) && Array.isArray(value.cases)
     && typeof value.candidate_commit === 'string' && typeof value.validator_commit === 'string',
-  eu4_inspect: value => value.diagnostic === true && isRecord(value.source)
+  eu4_inspect: value => value.diagnostic === true
+    && (isRecord(value.source) !== isRecord(value.inspector_source))
     && (typeof value.evidence_root === 'string'
       || (typeof value.input === 'string' && typeof value.sha256 === 'string')),
 }
@@ -736,7 +737,7 @@ async function invoke(ctx, config, definition, args, exec) {
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
   const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode === undefined))
   if (definition === progressTool || normalMetal) {
-    const records = science.recordsFor(definition === progressTool ? args.action : 'admit')
+    const records = science.records(definition === progressTool ? args.action : 'admit')
     const proof = await evaluateProof(ctx, config, records, exec)
     signal.throwIfAborted()
     if (definition === progressTool) return science.progress(args, proof)

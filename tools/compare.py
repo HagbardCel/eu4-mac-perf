@@ -479,7 +479,11 @@ def _reviewed_frames(args) -> dict:
     anchor = expected.get("anchor")
     paired = bool(anchor and all(item[1].get("anchor") == anchor for item in inputs))
     if any(item[1].get("anchor") is not None for item in inputs) and not paired:
-        raise EvidenceError("the acquisitions do not witness the same rendering situation")
+        reasons = [f"{role} clear witness rejected: {frame['clear_witness_rejection']}"
+                   for role, frame in (("reference", expected), ("actual", observed))
+                   if frame.get("clear_witness_rejection")]
+        detail = f" ({'; '.join(reasons)})" if reasons else ""
+        raise EvidenceError(f"the acquisitions do not witness the same rendering situation{detail}")
     if stability and (not paired or expected.get("kind") != "frame" or
                       observed["mode"] not in ("gl-live", "metal-live")):
         raise EvidenceError("stability comparison needs a matching anchored reconstructed GL or Metal frame")

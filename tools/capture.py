@@ -878,7 +878,8 @@ def _stderr_preview(directory: Path, limit: int = 512) -> str | None:
     path = directory / "game.stderr"
     try:
         resolved = admitted_output_file(path, directory)
-        raw = resolved.read_bytes()[:limit]
+        with resolved.open("rb") as stream:
+            raw = stream.read(limit)
     except (EvidenceError, OSError):
         return None
     text = " ".join(raw.decode("utf-8", errors="replace").split())
@@ -1467,12 +1468,6 @@ def _clear_effect_witness_detail(workload: dict, operation_index: int,
                        if scissor.get("enabled") else {})},
         "framebuffer_srgb": bool(gl_state.get("framebuffer_srgb", False)),
     }, None
-
-
-def _clear_effect_witness(workload: dict, operation_index: int,
-                          target_index: int) -> dict | None:
-    """One full-color _GfxClear observation's canonical semantic inputs."""
-    return _clear_effect_witness_detail(workload, operation_index, target_index)[0]
 
 
 def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -> None:

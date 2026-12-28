@@ -82,11 +82,9 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
 
   return {
     current: () => active(state),
-    hasSettlement: () => Boolean(state.settlement),
-    settlementSummary: () => state.settlement
+    settlement: () => state.settlement
       ? { id: state.settlement.id, results: state.settlement.results.length } : null,
-    records: () => (active(state) ?? state.settlement)?.results ?? [],
-    recordsFor(action) {
+    records(action) {
       if (action === 'defer')
         return state.questions.length === 1 && state.settlement ? state.settlement.results : []
       if (action === 'reconcile')
@@ -100,7 +98,7 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
     },
     progress(args, proof = () => false) {
       const next = structuredClone(state)
-      let question = active(next) ?? reopenIfInvalid(next, proof)
+      let question = active(next) ?? (['open', 'admit'].includes(args.action) ? reopenIfInvalid(next, proof) : undefined)
       const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state), proof), ...extra })
       if (args.action === 'open' || args.action === 'depend') {
         if (args.action === 'open' && question) {

@@ -708,9 +708,9 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(inv.returncode, 0, inv.stderr)
         entries = json.loads(inv.stdout)["research"]["entries"]
         by_path = {e["path"]: e for e in entries}
-        self.assertEqual(by_path["research/dsh-metal-sample"]["metal_capture"]["boundary"], "_GfxPresent")
-        self.assertEqual(by_path["research/dsh-metal-sample"]["metal_capture"]["ops_executed"], 2)
-        self.assertEqual(by_path["research/dsh-capture-sample"]["gl_capture"]["status"], "complete")
+        self.assertEqual(by_path["research/dsh-metal-sample"]["metal_capture"]["observed"]["boundary"], "_GfxPresent")
+        self.assertEqual(by_path["research/dsh-metal-sample"]["metal_capture"]["observed"]["ops_executed"], 2)
+        self.assertEqual(by_path["research/dsh-capture-sample"]["gl_capture"]["observed"]["status"], "complete")
 
     def test_historical_preparation_preserves_source_and_receipt(self):
         source, document = support.copy("tiny-gl", support.scratch(self))

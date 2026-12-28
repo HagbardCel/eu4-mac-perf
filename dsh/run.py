@@ -298,9 +298,14 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
 
 
 def python_bin_dir(executable: str | None = None) -> Path:
-    resolved = Path(executable or sys.executable).resolve()
-    libexec = resolved.parent.parent / "libexec/bin"
-    return libexec if (libexec / "python3").is_file() else resolved.parent
+    raw = Path(executable or sys.executable)
+    resolved = raw.resolve()
+    for base in (raw, resolved):
+        for candidate in (base.parent.parent / "libexec/bin", base.parent):
+            python3 = candidate / "python3"
+            if python3.is_file() and python3.resolve() == resolved:
+                return candidate
+    return resolved.parent
 
 
 def compiler_environment(py_bin: Path | None = None) -> dict:
@@ -774,9 +779,10 @@ def main(argv: list[str] | None = None) -> int:
     workspace = str(paths["candidate"])
     runner = [python, "-I", "-B", str(Path(__file__).resolve()), "--sandbox-worker",
               workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment(py_bin))]
-    probe = ("import pathlib,subprocess,sys\n"
+    probe = ("import os,pathlib,subprocess,sys\n"
              "assert pathlib.Path('AGENTS.migration.md').read_bytes()\n"
              "assert len(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())==40\n"
+             "assert os.path.realpath(subprocess.check_output(['python3','-c','import sys; print(sys.executable)'],text=True).strip())==os.path.realpath(sys.executable)\n"
              "try: pathlib.Path(sys.argv[1]).read_bytes()\n"
              "except PermissionError: pass\n"
              "else: sys.exit('operator checkout was readable')\n"

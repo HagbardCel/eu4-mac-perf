@@ -514,7 +514,12 @@ class ObservationComparisonTests(unittest.TestCase):
                 reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None))
             self.assertEqual(diag["clear_witness_rejection"],
                              {"reference": "unsupported_sample_count:2", "actual": None})
-            del frames["o"][1]["clear_witness_rejection"]
+            frames["g"][1]["anchor"] = {"entry": "_GfxClear", "caller": "0x1", "invocation": 1}
+            with self.assertRaisesRegex(EvidenceError, "reference clear witness rejected: unsupported_sample_count:2"):
+                _reviewed_frames(SimpleNamespace(
+                    reference=Path("o"), actual=Path("g"), width=None, height=None,
+                    reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None))
+            del frames["g"][1]["anchor"], frames["o"][1]["clear_witness_rejection"]
             for name in ("o2", "o3"):
                 data, record = frame("gl", "lower_left")
                 record.update(acquisition=name + "-acquisition",

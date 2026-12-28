@@ -544,14 +544,22 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
 
     def test_sandbox_worker_prepends_operator_python_bin(self):
         root = support.scratch(self).resolve()
-        workspace, py_bin = root / "ws", root / "py-bin"
-        workspace.mkdir()
-        py_bin.mkdir()
+        workspace, cellar = root / "ws", root / "Cellar/python/bin"
+        opt_bin, libexec = root / "opt/python/bin", root / "opt/python/libexec/bin"
+        for d in (workspace, cellar, opt_bin, libexec):
+            d.mkdir(parents=True)
+        real_py = cellar / "python3.14"
+        real_py.write_text("#!/bin/sh\necho ok-314\n")
+        real_py.chmod(0o755)
+        (opt_bin / "python3.14").symlink_to(real_py)
+        (libexec / "python3").symlink_to(real_py)
+        self.assertEqual(LAUNCHER.python_bin_dir(str(opt_bin / "python3.14")), libexec)
         captured = {}
         with mock.patch.object(LAUNCHER.os, "execve", side_effect=lambda *a: captured.update(argv=a[1], env=a[2])):
             LAUNCHER.sandbox_worker(str(workspace), "(version 3)",
-                json.dumps({"PYTHON_BIN": str(py_bin), "CC": "/usr/bin/clang", "GIT": "/usr/bin/git"}),
+                json.dumps({"PYTHON_BIN": str(libexec), "CC": "/usr/bin/clang", "GIT": "/usr/bin/git"}),
                 [*LAUNCHER.RUNNER_ARGS, "--tmpfs", "/tmp", "--bind", str(workspace), str(workspace), "--", "/bin/true"])
-        self.assertEqual(captured["env"]["PATH"].split(":")[0], str(py_bin))
+        self.assertEqual(captured["env"]["PATH"].split(":")[0], str(libexec))
+        self.assertEqual(subprocess.check_output(["python3"], env={"PATH": captured["env"]["PATH"]}, text=True).strip(), "ok-314")
         with self.assertRaisesRegex(SystemExit, "candidate-controlled"):
             LAUNCHER.protect(workspace / "py", workspace, set(), overlap=False)

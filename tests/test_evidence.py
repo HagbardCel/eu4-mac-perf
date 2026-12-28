@@ -288,9 +288,15 @@ class InventoryTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
             entries = {e["path"]: e for e in evidence.inventory()["research"]["entries"]}
             self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["mode"], "gl-live")
+            self.assertNotIn("status", entries["research/dsh-gl-7b5q8dv0"]["gl_capture"])
+            self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["observed"]["status"], "unsupported")
             self.assertEqual(entries["research/dsh-capture-9j6mbq2q"]["gl_capture"]["observed"], None)
             self.assertEqual(entries["research/dsh-capture-9j6mbq2q"]["gl_capture"]["requested"]["selection"]["caller_rva"], 0x150d6eb)
             self.assertEqual(entries["research/dsh-metal-ko2muhjx"]["metal_capture"]["observed"], None)
+            # R03: raw gl-live request.json never misclassifies as metal-capture; outer/raw dirs agree.
+            for target, expect_kind in ((gl_live / "gl-live", "gl-capture"), (aborted / "acquisition", "gl-capture"),
+                                        (failed_metal, "metal-capture"), (failed_metal / "metal-live", "metal-capture")):
+                self.assertEqual(evidence._classify_capture(target)[0], expect_kind, target)
             self.assertEqual([e["path"] for e in evidence.inventory(kind="gl-capture", caller_rva="0x150d6eb")["research"]["entries"]],
                              ["research/dsh-capture-9j6mbq2q"])
             self.assertEqual([e["path"] for e in evidence.inventory(mode="metal-live", caller_rva=str(0x150d6eb))["research"]["entries"]],
