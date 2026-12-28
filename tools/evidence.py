@@ -25,6 +25,7 @@ DISCOVERY_LIMIT = 40
 TRACE_METADATA_BYTES = 64 * 1024
 TRACE_OBSERVATION_BYTES = 256 * 1024
 RECEIPT_MAX_BYTES = 4 * 1024 * 1024
+WORKLOAD_METADATA_BYTES = 8 * 1024 * 1024
 
 
 class EvidenceError(RuntimeError):
@@ -96,25 +97,20 @@ def unavailable(detail: object) -> int:
     return 1
 
 
+def _format_workload_summary(payload: bytes, record: dict) -> dict:
+    from tools.workload_view import summary
+    declared = summary(record, payload)
+    return {"sha256": declared["sha256"], **declared["counts"], "output": declared["output"],
+            "extent": declared["extent"], "operation_kinds": declared["operation_kinds"]}
+
+
 def _workload_summary(input_dir: Path) -> dict:
     """Declared counts of one admitted workload; payloads are never read."""
-    from tools.workload_view import summary
-
     payload = (input_dir / "workload.json").read_bytes()
-    try:
-        record = json.loads(payload)
-    except ValueError as error:
-        raise ValueError(f"workload.json is not valid JSON: {error}") from None
+    record = json.loads(payload)
     if not isinstance(record, dict):
         raise ValueError("workload.json is not an object")
-    declared = summary(record, payload)
-    return {
-        "sha256": declared["sha256"],
-        **declared["counts"],
-        "output": declared["output"],
-        "extent": declared["extent"],
-        "operation_kinds": declared["operation_kinds"],
-    }
+    return _format_workload_summary(payload, record)
 
 
 def _verification(path: Path) -> dict:
@@ -256,11 +252,24 @@ METAL_REPORT_FIELDS = (
     "status", "phase", "boundary", "boundary_kind", "boundary_disposition",
     "boundary_rva", "caller_rva", "ops_executed", "checkpoint_reached",
     "checkpoint_image_sha256", "present_count", "presented_frames", "destination",
+    "direct_observation", "direct_window", "direct_failed",
     "workload_sha256", "workload_operations", "deadline_exceeded",
     "gl_trap_count", "prohibited_gl_count",
     "invariant_failure_count", "premature_stop_count", "init_attempted",
     "init_succeeded", "handoff_verified", "context_active", "shutdown_entered",
     "shutdown_completed", "terminal_failure", "init_witness")
+
+
+def _optional_workload_summary(raw_dir: Path, root_dir: Path,
+                               max_bytes: int = WORKLOAD_METADATA_BYTES) -> dict | None:
+    """Bounded declared workload summary for one individual capture inspection."""
+    if not _has_entry(raw_dir, "workload.json"):
+        return None
+    try:
+        payload, record = _admitted_json(raw_dir / "workload.json", root_dir, max_bytes)
+        return {"declared": True, **_format_workload_summary(payload, record)}
+    except (EvidenceError, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+        return {"declared": True, "omitted": str(error)}
 
 
 def _has_entry(directory: Path, *names: str) -> bool:
@@ -425,11 +434,12 @@ def _inspect_capture_parts(directory: Path | str, expected_kind: str,
 def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
                           offset: int = 0) -> dict:
     """Summarize one retained exclusive-Metal capture with bounded paged events."""
-    _, _, req_raw, req, rep_raw, rep, receipt, admission = _inspect_capture_parts(
+    root_dir, raw_dir, req_raw, req, rep_raw, rep, receipt, admission = _inspect_capture_parts(
         directory, "metal-capture", "milestone-report.json", TRACE_OBSERVATION_BYTES,
         ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"))
     if req_raw is None and rep_raw is None:
         raise EvidenceError("metal capture has no request or milestone report")
+    workload = _optional_workload_summary(raw_dir, root_dir)
     report_summary = {k: rep[k] for k in METAL_REPORT_FIELDS if k in rep} if isinstance(rep, dict) else None
     raw_events = rep.get("events") if isinstance(rep, dict) and isinstance(rep.get("events"), list) else []
     if report_summary is not None:
@@ -441,6 +451,7 @@ def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT
         "request": {k: req[k] for k in ("mode", "executable", "library", "selection",
                                          "prepared_programs") if k in req},
         "admission": admission, "receipt": receipt, "report": report_summary,
+        **({"workload": workload} if workload is not None else {}),
         "events": page(raw_events, limit, ev_offset),
         "limits": {"listing_limit": limit, "offset": ev_offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},
     }
@@ -454,6 +465,7 @@ def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
         ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "cleanup", "problems"))
     if obs_raw is None and req_raw is None and receipt is None:
         raise EvidenceError("GL capture has no observation, request or launch receipt")
+    workload = _optional_workload_summary(raw_dir, root_dir)
     subs = obs.get("submissions") if isinstance(obs, dict) and isinstance(obs.get("submissions"), list) else []
     paged = page([{k: s[k] for k in ("index", "kind", "caller_rva", "mode", "count",
                                      "native_program", "before", "after") if k in s}
@@ -469,6 +481,7 @@ def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
         "observation": ({k: obs[k] for k in ("status", "reason", "submission_count", "frame_count",
                                              "context", "process", "frames", "artifacts") if k in obs}
                         if isinstance(obs, dict) else None),
+        **({"workload": workload} if workload is not None else {}),
         "submissions": paged,
         "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": RECEIPT_MAX_BYTES},
     }

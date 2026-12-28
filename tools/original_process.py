@@ -749,7 +749,11 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
             return True
         return False
 
-    def on_incomplete(_receipt: dict, _is_stopped: bool) -> None:
+    def on_incomplete(receipt: dict, is_stopped: bool) -> None:
+        if (not is_stopped and receipt.get("isolated") is True
+                and receipt.get("loaded") is True
+                and receipt.get("stopping_reason") in ("deadline", "exited")):
+            return
         raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
 
     def finalize(receipt: dict) -> None:

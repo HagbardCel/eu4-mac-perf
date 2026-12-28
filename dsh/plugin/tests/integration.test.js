@@ -2133,3 +2133,122 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   }
   failProof = false; proofPayload = null
 })
+
+test('eu4_progress status, og_only settlement, nested dependency obligations, and scope-matched Metal admission', async t => {
+  const proof = () => true
+  const withScope = (r, entry, caller, tag = '') => {
+    for (const item of [r.identity.reference, r.identity.candidate]) {
+      item.entry = entry; if (caller) item.caller = caller; item.acquisition += tag
+    }
+    return r
+  }
+  let writes = 0
+  const science = scientificProgress(null, () => { writes += 1 })
+  // 1) Read-only status: zero mutation, zero persistence; og_only rejected off settle & on invalid O/G.
+  assert.deepEqual([science.progress({ action: 'status' }), writes], [{ ok: true, active: null, settlement: null, deferred: [] }, 0])
+  assert.equal(science.progress({ ...resolveQuestion, og_only: true }).ok, false)
+  const parentId = science.progress(resolveQuestion).active.id
+  assert.equal(science.progress({ action: 'settle', id: parentId, og_only: true, dossier: 'docs/p.md' }, proof).ok, false)
+  const badId = science.observe(parentId, {}, withScope(resolveResult('gl', 'gl-live', { disposition: 'divergent' }), resolveScope.entry, null, '-bad'), true)
+  science.observe(parentId, {}, resolveResult('gl', 'gl-live'), true)
+  assert.equal(science.progress({ action: 'settle', id: parentId, og_only: true, dossier: 'docs/p.md' }, proof).ok, false)
+  science.observe(parentId, { supersedes: [badId], reason: 'fixed O/G' }, resolveResult('gl', 'gl-live'), true)
+  // 2) Nested dependency: child og_only -> parent advances O/G -> blocked from full ogm until child completes M.
+  const childScope = { ...resolveScope, entry: '0x123' }
+  const childId = science.progress({ ...resolveQuestion, action: 'depend', id: parentId,
+    reason: 'Prerequisite G behavior', scope: childScope, effects: ['dep-effect'] }).active.id
+  const childObs = (l, r) => science.observe(childId, {}, withScope(resolveResult(l, r, { effects: ['dep-effect'] }), '0x123', null, '-dep'), true)
+  childObs('gl', 'gl-live')
+  const childOg = science.progress({ action: 'settle', id: childId, og_only: true, dossier: 'docs/child.md' }, proof)
+  assert.deepEqual([childOg.ok, childOg.settlement.correspondence, childOg.settlement.metal_correspondence,
+    childOg.settlement.provenance, childOg.active.id], [true, 'og', 'unestablished', 'reviewed', parentId])
+  assert.equal(science.progress({ action: 'advance', id: parentId }, proof).ok, true)
+  for (const [l, r] of [['gl', 'metal-live'], ['gl-live', 'metal-live']]) science.observe(parentId, {}, resolveResult(l, r), true)
+  assert.match(science.progress({ action: 'settle', id: parentId, dossier: 'docs/p.md' }, proof).missing.join(' '), /dep-effect/)
+  assert.equal(science.progress({ ...resolveQuestion, action: 'depend', id: parentId,
+    reason: 'Complete child Metal', scope: childScope, effects: ['dep-effect'] }).active.id, childId)
+  assert.equal(science.progress({ action: 'advance', id: childId }, proof).ok, true)
+  childObs('gl', 'metal-live'); childObs('gl-live', 'metal-live')
+  assert.equal(science.progress({ action: 'settle', id: childId, dossier: 'docs/child.md' }, proof).active.id, parentId)
+  assert.equal(science.progress({ action: 'advance', id: parentId }, proof).ok, true)
+  const fullParent = science.progress({ action: 'settle', id: parentId, dossier: 'docs/p.md' }, proof)
+  assert.deepEqual([fullParent.ok, fullParent.settlement.correspondence, fullParent.active], [true, 'ogm', null])
+  // 3) Root og_only: status skips proof worker, blocks update_goal(complete), permits checkpoint & next open, reopens on invalid O/G.
+  let ogValid = true, proofCalls = 0
+  const worker = spec => {
+    const idx = spec.argv.indexOf('--progress')
+    if (idx >= 0) {
+      proofCalls += 1
+      const plan = JSON.parse(spec.argv[idx + 1])
+      return settledWorker({ disposition: 'exact',
+        applicable: plan.records.filter(() => ogValid).map(r => r.id),
+        rejected: ogValid ? {} : Object.fromEntries(plan.records.map(r => [r.id, 'G changed'])) }, { exitCode: 0, signal: null })()
+    }
+    if (spec.argv.includes('tools.capture') || spec.argv.includes('tools.trace'))
+      return settledWorker({ ok: true, operational: { ok: true, settled: true, problems: [] } }, { exitCode: 0, signal: null })()
+    if (spec.argv.includes('tools.evidence'))
+      return settledWorker({ diagnostic: true, evidence_root: '/e', inspector_source: { head: COMMIT } }, { exitCode: 0, signal: null })()
+    return settledWorker(withScope(resolveResult('gl', 'gl-live', { effects: ['clear-target-pixels', 'resolve-header-preservation'] }), '0x15ea552', '0x146e986'), { exitCode: 0, signal: null })()
+  }
+  const h = sessionHarness(t, { integrationCommit: COMMIT, worker, live: { capture: captureFixture({ exe: ['/exe', 'e'], library: ['/obs', 'o'] },
+    { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib', root: '/candidate/.build', workspace: '/candidate' }) } })
+  t.after(() => h.finishWriters())
+  const flow = flowFor(h); assert.equal((await flow.admit(1)).kind, 'enter')
+  const exec = (name, args) => h.mounted.get(name).execute(args, { agent: flow.agent })
+  const guard = (name, args) => sessionGuard(h)({ agent: flow.agent, name, arguments: args })
+  const gId = (await exec('eu4_progress', { ...resolveQuestion, effects: ['clear-target-pixels', 'resolve-header-preservation'],
+    scope: { ...resolveScope, entry: '0x15ea552', caller: '0x146e986' } })).active.id
+  for (const name of ['dsh-trace-original', 'dsh-trace-candidat']) fs.mkdirSync(path.join(h.root, 'evidence', 'research', name), { recursive: true })
+  await exec('eu4_live_compare', { reference: 'evidence:dsh-trace-original', candidate: 'evidence:dsh-trace-candidat', reviewed: true })
+  // During O/G, read-only Metal evidence discovery stays available without the proof worker; normal Metal execution is refused.
+  proofCalls = 0
+  const inspected = await exec('eu4_inspect', { kind: 'metal-capture', mode: 'metal-live' })
+  assert.deepEqual([inspected.diagnostic, proofCalls], [true, 0])
+  await assert.rejects(exec('eu4_capture', { mode: 'metal-live',
+    selection: { start_clear: 1, caller_rva: 0x146e986 } }), /O\/G/)
+  assert.equal(proofCalls, 1)
+  assert.equal((await exec('eu4_progress', { action: 'advance', id: gId })).active.stage, 'metal')
+  // Matching vs unrelated normal Metal admission; exploratory diagnostics stay permitted.
+  assert.equal((await exec('eu4_trace', { mode: 'metal-live', function: '_GfxClear', rva: '0x015ea552', caller_rva: '0x146e986', replacement: 'sym' })).ok, true)
+  assert.equal((await exec('eu4_capture', { mode: 'metal-live', selection: { start_clear: 1, caller_rva: 0x146e986 } })).ok, true)
+  for (const [tool, args, pat] of [
+    ['eu4_trace', { mode: 'metal-live', function: '_GfxDraw', rva: '0x15ea789', caller_rva: '0x146e986', replacement: 'sym' }, /entry does not match/],
+    ['eu4_trace', { mode: 'metal-live', function: '_GfxClear', rva: '0x15ea552', caller_rva: '0x999', replacement: 'sym' }, /caller does not match/],
+    ['eu4_capture', { mode: 'metal-live', selection: { function: '_GfxResolve', caller_rva: 0x146e986, occurrence: 1, resource: 'destination', phase: 'after' } }, /entry does not match/],
+    ['eu4_capture', { mode: 'metal-live', selection: { start_clear: 1, caller_rva: 0x999 } }, /caller does not match/],
+  ]) await assert.rejects(exec(tool, args), pat)
+  assert.equal((await exec('eu4_trace', { mode: 'metal-live', function: '_GfxDraw', rva: '0x15ea789', replacement: 'sym', explore: 'diagnose draw' })).ok, true)
+  assert.equal((await exec('eu4_capture', { mode: 'metal-live', selection: { start_clear: 1, caller_rva: 0x999 }, explore: 'diagnose clear' })).ok, true)
+  // Prepared normal Metal cannot reuse active investigation scope authorization; exploration stays available.
+  proofCalls = 0
+  await exec('eu4_capture', { request: 'prepared' })
+  assert.deepEqual([JSON.parse(h.spawned.at(-1).argv.at(-1)).scientificMetal, proofCalls], [false, 0])
+  await exec('eu4_capture', { request: 'prepared', explore: 'diagnose prepared metal' })
+  assert.deepEqual([JSON.parse(h.spawned.at(-1).argv.at(-1)).scientificMetal, proofCalls], [true, 0])
+  const settledOg = await exec('eu4_progress', { action: 'settle', id: gId, og_only: true, dossier: 'docs/clear.md' })
+  assert.deepEqual([settledOg.ok, settledOg.settlement.correspondence, settledOg.settlement.metal_correspondence], [true, 'og', 'unestablished'])
+  proofCalls = 0
+  const st = await exec('eu4_progress', { action: 'status' })
+  assert.deepEqual([st.ok, st.active, st.settlement.correspondence, st.settlement.metal_correspondence, proofCalls], [true, null, 'og', 'unestablished', 0])
+  assert.match(guard('update_goal', { action: 'complete' }), /O\/G correspondence only/)
+  // Normal round checkpoint & continuation proceed cleanly on og_only settlement.
+  const baseHead = git(h.workspace, 'rev-parse', 'HEAD')
+  write(h.workspace, 'docs/og-note.md', 'og progress\n')
+  flow.end(1); await flushSession(h, flow.agent)
+  assert.notEqual(h.launch().settled, baseHead)
+  assert.equal((await flow.admit(2)).kind, 'enter')
+  assert.equal(h.launch().science.settlement.correspondence, 'og')
+  assert.match(guard('update_goal', { action: 'complete' }), /O\/G correspondence only/)
+  // Invalid O/G reopens to stage 'og'; re-settled og_only allows next G question & blocks exploratory exact M.
+  assert.equal(guard('edit', { file_path: 'renderer/a.c' }), undefined)
+  ogValid = false
+  assert.match((await flow.admit(3)).messages[0].content[0].text, new RegExp(`${gId}, stage og`))
+  assert.equal(h.launch().science.settlement, undefined)
+  ogValid = true
+  assert.equal((await exec('eu4_progress', { action: 'settle', id: gId, og_only: true, dossier: 'docs/clear.md' })).ok, true)
+  const nextQ = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0x15e9db2' } })
+  assert.deepEqual([nextQ.ok, nextQ.active.stage], [true, 'og'])
+  assert.equal((await exec('eu4_trace', { mode: 'metal-live', function: '_GfxCreateRasterizerState', rva: '0x15e9db2', replacement: 'sym', explore: 'probe raster' })).ok, true)
+  await assert.rejects(exec('eu4_trace', { mode: 'metal-live', function: '_GfxCreateRasterizerState', rva: '0x15e9db2', replacement: 'sym' }), /O\/G/)
+  assert.equal(scientificProgress(h.launch().science, () => {}).observe(nextQ.active.id, {}, withScope(resolveResult('gl', 'metal-live'), '0x15e9db2'), true), undefined)
+})

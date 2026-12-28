@@ -465,7 +465,8 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
     observation_bytes = b""
     observation_digest = None
     observation_path = directory / "observation.json"
-    if observation_path.is_file() or observation_path.is_symlink():
+    observation_absent = not (observation_path.exists() or observation_path.is_symlink())
+    if not observation_absent:
         try:
             observation_bytes = admitted_output_file(
                 observation_path, directory).read_bytes()
@@ -640,6 +641,12 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
     else:
         settled = (not require_launch and not launch_path.exists()
                    and not restoration_seen)
+    if (observation_absent and settled and isinstance(launch, dict)
+            and launch.get("stopping_reason") in ("deadline", "exited")
+            and not operational):
+        status = "incomplete"
+        scientific.append(
+            f"the requested GL capture boundary was not reached before {launch['stopping_reason']}")
     problems = operational + scientific
     prefix_admitted = frame is None and prefix and not problems
     if frame is not None and (not isinstance(executable, dict) or executable.get("sha256") != target()["sha256"] or
@@ -3042,7 +3049,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
     is_metal = mode == "metal-live"
     if is_metal and operator.get("scientificMetal") is False:
         return _capture_failure(None, mode,
-            ["advance the current O/G investigation or supply an exploratory question"],
+            ["normal Metal captures require the direct request interface; advance current O/G "
+             "or supply an exploratory question"],
             outcome="not_started", settled=True, request_error=True)
     is_gl_live = mode == "gl-live"
     is_candidate = is_metal or is_gl_live

@@ -270,6 +270,28 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([entry["path"] for entry in result["research"]["entries"]],
                          ["research/dsh-trace-zzzzzzzz", "research/dsh-trace-aaaaaaaa"])
 
+    def test_capture_workload_metadata_uses_separate_eight_mib_bound(self):
+        root = support.scratch(self, prefix="evidence-workload-bound-")
+        capture_dir = root / "research/dsh-metal-workload"
+        write(capture_dir / "metal-live/request.json", {"mode": "metal-live"})
+        write(capture_dir / "metal-live/milestone-report.json", {"status": "initialized"})
+        workload = json.loads((support.FIXTURES / "tiny-gl/workload.json").read_text())
+        def write_workload(padding):
+            workload["padding"] = "x" * padding
+            (capture_dir / "metal-live/workload.json").write_text(json.dumps(workload))
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            write_workload(evidence.RECEIPT_MAX_BYTES)
+            self.assertGreater(
+                (capture_dir / "metal-live/workload.json").stat().st_size,
+                evidence.RECEIPT_MAX_BYTES)
+            admitted = evidence.inspect_metal_capture(capture_dir)
+            self.assertEqual((admitted["workload"]["declared"], admitted["workload"]["operations"]),
+                             (True, 1))
+            write_workload(evidence.WORKLOAD_METADATA_BYTES)
+            omitted = evidence.inspect_metal_capture(capture_dir)
+            self.assertTrue(omitted["workload"]["declared"])
+            self.assertIn("omitted", omitted["workload"])
+
     def test_gl_live_and_pre_observation_capture_inspection(self):
         root = support.scratch(self, prefix="evidence-gl-live-")
         gl_live = root / "research/dsh-gl-7b5q8dv0"
@@ -282,17 +304,31 @@ class InventoryTests(unittest.TestCase):
         write(aborted / "acquisition/launch-receipt.json", {"ok": False, "cleanup": {"exit_code": 1}, "problems": ["cancelled"]})
         failed_metal = root / "research/dsh-metal-ko2muhjx"
         write(failed_metal / "metal-live/request.json", {"mode": "metal-live", "selection": {"start_clear": 1, "caller_rva": "0x150d6eb"}})
+        write(failed_metal / "metal-live/milestone-report.json", {
+            "status": "initialized", "ops_executed": 12, "direct_failed": False, "events": [],
+            "direct_observation": {"operation": 11, "width": 4, "height": 4},
+            "direct_window": {"start": 11, "submissions": 1, "caller_rva": "0x150d6eb"}})
+        workload_doc = json.loads((support.FIXTURES / "tiny-gl/workload.json").read_text())
+        for wl_target in (gl_live / "gl-live/workload.json", failed_metal / "metal-live/workload.json", root / "outside-workload.json"):
+            write(wl_target, workload_doc)
+        bad_wl, sym_wl = root / "research/dsh-capture-badwl123", root / "research/dsh-capture-symwl123"
+        for bad_dir in (bad_wl, sym_wl):
+            write(bad_dir / "acquisition/request.json", {"selection": {"start_clear": 1}})
+        (bad_wl / "acquisition/workload.json").write_text("{not-json")
+        (sym_wl / "acquisition/workload.json").symlink_to(root / "outside-workload.json")
         trace = root / "research/dsh-trace-aaaaaaaa"
         write(trace / "acquisition.json", {"format": 1, "kind": "native-trace", "mode": "gl"})
         write(trace / "native/request.json", {"mode": "gl", "function": "_GfxClear", "rva": "0x15ea552", "caller_rva": "0x146e986"})
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
-            entries = {e["path"]: e for e in evidence.inventory()["research"]["entries"]}
+            with mock.patch.object(evidence, "_optional_workload_summary",
+                                   side_effect=AssertionError("inventory must not read workload.json")):
+                entries = {e["path"]: e for e in evidence.inventory()["research"]["entries"]}
             self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["mode"], "gl-live")
             self.assertNotIn("status", entries["research/dsh-gl-7b5q8dv0"]["gl_capture"])
             self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["observed"]["status"], "unsupported")
             self.assertEqual(entries["research/dsh-capture-9j6mbq2q"]["gl_capture"]["observed"], None)
             self.assertEqual(entries["research/dsh-capture-9j6mbq2q"]["gl_capture"]["requested"]["selection"]["caller_rva"], 0x150d6eb)
-            self.assertEqual(entries["research/dsh-metal-ko2muhjx"]["metal_capture"]["observed"], None)
+            self.assertEqual(entries["research/dsh-metal-ko2muhjx"]["metal_capture"]["observed"]["status"], "initialized")
             # R03: raw gl-live request.json never misclassifies as metal-capture; outer/raw dirs agree.
             for target, expect_kind in ((gl_live / "gl-live", "gl-capture"), (aborted / "acquisition", "gl-capture"),
                                         (failed_metal, "metal-capture"), (failed_metal / "metal-live", "metal-capture")):
@@ -311,9 +347,22 @@ class InventoryTests(unittest.TestCase):
                 rep = evidence.inspect_gl_capture(target)
                 self.assertEqual((rep["kind"], rep["mode"], rep["observation"]["status"], bool(rep["admission"])),
                                  ("gl-capture", "gl-live", "unsupported", expect_adm))
+                self.assertEqual((rep["workload"]["declared"], rep["workload"]["operations"]), (True, 1))
+            mrep = evidence.inspect_metal_capture(failed_metal)
+            self.assertEqual((mrep["report"]["direct_observation"]["operation"],
+                              mrep["report"]["direct_window"]["caller_rva"],
+                              mrep["report"]["direct_failed"],
+                              mrep["workload"]["declared"], mrep["workload"]["operations"]),
+                             (11, "0x150d6eb", False, True, 1))
+            for bad_dir in (bad_wl, sym_wl):
+                brep = evidence.inspect_gl_capture(bad_dir)
+                self.assertTrue(brep["workload"]["declared"])
+                self.assertIn("omitted", brep["workload"])
+            self.assertIn("omitted", evidence._optional_workload_summary(gl_live / "gl-live", gl_live, max_bytes=10))
             pre = evidence.inspect_gl_capture(aborted)
             self.assertEqual((pre["kind"], pre["mode"], pre["observation"], pre["receipt"]["ok"], pre["receipt"]["cleanup"]),
                              ("gl-capture", "gl", None, False, {"exit_code": 1}))
+            self.assertNotIn("workload", pre)
             # Retained evidence CLI emits inspector_source rather than top-level source.
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):

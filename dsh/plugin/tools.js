@@ -632,9 +632,9 @@ function parameterSchema(spec) {
 
 const progressTool = {
   name: 'eu4_progress',
-  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass replace_effects: true with id, reason and non-empty effects on advance to replace unrecognized mistaken effect names without dropping established obligations or retained evidence. Pass id, reason and dossier to defer without credit.',
+  description: 'Inspect status or open, expand, defer or settle the active scientific investigation. Use action "status" for read-only state (no proof check). Advance to Metal after O/G; once G/M and O/M pass, call settle directly (no second advance needed). Pass og_only: true on settle to close O/G correspondence while leaving Metal correspondence unestablished. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass replace_effects: true with id, reason and non-empty effects on advance to replace unrecognized mistaken effect names without dropping established obligations or retained evidence. Pass id, reason and dossier to defer without credit.',
   parameters: {
-    action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle', 'defer'], required: true },
+    action: { type: 'string', enum: ['status', 'open', 'depend', 'advance', 'settle', 'defer'], required: true },
     id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },
     scope: { type: 'object', properties: {
       entry: { type: 'string' }, caller: { type: 'string' },
@@ -645,6 +645,7 @@ const progressTool = {
     } },
     effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
     replace_effects: { type: 'boolean' },
+    og_only: { type: 'boolean', description: 'On settle: close an O/G-verified investigation (correspondence: "og") without Metal comparisons; Metal correspondence remains unestablished.' },
     /* clear-target-pixels requires effect_occurrences for the executed _GfxClear
        boundary; unqualified diagnostic observations cannot advance. */
     changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },
@@ -736,6 +737,23 @@ async function evaluateProof(ctx, config, records, exec) {
   return proof
 }
 
+function metalAdmissionTarget(definition, args) {
+  if (definition.name === 'eu4_trace') {
+    return {
+      ...(args.rva !== undefined ? { entry: args.rva } : {}),
+      ...(args.caller_rva !== undefined ? { caller: args.caller_rva } : {}),
+    }
+  }
+  const sel = args.selection
+  if (!isRecord(sel)) return {}
+  if (sel.function === '_GfxResolve')
+    return { entry: '0x15ece13', ...(sel.caller_rva !== undefined ? { caller: sel.caller_rva } : {}) }
+  if (Array.isArray(sel.present_indices)) return { entry: '0x15ea6cb' }
+  if (sel.start_clear !== undefined)
+    return { entry: '0x15ea552', ...(sel.caller_rva !== undefined ? { caller: sel.caller_rva } : {}) }
+  return sel.caller_rva !== undefined ? { caller: sel.caller_rva } : {}
+}
+
 async function invoke(ctx, config, definition, args, exec) {
   const { session } = config
   if (!session.owns(exec.agent)) throw new Error('scientific tools are not available to this session')
@@ -752,18 +770,24 @@ async function invoke(ctx, config, definition, args, exec) {
   const current = science?.current()
   const exploration = args.explore?.trim()
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
-  const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode === undefined))
+  if (definition === progressTool && args.action === 'status') {
+    return science.progress(args)
+  }
+  const normalMetal = science && !exploration &&
+    (definition.name === 'eu4_trace' || definition.name === 'eu4_capture') && args.mode === 'metal-live'
   if (definition === progressTool || normalMetal) {
     const records = science.records(definition === progressTool ? args.action : 'admit')
     const proof = await evaluateProof(ctx, config, records, exec)
     signal.throwIfAborted()
     if (definition === progressTool) return science.progress(args, proof)
-    const allowed = science.progress({ action: 'admit' }, proof)
+    const allowed = science.progress({ action: 'admit', ...metalAdmissionTarget(definition, args) }, proof)
     if (!allowed.ok && args.mode === 'metal-live')
-      throw new ToolError(allowed.missing?.join('; ') || 'Advance current O/G evidence or supply an exploratory question.')
+      throw new ToolError(allowed.missing?.join('; ') || allowed.detail || 'Advance current O/G evidence or supply an exploratory question.')
     config = { ...config, scientificMetal: allowed.ok }
   }
   if (exploration) config = { ...config, scientificMetal: true }
+  else if (science && definition.name === 'eu4_capture' && args.mode === undefined)
+    config = { ...config, scientificMetal: false }
   const reviewedFrames = definition.name === 'eu4_compare' && typeof args.actual === 'string'
     && args.actual.startsWith('evidence:')
   if (definition.name === 'eu4_compare' && !reviewedFrames &&

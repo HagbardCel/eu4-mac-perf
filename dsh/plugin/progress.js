@@ -30,9 +30,18 @@ const briefResult = (r, proof) => ({ id: r.id, question: r.question, pair: r.pai
   ...(r.resolved ? { resolved: r.resolved } : {}),
   ...(r.findings?.length ? { findings: r.findings } : {}),
   ...(proof?.reason?.(r) ? { inapplicable: proof.reason(r) } : {}) })
+const normHex = value => {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+    return '0x' + value.toString(16)
+  if (typeof value === 'string' && /^0x[0-9a-f]+$/i.test(value.trim()))
+    return '0x' + BigInt(value.trim()).toString(16)
+  return null
+}
 const brief = (q, proof) => q ? { id: q.id, question: q.question, scope: q.scope, stage: q.stage,
   effects: q.effects, ...(q.dependencies?.length ? { dependencies: q.dependencies } : {}),
   results: q.results.filter(r => !r.stale).map(r => briefResult(r, proof)) } : null
+const briefSettlement = (s, proof) => s ? { ...brief(s, proof), correspondence: s.correspondence ?? 'ogm',
+  dossier: s.dossier, ...(s.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}) } : null
 
 function covered(question, proof, settled) {
   const valid = question.results.filter(record => !record.stale && !record.control && exact(record) && proof(record))
@@ -52,8 +61,10 @@ function covered(question, proof, settled) {
     if ((settled || result.pair === OG) && !valid.some(item => item.id === result.resolved?.by &&
         item.question === result.question && item.pair === result.pair && item.reviewed === result.reviewed && item.effects.length))
       missing.push(`${result.pair} discrepancy ${result.id}`)
-  return { missing, reviewed: obligations.every(({ id, effects }) => effects.every(effect =>
-    triangles.some(triple => triple.every(item => item.reviewed && supports(item, effect, id))))) }
+  const reviewed = obligations.every(({ id, effects }) => effects.every(effect => settled
+    ? triangles.some(triple => triple.every(item => item.reviewed && supports(item, effect, id)))
+    : og.some(item => item.reviewed && supports(item, effect, id))))
+  return { missing, reviewed }
 }
 
 export function scientificProgress(saved, persist, reviewedEffects = null) {
@@ -72,7 +83,7 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         !record.stale && exact(record) && !proof.evaluated.has(record.id))
       if (unevaluated) throw new Error('settlement proof check omitted retained records')
     }
-    if (!covered(next.settlement, proof, true).missing.length) return undefined
+    if (!covered(next.settlement, proof, next.settlement.correspondence !== 'og').missing.length) return undefined
     const reopened = next.settlement
     reopened.stage = 'og'
     next.questions.push(reopened)
@@ -83,8 +94,10 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
   return {
     current: () => active(state),
     settlement: () => state.settlement
-      ? { id: state.settlement.id, results: state.settlement.results.length } : null,
+      ? { id: state.settlement.id, results: state.settlement.results.length,
+          correspondence: state.settlement.correspondence ?? 'ogm' } : null,
     records(action) {
+      if (action === 'status') return []
       if (action === 'defer')
         return state.questions.length === 1 && state.settlement ? state.settlement.results : []
       if (action === 'reconcile')
@@ -97,9 +110,15 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
       return active(state)
     },
     progress(args, proof = () => false) {
+      if (args.action === 'status') return { ok: true, active: brief(active(state)),
+        settlement: briefSettlement(state.settlement),
+        deferred: (state.deferred ?? []).map(({ id, question, scope, effects, reason, dossier }) =>
+          ({ id, question, scope, effects, reason, dossier })) }
       const next = structuredClone(state)
       let question = active(next) ?? (['open', 'admit'].includes(args.action) ? reopenIfInvalid(next, proof) : undefined)
       const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state), proof), ...extra })
+      if (args.og_only !== undefined && args.action !== 'settle')
+        return answer(false, 'og_only applies only to settle.')
       if (args.action === 'open' || args.action === 'depend') {
         if (args.action === 'open' && question) {
           if (!active(state)) publish(next)
@@ -118,7 +137,9 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
           stage: 'og', results: question?.results.filter(item => item.question === renewed?.id) ?? [] }
         next.questions.push(question)
       } else if (!question || question.id !== args.id && args.action !== 'admit') {
-        return answer(false, 'Use the current investigation ID.')
+        return answer(false, !question && args.action === 'admit'
+          ? 'Advance current O/G evidence or supply an exploratory question.'
+          : 'Use the current investigation ID.')
       }
       if (args.action === 'defer') {
         if (!label(args.reason) || !label(args.dossier))
@@ -185,12 +206,20 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         }
       }
       const closing = args.action === 'settle'
-      const { missing, reviewed } = covered(question, proof, closing)
+      const ogOnly = closing && args.og_only === true
+      const { missing, reviewed } = covered(question, proof, closing && !ogOnly)
       if (missing.some(item => item.startsWith('O/G') || item.startsWith(OG))) question.stage = 'og'
-      if (args.action === 'admit' && question.stage === 'metal' && !missing.length) return answer(true)
+      if (args.action === 'admit' && question.stage === 'metal' && !missing.length) {
+        if (args.entry !== undefined && (!normHex(args.entry) || normHex(question.scope?.entry) !== normHex(args.entry)))
+          return answer(false, 'Active metal-stage investigation entry does not match requested Metal target; verify O/G for that function first.')
+        if (args.caller !== undefined && (!normHex(args.caller) || normHex(question.scope?.caller) !== normHex(args.caller)))
+          return answer(false, 'Active metal-stage investigation caller does not match requested Metal target; verify O/G for that caller first.')
+        return answer(true)
+      }
       if (args.action === 'advance' && !missing.length) question.stage = 'metal'
-      if (closing && !missing.length && question.stage === 'metal' && label(args.dossier)) {
+      if (closing && !missing.length && (ogOnly || question.stage === 'metal') && label(args.dossier)) {
         question.dossier = args.dossier
+        question.correspondence = ogOnly ? 'og' : 'ogm'
         next.questions.pop()
         const parent = active(next)
         if (parent) {
@@ -201,9 +230,15 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         }
         else next.settlement = question
         publish(next)
-        return answer(true, 'Correspondence for observed binaries', {
-          settlement: { id: question.id, provenance: reviewed ? 'reviewed' : 'provisional', dossier: args.dossier,
-            buildAssociation: 'unverified', evidence: question.results.filter(item => !item.stale && exact(item) && proof(item)).map(briefResult) },
+        const evidence = question.results.filter(item =>
+          !item.stale && exact(item) && proof(item) && (!ogOnly || item.pair === OG)).map(briefResult)
+        return answer(true, ogOnly
+          ? 'O/G correspondence for observed binaries; Metal correspondence remains unestablished'
+          : 'Correspondence for observed binaries', {
+          settlement: { id: question.id, correspondence: question.correspondence,
+            ...(ogOnly ? { metal_correspondence: 'unestablished' } : {}),
+            provenance: reviewed ? 'reviewed' : 'provisional', dossier: args.dossier,
+            buildAssociation: 'unverified', evidence },
         })
       }
       publish(next)
