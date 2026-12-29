@@ -1030,29 +1030,38 @@ class ProducerVerifierTests(unittest.TestCase):
         if not gl_lib.is_file():
             self.skipTest("x86_64 libeu4-gl-live.dylib not built")
         seen = []
-        uuid_inputs = []
+        events = []
         verify_snapshot = artifacts.verify_snapshot
         def capture_snapshot(library, **kwargs):
             seen.append(Path(library))
             return verify_snapshot(library, **kwargs)
         def read_uuid(library, **kwargs):
-            if Path(library).parent.name == "artifacts":
-                uuid_inputs.append(Path(library))
+            if Path(library).name == "libeu4-gl-live.dylib":
+                events.append(("uuid", Path(library)))
             return MODULE_UUID
+        real_run = trace.original_process.run
+        def launch(*args, **kwargs):
+            events.append(("launch", None))
+            return real_run(*args, **kwargs)
         @contextlib.contextmanager
         def patches():
             with mock.patch.object(artifacts, "verify_snapshot",
                                    side_effect=capture_snapshot), \
                  mock.patch.object(trace.original_process, "_library_uuid",
-                                   side_effect=read_uuid):
+                                   side_effect=read_uuid), \
+                 mock.patch.object(trace.original_process, "run",
+                                   side_effect=launch):
                 yield
         result = produce(
             self, mode="gl-live", evidence=self.evidence(),
             candidate_bytes=gl_lib.read_bytes(), patch=patches())
         snapshot = Path(result["acquisition"]) / "artifacts" / "libeu4-gl-live.dylib"
         self.assertEqual(seen, [snapshot])
-        self.assertTrue(uuid_inputs)
-        self.assertEqual(set(uuid_inputs), {snapshot})
+        uuid_events = [index for index, event in enumerate(events) if event[0] == "uuid"]
+        launch_event = next(index for index, event in enumerate(events) if event[0] == "launch")
+        self.assertTrue(uuid_events)
+        self.assertLess(uuid_events[0], launch_event)
+        self.assertTrue(all(event[1] == snapshot for event in events if event[0] == "uuid"))
 
     def test_metal_configuration_and_report_controls(self):
         evidence, original, _ = self.produced()

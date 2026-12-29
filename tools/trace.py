@@ -373,7 +373,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 except ValueError as error:
                     raise capture.CaptureRequestError(str(error)) from None
                 uuid = original_process._library_uuid(
-                    snapshot_path, handle_sigterm=False, cancelled=cancelled)
+                    snapshot_path, handle_sigterm=False, cancelled=cancelled,
+                    deadline=probe_deadline)
                 if not uuid:
                     raise TraceError(
                         "the candidate artifact has no executable-architecture UUID")
