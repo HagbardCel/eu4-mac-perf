@@ -302,9 +302,34 @@ export function createSession(ctx, config, scientific = []) {
     .filter(job => job.finishedAt === undefined)
   const settlementApplicability = () => {
     const settlement = science?.settlement?.()
-    if (!settlement || !proofCheck || activeJobs().length > 0 ||
-        checkedSettlementKey === null || checkedSettlementKey !== settlementKey()) return null
-    return !settlement.invalidated?.length
+    if (!settlement) return { applicable: null, reason: null }
+    if (!proofCheck) return { applicable: null, reason: 'proof_unavailable' }
+    if (activeJobs().length > 0) return { applicable: null, reason: 'active_background_jobs' }
+    if (checkedSettlementKey === null || checkedSettlementKey !== settlementKey()) {
+      return { applicable: null, reason: science.current() ? 'active_investigation' : 'pending_reconciliation' }
+    }
+    return { applicable: !settlement.invalidated?.length, reason: null }
+  }
+  async function reconcileSettlement(agent, signal = stopController.signal) {
+    if (!science || science.current() || !science.settlement() || !proofCheck) return true
+    if (activeJobs().length > 0) {
+      checkedSettlementKey = null
+      return true
+    }
+    const key = settlementKey()
+    if (key === checkedSettlementKey) return true
+    try {
+      const proof = await proofCheck(agent, science.records('reconcile'), signal)
+      if (signal.aborted || failure || expired()) return false
+      science.reconcile(proof)
+      checkedSettlementKey = activeJobs().length === 0 && settlementKey() === key ? key : null
+      return true
+    } catch (error) {
+      if (!signal.aborted && !failure && !expired()) failOperational(agent, {
+        tool: 'eu4_progress', request: { action: 'reconcile' }, failure: error.message,
+      })
+      return false
+    }
   }
 
   ctx.effect(() => {
@@ -596,24 +621,7 @@ export function createSession(ctx, config, scientific = []) {
           live: Promise.resolve(true), tools: 0 }; admittedTurn = turn
       }
       if (science && !wrapupStep(agent, turn, messages)) {
-        if (!science.current() && science.settlement() && proofCheck) {
-          if (activeJobs().length > 0) {
-            checkedSettlementKey = null
-          } else {
-            const key = settlementKey()
-            if (key !== checkedSettlementKey) {
-              try {
-                const proof = await proofCheck(agent, science.records('reconcile'), stopController.signal)
-                if (closed()) return { kind: 'reject' }
-                science.reconcile(proof)
-                checkedSettlementKey = activeJobs().length === 0 && settlementKey() === key ? key : null
-              } catch (error) {
-                if (!closed()) failOperational(agent, { tool: 'eu4_progress', request: { action: 'reconcile' }, failure: error.message })
-                return { kind: 'reject' }
-              }
-            }
-          }
-        }
+        if (!await reconcileSettlement(agent)) return { kind: 'reject' }
         const current = science.current()
         const key = JSON.stringify([turn, current?.id, current?.stage])
         if (key !== contextKey || compacted) {
@@ -703,6 +711,7 @@ export function createSession(ctx, config, scientific = []) {
     trackLive,
     science,
     settlementApplicability,
+    reconcileSettlement,
     setProofCheck: fn => { proofCheck = fn },
   }
 

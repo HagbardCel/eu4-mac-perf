@@ -77,9 +77,12 @@ const settlementSummary = (s, applicable) => {
   const invalidated = limited(s.invalidated, 4)
   const reasons = limited(s.rejection_reasons, 4)
   const effects = limited(s.effects, 4)
+  const state = applicable !== null && typeof applicable === 'object'
+    ? applicable : { applicable, reason: null }
   return { id: s.id, correspondence: s.correspondence ?? 'ogm',
     ...(s.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}),
-    ...(applicable === undefined ? {} : { applicable }),
+    ...(state.applicable === undefined ? {} : { applicable: state.applicable }),
+    ...(state.applicable === null && state.reason ? { applicable_reason: state.reason } : {}),
     ...(invalidated.shown.length ? { invalidated: invalidated.shown,
       ...(invalidated.omitted ? { invalidated_omitted: invalidated.omitted } : {}) } : {}),
     ...(reasons.shown.length ? { rejection_reasons: reasons.shown,

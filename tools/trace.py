@@ -913,9 +913,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
-                if "gl_refusal" in observation or isinstance(lifecycle, dict) and (
-                        lifecycle.get("debuggee_exit_status") == 4 or
-                        mode == "gl-live" and lifecycle.get("debuggee_exit_status") == 3):
+                if "gl_refusal" in observation or (isinstance(lifecycle, dict) and
+                                                   lifecycle.get("debuggee_exit_status") == 4):
                     try:
                         if (mode != "gl-live" or observation.get("status") != "unsupported" or
                                 observation.get("schema") != "native-function-observation/v3" or
@@ -941,6 +940,12 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                             OSError, AttributeError) as error:
                         integrity.append(str(error))
                     scientific.append(str(observation.get("reason") or "G refusal unverified"))
+                elif (mode == "gl-live" and isinstance(lifecycle, dict)
+                      and lifecycle.get("debuggee_exit_status") == 3):
+                    integrity.append(
+                        "G library exited with status 3 during startup/install "
+                        "(check site selector, executable identity, or patch prologue)")
+                    scientific.append(str(observation.get("reason") or "G startup/install refused"))
                 else:
                     admitted = _admit(observation, request, directory,
                                       selected=selected, verified_artifact=True,

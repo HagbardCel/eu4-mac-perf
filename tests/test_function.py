@@ -30,8 +30,13 @@ class FunctionComparisonTests(unittest.TestCase):
     def corpus(self) -> tuple[object, object]:
         base = root() / "workloads/constant-buffer"
         scenarios, reference = base / "input/scenarios.json", base / "reference/reference.json"
-        if not (scenarios.is_file() and reference.is_file()):
-            self.skipTest("frozen corpus is absent")
+        try:
+            if not (scenarios.is_file() and reference.is_file()):
+                self.skipTest("frozen corpus is absent")
+            scenarios.open("rb").close()
+            reference.open("rb").close()
+        except PermissionError:
+            self.skipTest("frozen corpus is inaccessible in this environment")
         return scenarios, reference
 
     def test_observation_sensitivity(self):

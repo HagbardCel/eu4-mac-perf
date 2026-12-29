@@ -960,6 +960,18 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIsNone(result["admitted"])
 
+    def test_gl_live_exit_3_reports_startup_install_diagnostic(self):
+        evidence, _, root = self.produced("gl-live")
+        _rewrite_retained(root, "native/observation.json", "observation_sha256",
+                          lambda row: row.update(debuggee_state="exited", debuggee_exit_status=3,
+                                                 status="no-invocation"))
+        _rewrite_retained(root, "native/lifecycle.json", "lifecycle_sha256",
+                          lambda row: row.update(debuggee_state="exited", debuggee_exit_status=3))
+        with retained_trace(evidence):
+            result = trace.acquisition_report(root)
+        self.assertFalse(result["operational"]["ok"], result)
+        self.assertIn("status 3 during startup/install", " ".join(result["operational"]["problems"]))
+
     def test_metal_configuration_and_report_controls(self):
         evidence, original, _ = self.produced()
         produced = produce(self, mode="metal-live", evidence=evidence)

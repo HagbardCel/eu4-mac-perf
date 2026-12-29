@@ -772,6 +772,11 @@ async function invoke(ctx, config, definition, args, exec) {
   const exploration = args.explore?.trim()
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
   if (definition === progressTool && args.action === 'status') {
+    const reconciled = session.reconcileSettlement
+      ? await session.reconcileSettlement(exec.agent, signal) : true
+    signal.throwIfAborted()
+    if (!reconciled)
+      throw new ToolError('operational failure in eu4_progress: settlement reconciliation failed', true)
     return science.progress(args, undefined, session.settlementApplicability?.() ?? null)
   }
   const normalMetal = science && !exploration &&
