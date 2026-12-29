@@ -146,7 +146,8 @@ unsettled operational failure.
 The launcher accepts `--live-continue-save <path>` to bind one operator-pinned
 EU4 save. The launch envelope copies it into the GOG user-data save directory,
 writes `continue_game.json` for that copy (backing up the previous continuation
-file), and appends `--continuelastsave` unless the operator already supplied it.
+file), rechecks the staged save digest and continuation at launch handoff, and
+appends `--continuelastsave` unless the operator already supplied it.
 It restores the continuation file and removes its fresh working copy only after
 verified termination or a pre-launch refusal and a successful continuation
 restore; unexpected continuation edits are preserved and reported as a

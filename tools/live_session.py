@@ -894,12 +894,16 @@ def settings(session: dict, *, cancelled=lambda: False,
             else:
                 if current != continuation["prepared"]:
                     conflict["continuation"] = "scenario continuation changed before launch"
+            try:
+                if sha256_file(Path(continuation["save_path"])) != continuation["save_sha256"]:
+                    conflict["save"] = "scenario staged save differs from its digest"
+            except OSError as error:
+                conflict["save"] = f"scenario staged save is unavailable: {error}"
         if conflict:
             record["conflict"] = {**(record.get("conflict") or {}), **conflict}
-            raise SessionError(
-                "scenario_changed: shared scenario state changed before launch"
-                if "continuation" in conflict else
-                "settings_changed: shared settings changed before launch")
+            if "continuation" in conflict or "save" in conflict:
+                raise SessionError("scenario_changed: shared scenario state changed before launch")
+            raise SessionError("settings_changed: shared settings changed before launch")
         yield session
     finally:
         record = session.get("settings")

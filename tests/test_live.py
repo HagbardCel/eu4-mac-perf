@@ -1185,6 +1185,41 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertTrue(receipt["continuation"]["save_changed"], receipt)
         self.assertTrue(Path(receipt["continuation"]["save_backup"]).is_file())
 
+    def test_launch_handoff_rechecks_staged_save(self):
+        save = support.scratch(self, prefix="pinned-save-").resolve() / "pinned.eu4"
+        with zipfile.ZipFile(save, "w") as archive:
+            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+        digest = sha256_file(save)
+        for name, mutate in (("deleted", lambda path: path.unlink()),
+                             ("rewritten", lambda path: path.write_bytes(b"changed"))):
+            with self.subTest(case=name):
+                root, operator, primary, mocks, prepared = (
+                    self._bounded_fixture(f"scenario-handoff-{name}-"))
+                user = primary.parent
+                (user / "save games").mkdir(parents=True, exist_ok=True)
+                original_continue = b'{"filename": "save games/other.eu4"}\n'
+                (user / "continue_game.json").write_bytes(original_continue)
+                prepared["arguments"] = ["--continuelastsave"]
+                operator.update(gameArguments=["--continuelastsave"],
+                                continueSave={"path": str(save), "sha256": digest})
+                real_prepare = live_session.prepare_continuation
+                def stage(user_data, binding, *, run_dir, state=None):
+                    record = real_prepare(user_data, binding, run_dir=run_dir, state=state)
+                    mutate(Path(record["save_path"]))
+                    return record
+                with (support.patch_live(mocks),
+                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
+                      mock.patch.object(original_process, "prepare", return_value=prepared),
+                      mock.patch.object(live_session, "prepare_continuation", side_effect=stage),
+                      live_session.bounded(operator, root=root / "run") as session):
+                    with self.assertRaisesRegex(live_session.SessionError, "scenario_changed"):
+                        with live_session.settings(session):
+                            self.fail("launch reached after staged save change")
+                self.assertEqual((user / "continue_game.json").read_bytes(), original_continue)
+                self.assertEqual(list((user / "save games").glob("EU4Scenario_*")), [])
+                receipt = json.loads((root / "run/display-restoration.json").read_text())
+                self.assertFalse(receipt["restored"])
+
     def test_direct_launch_receipt_ignores_prepared_scenario(self):
         root = support.scratch(self, prefix="launch-forged-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (

@@ -3291,6 +3291,24 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         admission = json.loads((seen["raw"].parent / "artifact-admission.json").read_text())
         self.assertNotIn("scenario", admission)
 
+    def test_original_capture_retains_sanitized_request(self):
+        fixture = self.fixture(gl_live=False)
+        def forge(directory):
+            path = directory / "request.json"
+            request = json.loads(path.read_text())
+            request["scenario"] = {"arguments": ["--continuelastsave"],
+                                   "save_sha256": "b" * 64}
+            path.write_text(json.dumps(request))
+        forge(fixture.request_dir)
+        seen = {}
+        def runner(_launch, raw, **kwargs):
+            seen["raw"] = Path(raw)
+            return {"cleanup": {"started": False, "terminated": True, "reaped": False}}
+        with self.patched(fixture, runner=runner):
+            capture._acquire(fixture.request_dir, fixture.operator)
+        request = json.loads((seen["raw"] / "request.json").read_text())
+        self.assertNotIn("scenario", request)
+
     def test_capture_retains_effective_scenario_in_request_and_receipt(self):
         fixture = self.fixture(gl_live=True)
         fixture.operator["gameArguments"] = ["--continuelastsave"]

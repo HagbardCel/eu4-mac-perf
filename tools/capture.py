@@ -3076,9 +3076,11 @@ def _acquire(directory: Path, operator: dict) -> dict:
             raise CaptureRequestError(
                 "the bounded session deadline closed before artifact preparation")
         scenario = live_session.scenario_metadata(operator)
-        prepared = {key: value for key, value in prepared.items() if key != "scenario"}
+        sanitized = {key: value for key, value in prepared.items() if key != "scenario"}
         if scenario:
-            prepared["scenario"] = scenario
+            sanitized["scenario"] = scenario
+        prepared_changed = sanitized != prepared
+        prepared = sanitized
         _verify_request(prepared, problems, verify_prepared=False, effective=False)
         if problems:
             raise CaptureRequestError(", ".join(problems))
@@ -3166,7 +3168,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             effective_bytes = live_session.json_bytes(effective)
         else:
             effective = prepared
-            effective_bytes = live_session.json_bytes(effective) if scenario else request
+            effective_bytes = live_session.json_bytes(effective) if prepared_changed else request
         if is_gl_live:
             try:
                 artifacts.verify_snapshot(
