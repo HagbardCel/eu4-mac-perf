@@ -1240,6 +1240,81 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                     self.assertIn("save_conflict", receipt["continuation"])
                     entries[0].unlink()
 
+    def test_continuation_handoff_refuses_non_regular_entries(self):
+        save = support.scratch(self, prefix="pinned-cont-").resolve() / "pinned.eu4"
+        with zipfile.ZipFile(save, "w") as archive:
+            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+        digest = sha256_file(save)
+        for name in ("symlink", "fifo"):
+            with self.subTest(entry=name):
+                root, operator, primary, mocks, prepared = (
+                    self._bounded_fixture(f"scenario-cont-{name}-"))
+                user = primary.parent
+                (user / "save games").mkdir(parents=True, exist_ok=True)
+                continue_path = user / "continue_game.json"
+                continue_path.write_bytes(b'{"filename": "save games/other.eu4"}\n')
+                prepared["arguments"] = ["--continuelastsave"]
+                operator.update(gameArguments=["--continuelastsave"],
+                                continueSave={"path": str(save), "sha256": digest})
+                real_prepare = live_session.prepare_continuation
+                def stage(user_data, binding, *, run_dir, state=None):
+                    record = real_prepare(user_data, binding, run_dir=run_dir, state=state)
+                    path = Path(record["path"])
+                    target = Path(record["backup"]).with_name("continuation-target.json")
+                    target.write_bytes(path.read_bytes())
+                    path.unlink()
+                    if name == "symlink":
+                        path.symlink_to(target)
+                    else:
+                        os.mkfifo(path)
+                    return record
+                with (support.patch_live(mocks),
+                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
+                      mock.patch.object(original_process, "prepare", return_value=prepared),
+                      mock.patch.object(live_session, "prepare_continuation", side_effect=stage),
+                      live_session.bounded(operator, root=root / "run") as session):
+                    with self.assertRaisesRegex(live_session.SessionError, "scenario_changed"):
+                        with live_session.settings(session):
+                            self.fail("launch reached after continuation entry change")
+                self.assertTrue(continue_path.is_symlink() if name == "symlink"
+                                else stat.S_ISFIFO(continue_path.lstat().st_mode))
+                receipt = json.loads((root / "run/display-restoration.json").read_text())
+                self.assertFalse(receipt["restored"])
+                self.assertTrue(receipt["continuation"]["conflict"])
+                self.assertIn("continuation_conflict", receipt["continuation"])
+                continue_path.unlink()
+                entries = list((user / "save games").glob("EU4Scenario_*"))
+                for entry in entries:
+                    entry.unlink()
+
+    def test_cleanup_treats_replaced_staged_save_as_conflict(self):
+        root = support.scratch(self, prefix="scenario-replace-").resolve()
+        user = root / "Europa Universalis IV"
+        (user / "save games").mkdir(parents=True)
+        save = root / "pinned.eu4"
+        with zipfile.ZipFile(save, "w") as archive:
+            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+        digest = sha256_file(save)
+        (user / "continue_game.json").write_bytes(b'{"filename": "save games/other.eu4"}\n')
+        record = live_session.prepare_continuation(
+            user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
+        working = Path(record["save_path"])
+        working.write_bytes(b"game wrote a save")
+        real_read = live_session._read_regular
+        def replace(path, label):
+            data, info = real_read(path, label)
+            if label == "scenario_staged_save":
+                Path(path).unlink()
+                Path(path).write_bytes(b"replacement")
+            return data, info
+        with mock.patch.object(live_session, "_read_regular", side_effect=replace):
+            restored = live_session.restore_continuation(record)
+        self.assertFalse(restored["restored"])
+        self.assertTrue(restored["conflict"])
+        self.assertIn("replaced", restored["save_conflict"])
+        self.assertEqual(working.read_bytes(), b"replacement")
+        working.unlink()
+
     def test_direct_launch_receipt_ignores_prepared_scenario(self):
         root = support.scratch(self, prefix="launch-forged-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -1284,14 +1359,23 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertTrue(restored["save_kept"])
         working.unlink()
 
-        # An unreadable continuation file refuses before creating the working copy.
+        # An unexpected continuation entry refuses before creating the working copy.
         continue_path.unlink()
-        continue_path.mkdir()
-        with self.assertRaisesRegex(live_session.SessionError, "scenario_continuation_unreadable"):
-            live_session.prepare_continuation(
-                user, {"path": str(save), "sha256": digest}, run_dir=root / "unreadable")
-        self.assertEqual(list((user / "save games").glob("EU4Scenario_*")), [])
-        continue_path.rmdir()
+        for name, replace in (
+                ("directory", lambda: continue_path.mkdir()),
+                ("symlink", lambda: continue_path.symlink_to(save)),
+                ("fifo", lambda: os.mkfifo(continue_path))):
+            with self.subTest(entry=name):
+                replace()
+                with self.assertRaisesRegex(live_session.SessionError,
+                                            "scenario_continuation_unsafe"):
+                    live_session.prepare_continuation(
+                        user, {"path": str(save), "sha256": digest}, run_dir=root / name)
+                self.assertEqual(list((user / "save games").glob("EU4Scenario_*")), [])
+                if continue_path.is_dir() and not continue_path.is_symlink():
+                    continue_path.rmdir()
+                else:
+                    continue_path.unlink()
 
         # Uncertain termination leaves both the continuation file and working copy untouched.
         root2, operator, primary, mocks, prepared = self._bounded_fixture("scenario-uncertain-")

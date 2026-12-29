@@ -13,7 +13,6 @@ from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -621,14 +620,7 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
     user_data = Path(user_data)
     continue_path = user_data / "continue_game.json"
     backup = Path(run_dir) / "display" / "continue_game.json.original"
-    if continue_path.is_symlink():
-        raise SessionError(f"scenario_continuation_symlink: {continue_path}")
-    try:
-        original = continue_path.read_bytes()
-    except FileNotFoundError:
-        original = None
-    except OSError as error:
-        raise SessionError(f"scenario_continuation_unreadable: {error}") from error
+    original = _read_continuation(continue_path)
     date, title = _save_metadata(path)
     save_dir = user_data / "save games"
     working = save_dir / f"EU4Scenario_{digest[:16]}_{uuid.uuid4().hex[:8]}.eu4"
@@ -673,30 +665,49 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
     return record
 
 
-def _staged_save_digest(path: Path) -> str:
-    """Hash one regular, non-symlink staged save without following or blocking."""
+def _read_regular(path: Path, label: str) -> tuple[bytes, os.stat_result]:
+    """Read one regular, non-symlink file without following or blocking."""
     try:
         info = path.lstat()
+    except FileNotFoundError:
+        raise
     except OSError as error:
-        raise SessionError(f"scenario_staged_save_unavailable: {error}") from error
+        raise SessionError(f"{label}_unavailable: {error}") from error
     if not stat.S_ISREG(info.st_mode):
-        raise SessionError("scenario_staged_save_unsafe: the staged save is not a regular file")
+        raise SessionError(f"{label}_unsafe: the file is not a regular file")
     try:
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                              | getattr(os, "O_NONBLOCK", 0))
     except OSError as error:
-        raise SessionError(f"scenario_staged_save_unreadable: {error}") from error
+        raise SessionError(f"{label}_unreadable: {error}") from error
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise SessionError("scenario_staged_save_unsafe: the staged save is not a regular file")
-        digest = hashlib.sha256()
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or \
+                (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            raise SessionError(f"{label}_unsafe: the file is not a regular file")
+        data = bytearray()
         while chunk := os.read(descriptor, 1 << 20):
-            digest.update(chunk)
-        return digest.hexdigest()
+            data.extend(chunk)
+        return bytes(data), opened
     except OSError as error:
-        raise SessionError(f"scenario_staged_save_unreadable: {error}") from error
+        raise SessionError(f"{label}_unreadable: {error}") from error
     finally:
         os.close(descriptor)
+
+
+def _read_continuation(path: Path) -> bytes | None:
+    try:
+        return _read_regular(path, "scenario_continuation")[0]
+    except FileNotFoundError:
+        return None
+
+
+def _staged_save_digest(path: Path) -> str:
+    try:
+        data, _ = _read_regular(path, "scenario_staged_save")
+    except FileNotFoundError as error:
+        raise SessionError(f"scenario_staged_save_unavailable: {error}") from error
+    return sha256_bytes(data)
 
 
 def restore_continuation(record: dict) -> dict:
@@ -710,33 +721,38 @@ def restore_continuation(record: dict) -> dict:
             raise SessionError(f"scenario_backup_corrupt: backup digest mismatch for {path}")
     else:
         original = None
-    try:
-        current = path.read_bytes()
-    except FileNotFoundError:
-        current = None
-    except OSError as error:
-        raise SessionError(f"scenario_unreadable: {error}") from error
     base = {"path": str(path), "backup": str(backup),
             "save_path": record["save_path"]}
-    prepared = record.get("prepared")
     result = {"restored": False, "reason": "termination unestablished"}
-    if current == original:
-        result.update(restored=True, reason="already_original")
-    elif current == prepared:
-        try:
-            if original is None:
-                path.unlink(missing_ok=True)
-            else:
-                _atomic_write(path, original, expected=current)
-        except (OSError, SessionError) as error:
-            result.update(reason="restore_unverified", error=str(error))
-        else:
-            actual = path.read_bytes() if path.exists() else None
-            verified = actual == original
-            result.update(restored=verified,
-                          reason="restored" if verified else "restore_unverified")
+    try:
+        current = _read_continuation(path)
+    except SessionError as error:
+        result.update(reason="conflict", conflict=True,
+                      continuation_conflict=str(error))
     else:
-        result.update(reason="conflict", conflict=True)
+        prepared = record.get("prepared")
+        if current == original:
+            result.update(restored=True, reason="already_original")
+        elif current == prepared:
+            try:
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    _atomic_write(path, original, expected=current)
+            except (OSError, SessionError) as error:
+                result.update(reason="restore_unverified", error=str(error))
+            else:
+                try:
+                    actual = _read_continuation(path)
+                except SessionError as error:
+                    result.update(reason="conflict", conflict=True,
+                                  continuation_conflict=str(error))
+                else:
+                    verified = actual == original
+                    result.update(restored=verified,
+                                  reason="restored" if verified else "restore_unverified")
+        else:
+            result.update(reason="conflict", conflict=True)
     working = Path(record["save_path"])
     try:
         info = working.lstat()
@@ -750,24 +766,41 @@ def restore_continuation(record: dict) -> dict:
                           save_conflict="the staged save is not a regular file")
         elif info is not None:
             try:
-                changed = _staged_save_digest(working) != record.get("save_sha256")
+                data, opened = _read_regular(working, "scenario_staged_save")
             except SessionError as error:
                 result.update(restored=False, reason="conflict", conflict=True,
                               save_conflict=str(error))
             else:
-                try:
-                    if changed:
-                        result["save_changed"] = True
-                    if result.get("restored") is True:
+                def same_entry() -> bool:
+                    try:
+                        current_info = working.lstat()
+                    except OSError:
+                        return False
+                    return (stat.S_ISREG(current_info.st_mode)
+                            and (current_info.st_dev, current_info.st_ino)
+                            == (opened.st_dev, opened.st_ino))
+                if not same_entry():
+                    result.update(restored=False, reason="conflict", conflict=True,
+                                  save_conflict="the staged save was replaced during cleanup")
+                else:
+                    try:
+                        changed = sha256_bytes(data) != record.get("save_sha256")
                         if changed:
-                            shutil.copyfile(working, record["save_backup"])
-                            result["save_backup"] = record["save_backup"]
-                        working.unlink()
-                        result["save_removed"] = True
-                    else:
-                        result["save_kept"] = True
-                except OSError as error:
-                    result.update(restored=False, save_error=str(error), save_kept=True)
+                            result["save_changed"] = True
+                        if result.get("restored") is True:
+                            if changed:
+                                _atomic_write(Path(record["save_backup"]), data)
+                                result["save_backup"] = record["save_backup"]
+                            if not same_entry():
+                                result.update(restored=False, reason="conflict", conflict=True,
+                                              save_conflict="the staged save was replaced during cleanup")
+                            else:
+                                working.unlink()
+                                result["save_removed"] = True
+                        else:
+                            result["save_kept"] = True
+                    except OSError as error:
+                        result.update(restored=False, save_error=str(error), save_kept=True)
     return {**base, **result}
 
 
@@ -931,9 +964,9 @@ def settings(session: dict, *, cancelled=lambda: False,
             conflict = {"primary": f"settings_unreadable: {error}"}
         if continuation is not None:
             try:
-                current = Path(continuation["path"]).read_bytes()
-            except OSError as error:
-                conflict["continuation"] = f"scenario_unreadable: {error}"
+                current = _read_continuation(Path(continuation["path"]))
+            except SessionError as error:
+                conflict["continuation"] = str(error)
             else:
                 if current != continuation["prepared"]:
                     conflict["continuation"] = "scenario continuation changed before launch"
