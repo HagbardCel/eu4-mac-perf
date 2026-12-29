@@ -35,6 +35,7 @@ MAX_REGISTERS = 32
 MAX_SELECTORS = 32
 MAX_INVOCATION = 1000000
 MAX_COUNT = 64
+DESTROY_VERTEX_BUFFER_ENTRY = "0x15ebd4c"
 SELECTOR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 REGISTER_NAME = re.compile(r"[a-z][a-z0-9]{0,15}")
 SYMBOL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]{0,255}")
@@ -495,6 +496,17 @@ def _public_summary(report: dict, root: Path, mode: str,
             summary["memory_regions"] = sorted(
                 set(admitted["memory"].get("entry") or {}) |
                 set(admitted["memory"].get("exit") or {}))
+        witness = admitted.get("vertex_buffer_lifetime")
+        if isinstance(witness, dict):
+            before, after = witness.get("before"), witness.get("after")
+            frees = witness.get("free_returns")
+            summary["vertex_buffer_lifetime"] = {
+                "completed_frees": len(frees) if isinstance(frees, list) else None,
+                "backend_live_at_entry": bool(before & 1) if type(before) is int else None,
+                "backend_live_at_exit": bool(after & 1) if type(after) is int else None,
+                "same_backend_owner": (before >> 1 == after >> 1
+                                       if type(before) is int and type(after) is int else None),
+            }
         result["observation"] = summary
     if report["operational"]["ok"] and raw.get("gl_installation"):
         result["gl_installation"] = raw["gl_installation"]
@@ -1433,10 +1445,11 @@ def _admit(observation: dict, request: dict, destination: Path,
                 "image_base", "debuggee_state", "debuggee_exit_status", "status"):
         if key in chosen and chosen[key] != observation.get(key):
             raise TraceError(f"the selected invocation contradicts the enclosing {key}")
+    observation.pop("vertex_buffer_lifetime", None)
     for key in ("function", "module", "dispatch", "invocation", "returned",
                 "caller", "return_address", "return_pc", "thread_id",
                 "return_thread_id", "entry_rsp", "exit_rsp", "registers",
-                "memory", "loaded_libraries", "window_observation",
+                "memory", "vertex_buffer_lifetime", "loaded_libraries", "window_observation",
                 "window_observation_exit",
                 "thread_name", "step_out_error", "return_matched", "stack_matched"):
         if key in chosen:

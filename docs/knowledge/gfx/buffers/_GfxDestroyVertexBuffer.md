@@ -32,3 +32,27 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
 - `static-verified`: 18 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `indirect` at instruction `0x00000000015ebd6a`. Non-logging calls, in first-seen order: `indirect`, `/usr/lib/libc++.1.dylib::operator.delete`.
 - `inferred`: glDeleteBuffers on the name at header+8, deletes the header, and decrements nGLVBCount.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+
+## Live lifetime comparison
+
+The `vertex-buffer-release` effect requires two observations from the same
+non-null invocation:
+
+- The system allocator returns from exactly one `free` of the entry header
+  pointer, on the traced thread. The observer matches the allocator return
+  address and stack pointer within the enclosing function invocation.
+- The buffer identity in the entry header is live before the call and retired
+  after it in the same backend owner. O and G sample `glIsBuffer` in the same
+  current GL context. M checks the adapter registration and the actual Metal
+  resource slot, including its liveness flag. Metal slot zero is a valid
+  identity. The comparison preserves stride/count and compares the GL name
+  for O/G. Cross-Metal pairs exclude the backend-local identity word.
+
+`eu4_trace` takes these samples automatically at this entry. Trace the
+reconstructed site `destroy_vertex_buffer` in G and the exported
+`eu4_metal_live_destroy_vertex_buffer` in M. The comparison needs fresh
+acquisitions from all applicable roles. Earlier header-only observations
+remain useful for dispatch and entry ABI research. Missing exit memory or a
+change in header bytes cannot establish a free. Backend retirement means the
+buffer leaves the backend's live resource table or GL namespace. It makes no
+claim about when in-flight GPU work releases its references.

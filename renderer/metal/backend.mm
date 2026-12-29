@@ -4872,6 +4872,13 @@ bool metal_target_drawable(Eu4MetalResources *resources, uint32_t target_index) 
     return resources->target_descriptors[target_index].drawable;
 }
 
+int metal_buffer_liveness(const Eu4MetalResources *resources, uint32_t index) {
+    if (resources == nullptr || index >= resources->buffers.size() ||
+        index >= resources->buffer_alive.size()) return -1;
+    const bool present = resources->buffers[index] != nil;
+    return present == (resources->buffer_alive[index] != 0) ? int(present) : -1;
+}
+
 
 extern "C" id<MTLTexture> metal_texture(Eu4MetalResources *resources,
                                         uint32_t texture_index) {

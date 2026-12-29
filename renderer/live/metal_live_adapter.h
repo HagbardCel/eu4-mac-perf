@@ -156,6 +156,10 @@ Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,
                                         size_t reason_size);
 uint32_t eu4_live_metal_lookup_buffer(const Eu4LiveMetalAdapter *adapter,
                                       const void *engine_ptr);
+// Debugger sample: adapter identity with its low bit set when the buffer is live.
+// Zero means the registry and backend cannot establish the state of this slot.
+uint64_t eu4_live_metal_buffer_liveness(const Eu4LiveMetalAdapter *adapter,
+                                      const void *engine_ptr, uint32_t index);
 /* Bind one registered index-buffer header as the current element-array source.
  * Canonical index 0 is a valid buffer identity. */
 Eu4Status eu4_live_metal_bind_index_buffer(Eu4LiveMetalAdapter *adapter,

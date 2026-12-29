@@ -2468,8 +2468,11 @@ class NativeObserverTests(unittest.TestCase):
         def mk_thread(tid, reason, bp_id, rsp):
             reg = ns(IsValid=lambda: rsp is not None, GetValueAsUnsigned=lambda: rsp)
             frame = ns(FindRegister=lambda n: reg if n == "rsp" else ns(IsValid=lambda: False))
-            return ns(GetThreadID=lambda: tid, GetStopReason=lambda: reason,
-                      GetStopReasonDataCount=lambda: 1, GetStopReasonDataAtIndex=lambda _: bp_id,
+            breakpoint_ids = bp_id if isinstance(bp_id, tuple) else (bp_id,)
+            stop_data = tuple(value for identity in breakpoint_ids for value in (identity, 1))
+            return ns(IsValid=lambda: True, GetThreadID=lambda: tid, GetStopReason=lambda: reason,
+                      GetStopReasonDataCount=lambda: len(stop_data),
+                      GetStopReasonDataAtIndex=stop_data.__getitem__,
                       GetStopDescription=lambda _: "EXC_BAD_ACCESS",
                       GetSelectedFrame=lambda: frame)
 
@@ -2507,7 +2510,8 @@ class NativeObserverTests(unittest.TestCase):
         entry_t = mk_thread(10, 6, 7, 0x2000)
         (out_t, err), bp, ret_bp, deleted, created, conts = run_case([
             (4, True, 0, [entry_t]), (4, False, 1, [mk_thread(11, 6, 99, 0x2008)]),
-            (4, False, 1, [mk_thread(10, 6, 99, 0x1FF0)]), (4, False, 1, [mk_thread(10, 6, 99, 0x2008)]),
+            (4, False, 1, [mk_thread(10, 6, 99, 0x1FF0)]),
+            (4, False, 1, [mk_thread(10, 6, (101, 99), 0x2008)]),
         ], entry_t)
         self.assertEqual((err, out_t.GetThreadID(), ret_bp.tid, deleted, created, bp.enabled, conts),
                          (None, 10, 10, [99], [0x10100], True, 3))
@@ -4758,7 +4762,95 @@ class CreateStateContractTests(unittest.TestCase):
                     "incomplete")
 
 
+class DestroyVertexBufferContractTests(unittest.TestCase):
+    FREE_RETURN = {"header": 0x5000, "pc": 0x100000300, "rsp": 0x8000, "thread": 7}
+
+    @staticmethod
+    def _state(mode, candidate):
+        header = struct.pack("<III", 1, 36000, 0 if mode == "metal-live" else 7)
+        return make_live_state(
+            "_GfxDestroyVertexBuffer", fc.DESTROY_VERTEX_BUFFER_ENTRY,
+            caller_rva=0x14d443b, mode=mode, candidate=candidate,
+            registers={"entry": {"rdi": 0x5000}, "exit": {}},
+            memory={"entry": {"header": memory_region(0x5000, header)},
+                    "exit": {"header": memory_region(0x5000, bytes(12))}},
+            observation_extra={"thread_id": 7, "exit_rsp": 0x8100, "vertex_buffer_lifetime": {
+                "header_address": 0x5000, "header": header.hex(),
+                "free_returns": [DestroyVertexBufferContractTests.FREE_RETURN.copy()],
+                "before": 0x7001, "after": 0x7000}})
+
+    def test_free_and_retirement_require_independent_direct_evidence(self):
+        original = self._state("gl", False)
+        for change, expected, finding in (
+            (None, "incomplete", "direct vertex-buffer lifetime"),
+            ({"free_returns": None}, "incomplete", "allocator free"),
+            ({"free_returns": []}, "divergent", "free of the input header"),
+            ({"free_returns": [self.FREE_RETURN] * 2}, "divergent", "free of the input header"),
+            ({"free_returns": [dict(self.FREE_RETURN, header=0x6000)]},
+             "incomplete", "does not match the header"),
+            ({"free_returns": [dict(self.FREE_RETURN, thread=8)]},
+             "incomplete", "does not match the header"),
+            ({"header_address": 0x6000}, "incomplete", "identity is not RDI"),
+            ({"after": None}, "incomplete", "slot liveness"),
+            ({"after": 0x8000}, "incomplete", "one context"),
+            ({"after": 0x7001}, "divergent", "remained live"),
+            ({"before": 0x7000}, "incomparable", "not live at entry"),
+        ):
+            for mode in ("gl-live", "metal-live"):
+                with self.subTest(change=change, mode=mode):
+                    candidate = self._state(mode, True)
+                    observation = candidate["observation"]
+                    if change is None:
+                        del observation["vertex_buffer_lifetime"]
+                        observation["memory"]["exit"]["header"]["bytes"] = None
+                    else:
+                        observation["vertex_buffer_lifetime"].update(change)
+                    result = fc.compare_live(fc.DESTROY_VERTEX_BUFFER_ENTRY, original, candidate)
+                    self.assertEqual(result["disposition"], expected)
+                    self.assertIn(finding, " ".join(result["findings"]))
+                    if expected == "divergent":
+                        self.assertEqual(result["failed_effects"], ["vertex-buffer-release"])
+
+    def test_settlement_rechecks_previously_credited_release(self):
+        root = support.scratch(self).resolve()
+        reviewed_sha = trace.sha256_file(Path(fc.__file__))
+        revision = "a" * 40
+        states = {}
+        items = []
+        for mode, candidate in (("gl", False), ("gl-live", True)):
+            item = {"entry": fc.DESTROY_VERTEX_BUFFER_ENTRY, "mode": mode,
+                    "acquisition": mode, "invocation": 1, "library_sha256": "b" * 64,
+                    "request_sha256": "c" * 64, "observation_sha256": "d" * 64}
+            state = self._state(mode, candidate)
+            state["record"] = item
+            state["request"]["library"] = {"sha256": item["library_sha256"]}
+            state["source"] = {"build_current": True}
+            states[mode] = state
+            items.append(item)
+        plan = {"workspace": str(root), "revision": revision, "reviewedContract": reviewed_sha,
+                "libraries": {"gl-live": "gl"}, "records": [
+                    {"id": "release", "reviewed": True, "revision": revision,
+                     "contract": reviewed_sha, "observations": items,
+                     "effects": ["vertex-buffer-release"]}]}
+        with (mock.patch.object(fc.artifacts, "source", return_value={"head": revision}),
+              mock.patch.object(fc.artifacts, "_git_observation", return_value=""),
+              mock.patch.object(fc, "_library_state", return_value=("b" * 64, None)),
+              mock.patch.object(trace, "admit_acquisition",
+                                side_effect=lambda mode, **_: states[mode])):
+            self.assertEqual(fc.progress_proof(plan), ["release"])
+            witness = states["gl-live"]["observation"].pop("vertex_buffer_lifetime")
+            rejected = {}
+            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertIn("direct vertex-buffer lifetime", rejected["release"])
+            witness["after"] = witness["before"]
+            states["gl-live"]["observation"]["vertex_buffer_lifetime"] = witness
+            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertIn("remained live", rejected["release"])
+
+
 LIVE_CONTRACT_INVENTORY = {
+    fc.DESTROY_VERTEX_BUFFER_ENTRY: ("_GfxDestroyVertexBuffer",
+                                     ("vertex-buffer-release",), None),
     fc.DEPTH_STATE_ENTRY: ("_GfxCreateDepthStencilState",
                            ("depth-state-create-abi",), None),
     fc.BLEND_STATE_ENTRY: ("_GfxCreateBlendState",
@@ -4814,6 +4906,7 @@ def _state_fixture(entry):
         return lambda mode, candidate: CreateStateContractTests._state(
             entry, mode, candidate=candidate)
     table = {
+        fc.DESTROY_VERTEX_BUFFER_ENTRY: DestroyVertexBufferContractTests._state,
         fc.SET_DEPTH_STATE_ENTRY: SetDepthStateContractTests._state,
         fc.SET_BLEND_STATE_ENTRY: SetBlendStateContractTests._state,
         fc.SET_RASTERIZER_STATE_ENTRY: SetRasterizerStateContractTests._state,
@@ -4853,6 +4946,8 @@ def _expected_excluded(entry, left_mode, right_mode):
     if entry == fc.SET_RASTERIZER_STATE_ENTRY:
         return [hex(offset) for offset in fc.SET_RASTERIZER_STATE_PADDING]
     metal = "metal-live" in (left_mode, right_mode)
+    if metal and entry == fc.DESTROY_VERTEX_BUFFER_ENTRY:
+        return [hex(i) for i in range(8, 12)]
     if entry in (fc.INITIALIZE_TEXTURE_ENTRY, fc.CREATE_INDEX_BUFFER_ENTRY,
                  fc.UPDATE_TEXTURE_ENTRY, fc.SET_INDEX_BUFFER_ENTRY,
                  fc.RESOLVE_ENTRY):

@@ -26,6 +26,7 @@ from pathlib import Path
 
 from tools import candidate as artifacts
 from tools.evidence import EvidenceError, admit_output, admitted_output_file, sha256_bytes
+from tools.trace import DESTROY_VERTEX_BUFFER_ENTRY
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -1745,6 +1746,56 @@ UPDATE_VERTEX_BUFFER_COMPARE = (
     "master_preserved", "buffer_preserved", "inputs_preserved")
 
 
+DESTROY_VERTEX_BUFFER_FUNCTION = "_GfxDestroyVertexBuffer"
+DESTROY_VERTEX_BUFFER_EFFECTS = ("vertex-buffer-release",)
+
+
+def native_destroy_vertex_buffer(invocation: Invocation) -> dict:
+    witness = invocation.observation.get("vertex_buffer_lifetime")
+    if not isinstance(witness, dict):
+        raise ObservationError("direct vertex-buffer lifetime observations are missing")
+    header = _payload(witness, "header")
+    if len(header) != 12:
+        raise ObservationError("the vertex buffer header has the wrong extent")
+    header_arg = invocation.reg("rdi", nonzero=True)
+    require_address(integer(witness.get("header_address")), header_arg,
+                    "the vertex buffer header identity is not RDI")
+    frees = witness.get("free_returns")
+    if not isinstance(frees, list) or len(frees) > 2:
+        raise ObservationError("the matching allocator free could not be observed")
+    for event in frees:
+        if (not isinstance(event, dict) or integer(event.get("header")) != header_arg
+                or integer(event.get("thread")) != invocation.observation.get("thread_id")
+                or not integer(event.get("pc"))
+                or not 0 < integer(event.get("rsp")) <= integer(invocation.observation.get("exit_rsp"))):
+            raise ObservationError("the allocator return does not match the header and invocation")
+    before, after = witness.get("before"), witness.get("after")
+    if (type(before) is not int or type(after) is not int
+            or not 1 < before < 2**64 or not 1 < after < 2**64
+            or before >> 1 != after >> 1):
+        raise ObservationError("backend slot liveness was not observed on both sides in one context")
+    return {"header": header, "frees": len(frees), "was_live": bool(before & 1),
+            "still_live": bool(after & 1)}
+
+
+def evaluate_destroy_vertex_buffer(original: dict, replacement: dict) -> dict:
+    findings = []
+    for label, state in (("reference", original), ("candidate", replacement)):
+        if not state["was_live"]:
+            return _disposition([f"the {label} buffer was not live at entry"], "incomparable")
+        if state["frees"] != 1:
+            findings.append(f"the {label} did not complete exactly one free of the input header")
+        if state["still_live"]:
+            findings.append(f"the {label} backend buffer remained live")
+        if findings and state["mode"] == "gl":
+            return _disposition(findings, "unsupported")
+    excluded = (8, 9, 10, 11) if "metal-live" in (original["mode"], replacement["mode"]) else ()
+    if consequential_bytes(original["header"], excluded) != consequential_bytes(
+            replacement["header"], excluded):
+        findings.append("the entry vertex buffer headers differ")
+    return _comparison_result(findings, excluded=excluded, effects=DESTROY_VERTEX_BUFFER_EFFECTS)
+
+
 def native_update_vertex_buffer(invocation: Invocation) -> dict:
     """Normalize one admitted `_GfxUpdateVertexBuffer` state transition."""
     for name in ("rdi", "rsi", "rdx", "rcx", "r8", "r9"):
@@ -2766,6 +2817,9 @@ SAMPLER_BINDING_INPUT = InputField(
 # --- Contract registry -------------------------------------------------------
 
 LIVE_CONTRACTS = {
+    DESTROY_VERTEX_BUFFER_ENTRY: LiveContract(
+        DESTROY_VERTEX_BUFFER_FUNCTION, DESTROY_VERTEX_BUFFER_EFFECTS,
+        native_destroy_vertex_buffer, evaluate=evaluate_destroy_vertex_buffer),
     DEPTH_STATE_ENTRY: LiveContract(
         DEPTH_STATE_FUNCTION, ("depth-state-create-abi",),
         partial(native_create_state, descriptor_size=DEPTH_DESCRIPTOR_SIZE,
@@ -3457,6 +3511,16 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
             if admitted is None:
                 note(rid, "observation identity or acquisition no longer admitted")
                 continue
+            if items[0]["entry"] == DESTROY_VERTEX_BUFFER_ENTRY:
+                # Older candidate comparators inferred a free from arbitrary
+                # header bytes. Re-evaluate the retained lifetimes here.
+                if record.get("inputs", [])[2:] == [item["invocation"] for item in items]:
+                    admitted = [dict(state, allow_invocation_shift=True) for state in admitted]
+                lifetime = compare_live(DESTROY_VERTEX_BUFFER_ENTRY, *admitted)
+                if (lifetime["disposition"] != "exact"
+                        or record["effects"] != list(DESTROY_VERTEX_BUFFER_EFFECTS)):
+                    note(rid, "; ".join(lifetime["findings"]) or "vertex-buffer release effects differ")
+                    continue
             def _obs_problem() -> str | None:
                 for got, item in zip(admitted, items):
                     mode = item["mode"]
