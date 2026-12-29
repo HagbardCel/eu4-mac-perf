@@ -866,7 +866,8 @@ async function invoke(ctx, config, definition, args, exec) {
       }
     }
     if (!terminated) fail(classification.failure, classification.settlement, classification)
-    throw new ToolError(`operational failure in ${definition.name}: ${classification.failure}`, true)
+    const record = classification.settlement?.display_preflight ? ` Launch record: ${session.launchRecord}` : ''
+    throw new ToolError(`operational failure in ${definition.name}: ${classification.failure}${record}`, true)
   }
   if (classification.kind === 'request' && !definition.live)
     throw new ToolError(classification.message)

@@ -622,6 +622,8 @@ class TraceRequestTests(unittest.TestCase):
         return root, exe, operator, target, primary, display, mocks
 
     def test_the_envelope_refuses_before_any_launch(self):
+        find_display = trace.live_session.find_display
+
         def expect(name, prepare, message):
             root, _exe, operator, target, primary, display, mocks = (
                 self.envelope())
@@ -631,6 +633,7 @@ class TraceRequestTests(unittest.TestCase):
             lease = mocks.lease.acquire.return_value
             prepare(mocks, display, lease)
             with (support.patch_live(mocks),
+                  mock.patch.object(trace.live_session, "_identifier", return_value=None),
                   mock.patch.object(trace.original_process, "TARGET", target),
                   mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", primary),
                   mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
@@ -640,12 +643,17 @@ class TraceRequestTests(unittest.TestCase):
                 with self.subTest(case=name):
                     refused = self.observe(operator)
                     assert_settled_refusal(self, refused, message)
+                    if name == "no qualified display":
+                        observation, = refused["operational"]["display_preflight"]
+                        self.assertEqual((observation["reason"], observation["retry"]),
+                                         ("display_unavailable", "ineligible"))
+            self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
         def no_display(_mocks, display, _lease):
-            display.find_display.return_value = None
+            display.find_display.side_effect = find_display
 
-        expect("no qualified display", no_display, "background display")
+        expect("no qualified display", no_display, "display_unavailable")
         expect("lease occupied", lambda mocks, _display, _lease:
                mocks.lease.acquire.configure_mock(
                    side_effect=trace.live_session.SessionError("lease occupied")), "lease occupied")

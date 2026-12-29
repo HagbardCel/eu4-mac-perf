@@ -3183,7 +3183,14 @@ class CaptureRoleRoutingTests(unittest.TestCase):
 
     def test_gl_live_capture_binds_observer_and_candidate_separately(self):
         fixture = self.fixture(gl_live=True)
-        result, seen = self.run_acquire(fixture)
+        display = fixture.mocks.display.find_display
+        record = display.return_value
+        inactive = dict(record, valid=False)
+        display.side_effect = live_session.find_display
+        outputs = [mock.Mock(returncode=0, stdout=json.dumps(sample)) for sample in (inactive, record)]
+        with (mock.patch.object(live_session, "_identifier", return_value=record["display_id"]),
+              mock.patch.object(live_session, "_run", side_effect=outputs)):
+            result, seen = self.run_acquire(fixture)
         raw, effective = seen["raw"], seen["effective"]
         snapshot = raw.parent / "artifacts/libeu4-gl-live.dylib"
         self.assertEqual((seen["library"], seen["candidate"]),
@@ -3202,7 +3209,9 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                          (fixture.request_dir / "request.json").read_bytes())
         self.assertEqual(result["submitted_request"],
                          str(raw.parent / "submitted-request.json"))
-        self.assertTrue((raw / "display-restoration.json").is_file())
+        self.assertIn("recovered on its only retry (display_inactive)", result["notice"])
+        receipt = json.loads((raw / "display-restoration.json").read_text())
+        self.assertEqual([attempt["observed"]["valid"] for attempt in receipt["display_preflight"]], [False, True])
         (raw / "native").mkdir()
         (raw / "artifact-admission.json").write_text(json.dumps({
             "source": {"head": "UNRELATED", "build_association": "verified"}}))

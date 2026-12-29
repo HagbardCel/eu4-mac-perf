@@ -690,6 +690,7 @@ export function createSession(ctx, config, scientific = []) {
     owns,
     open: admitted,
     failOperational,
+    launchRecord: recordPath,
     signal: execSignal => {
       const signals = [stopController.signal]
       if (round) signals.push(round.stop.signal)
