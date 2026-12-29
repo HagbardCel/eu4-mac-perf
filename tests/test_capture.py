@@ -2874,9 +2874,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     }
                     with mock.patch.object(fc.artifacts, "build_current",
                                            return_value=True):
-                        self.assertTrue(fc._gpu_progress_admissible(record, plan),
-                                        (label, item["pair"]))
-                        self.assertIsNone(fc._gpu_progress_rejection(record, plan))
+                        self.assertIsNone(fc._gpu_progress_rejection(record, plan),
+                                          (label, item["pair"]))
                 if label == "clear":
                     contract_sha = fc.sha256_bytes(Path(fc.__file__).read_bytes())
                     gm_rec = {
@@ -2917,7 +2916,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 "with mock.patch.object(capture, 'TARGET_PATH', Path(data['target'])), "
                 "mock.patch.object(original_process, 'TARGET', Path(data['target'])), "
                 "mock.patch.object(fc.artifacts, 'build_current', return_value=True):\n"
-                "    print('1' if fc._gpu_progress_admissible(data['record'], data['plan']) else '0')\n")
+                "    print('1' if fc._gpu_progress_rejection(data['record'], data['plan']) is None else '0')\n")
             node_source = fixture.scratch / "progression.mjs"
             node_source.write_text(
                 "import { readFileSync } from 'node:fs'\n"

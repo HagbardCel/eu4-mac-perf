@@ -266,9 +266,12 @@ must pass `--offline` explicitly; `--offline` is mutually exclusive with every
 `--live-*` flag (including default-valued `--live-timeout 120` and
 `--live-capture-mode gl`), and bare launches omitting both are refused before
 admission, locks, or prerequisite checks. In `--offline` mode, `eu4_trace` and
-`eu4_capture` are omitted from the mounted and recognized scientific tool sets
-and the session injects an explicit offline-only notice (static research,
-implementation, and offline diagnostics only; no live correspondence).
+`eu4_capture` are omitted from the mounted and recognized scientific tool sets,
+the session injects an explicit offline-only notice (static research,
+implementation, and offline diagnostics only; no live correspondence), and
+`update_goal(complete)` is refused because an offline-only session cannot
+establish live migration completion; expiry, checkpoints and genuine blockers
+remain available.
 
 Direct captures and function traces set `SDL_AUDIODRIVER=dummy` in the
 EU4 process environment. This uses the audio backend bundled with the pinned
@@ -313,13 +316,21 @@ or resume, automate the browser or add a supervisor.
    by `controls` in the active launch record); never delete retained evidence
    under `$EU4_EVIDENCE_ROOT/research/`.
    When a harness update changes the reviewed comparator revision or contract
-   SHA (invalidating proof applicability for a settled or active investigation
-   such as `_GfxInitializeTexture`), resume that investigation on the next
-   window without restarting it, discarding retained acquisitions, or reseeding
-   the candidate: re-evaluate retained authentic acquisitions with the updated
-   reviewed comparator wherever their binary identities and provenance remain
-   applicable, repeat live acquisitions only where necessary, and reconcile
-   `docs/status.md` with the recovered native scientific state.
+   SHA, distinguish an unfinished active investigation from historical
+   correspondence. Resume a genuinely unfinished active investigation on the
+   next window without restarting it, discarding retained acquisitions, or
+   reseeding the candidate: re-evaluate retained authentic acquisitions with
+   the updated reviewed comparator wherever their binary identities and
+   provenance remain applicable, repeat live acquisitions only where
+   necessary, and reconcile `docs/status.md` with the recovered native
+   scientific state. Revalidate a completed settlement's historical
+   correspondence only when that correspondence is scientifically consequential
+   (for example a pending obligation or a continuing claim); re-evaluate
+   retained observations with the updated comparator and repeat live
+   acquisitions only where necessary. When a historical settlement has merely
+   lost current proof applicability, continue freely with the next material G
+   gap instead of reopening the old settlement; record any genuine unresolved
+   obligation in its dossier and `docs/status.md`.
 3. Launch on the settled head (or its reconciled descendant) with a newly
    authorized window. A fresh DSH session is required because the owner guard
    rejects prior user messages. Native history remains available for inspection.
@@ -799,10 +810,16 @@ reports `invalid_provenance`). The sandbox prepends the operator-controlled Pyth
 
 Use `eu4_progress` `{"action":"status"}` to inspect a compact, bounded view of
 the active investigation (count plus recent results), latest settlement
-(`correspondence`: `"og"` or `"ogm"`, `applicable`, bounded `invalidated` and
-granular `rejection_reasons`), and deferred summary (`deferred_count` plus up
-to 5 recent entries) read-only with no mutation or proof-worker invocation.
-Underlying scientific state remains lossless.
+(`correspondence`: `"og"` or `"ogm"`, tri-state `applicable`, bounded
+`invalidated` and granular `rejection_reasons`), and deferred summary
+(`deferred_count` plus up to 5 recent entries) read-only with no mutation or
+proof-worker invocation. `applicable: true` means current applicability was
+established by reconciliation, `false` means it was checked and rejected, and
+`null` means it is not yet established for the current state (for example after
+a mutation, pending background job, or while another investigation prevents
+reconciliation). Historical rejection reasons remain visible. Dependencies,
+effect lists, descriptive strings and dossier references are bounded with
+explicit omitted counts; underlying scientific state remains lossless.
 
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `effects`, and `scope` with `entry`, `caller` and `invocations` keyed by
@@ -867,7 +884,11 @@ and GPU proofs) **without resurrecting the settlement onto `active`**. You may
 `defer` or `open` new G-first investigations without re-running proofs on the
 stale settlement. Carry genuinely outstanding material obligations (such as
 pending Metal verification or consequential revalidation) in dossiers and
-`docs/status.md` before replacing the single settlement slot. `update_goal(complete)`
+`docs/status.md` before replacing the single settlement slot. A successful root
+settlement that replaces the previous slot reports its compact summary under
+`replaced_settlement` (correspondence, scope, effects, dossier and outstanding
+applicability concerns) and instructs preserving unresolved obligations in the
+existing documentation workflow. `update_goal(complete)`
 continues refusing completion when the latest settlement is `og`-only,
 invalidated, or un-reconciled (and a valid latest settlement alone never proves
 mission-wide completion; cumulative and end-to-end live evidence are required).

@@ -3403,10 +3403,6 @@ def _gpu_progress_rejection(
     return None
 
 
-def _gpu_progress_admissible(record: dict, plan: dict) -> bool:
-    return _gpu_progress_rejection(record, plan) is None
-
-
 def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[str]:
     from tools import trace
 

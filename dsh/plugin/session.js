@@ -300,6 +300,12 @@ export function createSession(ctx, config, scientific = []) {
     && owns(agent) && admittedTurn === turn && nativeWrapup(messages)
   const activeJobs = () => ctx.get('jobs').list(owner.session.id)
     .filter(job => job.finishedAt === undefined)
+  const settlementApplicability = () => {
+    const settlement = science?.settlement?.()
+    if (!settlement || !proofCheck || activeJobs().length > 0 ||
+        checkedSettlementKey === null || checkedSettlementKey !== settlementKey()) return null
+    return !settlement.invalidated?.length
+  }
 
   ctx.effect(() => {
     const runtime = ctx.get('subprocess')
@@ -636,6 +642,8 @@ export function createSession(ctx, config, scientific = []) {
     const args = exec.arguments ?? {}
     const name = exec.name
     if (name === 'update_goal' && args.action === 'complete') {
+      if (config.liveAvailable === false)
+        return 'This offline-only session cannot establish live migration completion; live EU4 execution is unavailable.'
       const settled = science?.settlement?.()
       if (science?.current())
         return 'Settle the active scientific investigation before requesting goal completion.'
@@ -693,6 +701,7 @@ export function createSession(ctx, config, scientific = []) {
     modifiedPaths,
     trackLive,
     science,
+    settlementApplicability,
     setProofCheck: fn => { proofCheck = fn },
   }
 

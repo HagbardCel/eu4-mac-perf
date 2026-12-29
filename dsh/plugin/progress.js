@@ -37,22 +37,93 @@ const normHex = value => {
     return '0x' + BigInt(value.trim()).toString(16)
   return null
 }
+// Compact status bounds are serialized byte limits, keeping even a maximally
+// populated projection within the 6 KiB response budget without touching the
+// stored state.
+const statusLimit = { id: 40, scope: 24, pair: 24, kind: 24, effect: 36,
+  dossier: 64, reason: 72, question: 96 }
+const clipText = (value, limit) => {
+  if (typeof value !== 'string') return value
+  const encoded = JSON.stringify(value)
+  if (Buffer.byteLength(encoded, 'utf8') <= limit) return value
+  let text = '', bytes = 5
+  for (const char of value) {
+    const size = Buffer.byteLength(JSON.stringify(char), 'utf8') - 2
+    if (bytes + size > limit) break
+    text += char; bytes += size
+  }
+  return text + '…'
+}
+const boundedStrings = (items, maximum, limit) => {
+  const values = Array.isArray(items) ? items.filter(item => typeof item === 'string') : []
+  return { shown: values.slice(0, maximum).map(item => clipText(item, limit)),
+    omitted: Math.max(0, values.length - maximum) }
+}
+const boundedConcerns = s => {
+  const invalidated = boundedStrings(s.invalidated, 3, statusLimit.reason)
+  const reasons = boundedStrings(s.rejection_reasons, 3, statusLimit.reason)
+  return {
+    ...(invalidated.shown.length ? { invalidated: invalidated.shown } : {}),
+    ...(invalidated.omitted ? { invalidated_omitted: invalidated.omitted } : {}),
+    ...(reasons.shown.length ? { rejection_reasons: reasons.shown } : {}),
+    ...(reasons.omitted ? { rejection_reasons_omitted: reasons.omitted } : {}),
+  }
+}
+const statusCounts = counts => {
+  const entries = roles.flatMap(role =>
+    Number.isSafeInteger(counts?.[role]) ? [[role, counts[role]]] : [])
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+const statusScope = (scope, counts = false) => scope ? {
+  entry: clipText(scope.entry, statusLimit.scope),
+  caller: clipText(scope.caller, statusLimit.scope),
+  ...(counts && statusCounts(scope.invocations) ? { invocations: statusCounts(scope.invocations) } : {}),
+  ...(counts && statusCounts(scope.effect_occurrences)
+    ? { effect_occurrences: statusCounts(scope.effect_occurrences) } : {}),
+} : undefined
 const statusActive = q => q ? (() => {
   const rows = q.results.filter(r => !r.stale)
-  return { id: q.id, question: q.question.length > 160 ? q.question.slice(0, 159) + '…' : q.question,
-    scope: q.scope, stage: q.stage, effects: q.effects,
-    ...(q.dependencies?.length ? { dependencies: q.dependencies.map(d => ({ id: d.id, scope: { entry: d.scope?.entry, caller: d.scope?.caller }, effects: d.effects })) } : {}),
-    result_count: rows.length, results: rows.slice(-6).map(({ id, pair, reviewed, disposition, effects, control, resolved }) =>
-      ({ id, pair, reviewed, disposition, effects, ...(control ? { control: true } : {}), ...(resolved ? { resolved: true } : {}) })) }
+  const shownRows = rows.slice(-6)
+  const effects = boundedStrings(q.effects, 4, statusLimit.effect)
+  const dependencies = Array.isArray(q.dependencies) ? q.dependencies : []
+  const shownDependencies = dependencies.slice(0, 3).map(d => {
+    const depEffects = boundedStrings(d.effects, 2, statusLimit.effect)
+    return { id: clipText(d.id, statusLimit.id), scope: statusScope(d.scope),
+      effects: depEffects.shown,
+      ...(depEffects.omitted ? { effects_omitted: depEffects.omitted } : {}) }
+  })
+  return { id: clipText(q.id, statusLimit.id),
+    question: clipText(q.question, statusLimit.question),
+    scope: statusScope(q.scope, true), stage: clipText(q.stage, statusLimit.kind),
+    effects: effects.shown,
+    ...(effects.omitted ? { effects_omitted: effects.omitted } : {}),
+    ...(shownDependencies.length ? { dependencies: shownDependencies } : {}),
+    ...(dependencies.length > shownDependencies.length
+      ? { dependencies_omitted: dependencies.length - shownDependencies.length } : {}),
+    result_count: rows.length,
+    ...(rows.length > shownRows.length ? { results_omitted: rows.length - shownRows.length } : {}),
+    results: shownRows.map(r => {
+      const resultEffects = boundedStrings(r.effects, 2, statusLimit.effect)
+      return { id: clipText(r.id, statusLimit.id), pair: clipText(r.pair, statusLimit.pair),
+        reviewed: clipText(r.reviewed, statusLimit.kind),
+        disposition: clipText(r.disposition, statusLimit.kind),
+        effects: resultEffects.shown,
+        ...(resultEffects.omitted ? { effects_omitted: resultEffects.omitted } : {}),
+        ...(r.control ? { control: true } : {}), ...(r.resolved ? { resolved: true } : {}) }
+    }) }
 })() : null
-const statusSettlement = s => s ? {
-  id: s.id, correspondence: s.correspondence ?? 'ogm',
-  ...(s.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}),
-  applicable: !s.invalidated?.length,
-  ...(s.invalidated?.length ? { invalidated: s.invalidated.slice(0, 8),
-    ...(s.rejection_reasons?.length ? { rejection_reasons: s.rejection_reasons.slice(0, 8) } : {}) } : {}),
-  dossier: s.dossier, scope: s.scope, effects: s.effects, result_count: s.results.filter(r => !r.stale).length,
-} : null
+const statusSettlement = (s, applicable = null) => s ? (() => {
+  const effects = boundedStrings(s.effects, 4, statusLimit.effect)
+  return { id: clipText(s.id, statusLimit.id),
+    correspondence: clipText(s.correspondence ?? 'ogm', statusLimit.kind),
+    ...(s.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}),
+    applicable,
+    ...boundedConcerns(s),
+    dossier: clipText(s.dossier, statusLimit.dossier),
+    scope: statusScope(s.scope, true), effects: effects.shown,
+    ...(effects.omitted ? { effects_omitted: effects.omitted } : {}),
+    result_count: s.results.filter(r => !r.stale).length }
+})() : null
 
 const brief = (q, proof) => q ? { id: q.id, question: q.question, scope: q.scope, stage: q.stage,
   effects: q.effects, ...(q.dependencies?.length ? { dependencies: q.dependencies } : {}),
@@ -128,14 +199,22 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
       if (reconcileSettlement(next, proof)) publish(next)
       return active(state)
     },
-    progress(args, proof = () => false) {
+    progress(args, proof = () => false, applicable = null) {
       if (args.action === 'status') {
         const deferred = state.deferred ?? []
+        const shownDeferred = deferred.slice(-5).map(({ id, scope, effects, dossier }) => {
+          const bounded = boundedStrings(effects, 1, statusLimit.effect)
+          return { id: clipText(id, statusLimit.id), scope: statusScope(scope),
+            effects: bounded.shown,
+            ...(bounded.omitted ? { effects_omitted: bounded.omitted } : {}),
+            dossier: clipText(dossier, statusLimit.dossier) }
+        })
         return { ok: true, active: statusActive(active(state)),
-          settlement: statusSettlement(state.settlement),
+          settlement: statusSettlement(state.settlement, applicable),
           deferred_count: deferred.length,
-          deferred: deferred.slice(-5).map(({ id, scope, effects, dossier }) =>
-            ({ id, scope: { entry: scope?.entry, caller: scope?.caller }, effects, dossier })) }
+          ...(deferred.length > shownDeferred.length
+            ? { deferred_omitted: deferred.length - shownDeferred.length } : {}),
+          deferred: shownDeferred }
       }
       const next = structuredClone(state)
       let question = active(next)
@@ -244,6 +323,7 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         question.correspondence = ogOnly ? 'og' : 'ogm'
         next.questions.pop()
         const parent = active(next)
+        let replaced
         if (parent) {
           const carried = [...(question.dependencies ?? []), { id: question.id, effects: question.effects, scope: question.scope }]
           const ids = new Set(carried.map(item => item.id))
@@ -251,6 +331,7 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
           parent.results = [...parent.results.filter(item => !ids.has(item.question)), ...question.results]
         }
         else {
+          replaced = next.settlement
           delete question.invalidated
           delete question.rejection_reasons
           next.settlement = question
@@ -258,13 +339,29 @@ export function scientificProgress(saved, persist, reviewedEffects = null) {
         publish(next)
         const evidence = question.results.filter(item =>
           !item.stale && exact(item) && proof(item) && (!ogOnly || item.pair === OG)).map(briefResult)
-        return answer(true, ogOnly
+        const detail = ogOnly
           ? 'O/G correspondence for observed binaries; Metal correspondence remains unestablished'
-          : 'Correspondence for observed binaries', {
+          : 'Correspondence for observed binaries'
+        let replacedSummary
+        if (replaced) {
+          const effects = boundedStrings(replaced.effects, 4, statusLimit.effect)
+          replacedSummary = { id: clipText(replaced.id, statusLimit.id),
+            correspondence: clipText(replaced.correspondence ?? 'ogm', statusLimit.kind),
+            ...(replaced.correspondence === 'og' ? { metal_correspondence: 'unestablished' } : {}),
+            scope: statusScope(replaced.scope, true),
+            effects: effects.shown,
+            ...(effects.omitted ? { effects_omitted: effects.omitted } : {}),
+            dossier: clipText(replaced.dossier, statusLimit.dossier),
+            ...boundedConcerns(replaced) }
+        }
+        return answer(true, replaced
+          ? `${detail}. A previous settlement was replaced; preserve any material unresolved obligations in dossiers and docs/status.md.`
+          : detail, {
           settlement: { id: question.id, correspondence: question.correspondence,
             ...(ogOnly ? { metal_correspondence: 'unestablished' } : {}),
             provenance: reviewed ? 'reviewed' : 'provisional', dossier: args.dossier,
             buildAssociation: 'unverified', evidence },
+          ...(replacedSummary ? { replaced_settlement: replacedSummary } : {}),
         })
       }
       publish(next)

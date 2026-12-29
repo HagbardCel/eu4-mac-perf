@@ -772,7 +772,7 @@ async function invoke(ctx, config, definition, args, exec) {
   const exploration = args.explore?.trim()
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
   if (definition === progressTool && args.action === 'status') {
-    return science.progress(args)
+    return science.progress(args, undefined, session.settlementApplicability?.() ?? null)
   }
   const normalMetal = science && !exploration &&
     (definition.name === 'eu4_trace' || definition.name === 'eu4_capture') && args.mode === 'metal-live'
