@@ -817,9 +817,13 @@ proof-worker invocation. `applicable: true` means current applicability was
 established by reconciliation, `false` means it was checked and rejected, and
 `null` means it is not yet established for the current state (for example after
 a mutation, pending background job, or while another investigation prevents
-reconciliation). Historical rejection reasons remain visible. Dependencies,
-effect lists, descriptive strings and dossier references are bounded with
-explicit omitted counts; underlying scientific state remains lossless.
+reconciliation). Historical rejection reasons remain visible. Status summarizes
+complete entries with counts (including omitted counts for dependencies, recent
+results, deferred investigations and effect lists) and shortens only descriptive
+question prose; question and comparison IDs, entry and caller RVAs, effect names
+and dossier paths are always returned exactly. Oversized responses rely on the
+existing DSH spill fallback instead of truncating scientific identifiers;
+underlying scientific state remains lossless.
 
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `effects`, and `scope` with `entry`, `caller` and `invocations` keyed by

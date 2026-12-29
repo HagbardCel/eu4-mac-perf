@@ -13,11 +13,12 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 **Harness limits.** The approved Window 16 ceiling is **71,705 LOC**,
 reconciled to PR #385's reviewed head `7942008d` (**71,705 LOC**, 0 below;
 **+158** over PR #384's `71,547 LOC` at `4f7bacdd`, comprising **+60**
-enabling and **+98** tests). The PR #385 review corrections raise the final
-corrected census to **71,918 LOC** (**+213**: **+102** enabling and **+111**
-tests; **+371** over `4f7bacdd`), **213 above** the approved ceiling; operator
-approval is required to reconcile the Window 16 ceiling before promotion or
-merge. Earlier Window 15 ceiling was
+enabling and **+98** tests). The PR #385 review corrections consolidate the
+status formatter and produce a final corrected census of **71,874 LOC**
+(**+169** over the reviewed head: **+54** enabling and **+115** tests; **+327**
+over `4f7bacdd`, comprising **+114** enabling and **+213** tests), **169 above**
+the approved ceiling; operator approval is required to reconcile the Window 16
+ceiling before promotion or merge. Earlier Window 15 ceiling was
 **71,547 LOC** (measured **71,547 LOC**, **0 below** the
 ceiling; **+371** over PR #383's `71,176 LOC` at `7f0cbb80` and Window 13 PR
 2's **71,181 LOC** ceiling). The PR #384 review accepted the minimal necessary
@@ -44,9 +45,9 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 Addresses the P0 harness defects and P1 ergonomics bottlenecks diagnosed from
 autonomous Window 15 (`session-b01cee50`, `93422ee → 048c0fd`) and Window 16
 (`session-1cbd4764`, `b587f5ee → 4e0e8343`; integration base `4f7bacdd`;
-**+371 net harness LOC** including **+213 for the PR #385 review corrections**,
+**+327 net harness LOC** including **+169 for the PR #385 review corrections**,
 **0** migration LOC, **0** temporary overlap; the corrected census exceeds the
-approved **71,705 LOC** ceiling by **213**, pending operator reconciliation):
+approved **71,705 LOC** ceiling by **169**, pending operator reconciliation):
 
 - **Explicit `--offline` launch gate & early validation (`dsh/run.py`):**
   Requires `--offline` when `--live-*` flags are omitted, detects default-valued
@@ -64,21 +65,23 @@ approved **71,705 LOC** ceiling by **213**, pending operator reconciliation):
   non-applicable settlements (after checking pending jobs/reconciliation), and
   refuses `update_goal(complete)` in offline-only sessions while leaving
   expiry, checkpoints and genuine blockers available.
-- **Non-resurrecting reconciliation, tri-state bounded `status` & replacement summary (`dsh/plugin/progress.js`):**
+- **Non-resurrecting reconciliation, tri-state `status` & replacement summary (`dsh/plugin/progress.js`):**
   Replaces `reopenIfInvalid()` with `reconcileSettlement()`, preserving the R10
   `proof.evaluated` check while storing `invalidated` + concrete
   `rejection_reasons` only on transitions without resurrecting stale settlements
   onto `active`. Keeps `open`/`defer` free of proof checks on stale settlements
-  and returns a strictly bounded inline `status` view (`statusActive`,
-  `statusSettlement`, `deferred_count` + 5 recent) whose `applicable` is
+  and returns a compact inline `status` view whose `applicable` is
   `true` (current reconciliation established), `false` (checked and rejected)
   or `null` (not yet established, including after mutations, pending jobs or
   during another investigation), reusing session settlement-key/background-job
   checks without triggering proof work. Preserves historical rejection reasons,
-  bounds nested dependencies, effect lists, effect descriptions and dossier
-  references with omitted counts, keeps underlying state lossless, and reports
-  a compact `replaced_settlement` summary plus documentation-preservation
-  instruction on root replacement.
+  keeps scientific identifiers exact (question/comparison IDs, entry/caller
+  RVAs, effect names, dossier paths), limits complete entries with counts for
+  dependencies, recent results, deferred investigations and effect lists,
+  shortens only descriptive question prose, leaves exceptional outputs to the
+  DSH spill fallback, keeps stored state lossless, reuses one
+  `settlementSummary()` for status and `replaced_settlement`, and instructs
+  preserving unresolved obligations on root replacement.
 - **Shared `_library_state()` & granular GPU proof rejection reasons (`validation/function_compare.py`):**
   Shares `_library_state()` across CPU and GPU proof checks (enforcing canonical
   library paths for both), extracts `_gpu_progress_rejection()` with specific
@@ -93,31 +96,31 @@ approved **71,705 LOC** ceiling by **213**, pending operator reconciliation):
   job/successful reconciliation/investigation status applicability, historical
   rejection reasons, replacement of an O/G-only settlement by an O/G/M
   settlement, non-resurrecting `ogm`/`og_only` reconciliation,
-  `settlementKey()` stability, and a 40-active / 30-settled / 32-deferred
-  adversarial `< 6 KiB` compact `status` stress test.
+  `settlementKey()` stability, and a large-state compact `status` stress test
+  preserving exact real effect names and dossier references.
 
 | Role / Responsibility | Added from `4f7bacdd` | Removed | Net |
 | --- | ---: | ---: | ---: |
 | Harness — Launcher `--offline` gate & early validation (`dsh/run.py`) | 25 | 14 | +11 |
 | Harness — Offline live-tool omission, notice, completion boundary & applicability (`dsh/plugin/{index,tools,session}.js`) | 29 | 11 | +18 |
-| Harness — Reconciliation, tri-state bounded `status` & replacement summary (`dsh/plugin/progress.js`) | 150 | 27 | +123 |
+| Harness — Reconciliation, tri-state `status` & replacement summary (`dsh/plugin/progress.js`) | 102 | 27 | +75 |
 | Harness — Shared `_library_state()` & granular GPU rejection reasons (`validation/function_compare.py`) | 55 | 45 | +10 |
-| Harness — Parameterized positive & negative controls (`tests/test_{launcher,capture,compare}.py`, `dsh/plugin/tests/integration.test.js`) | 257 | 48 | +209 |
-| **Total Harness (ΔH)** | **516** | **145** | **+371** |
+| Harness — Parameterized positive & negative controls (`tests/test_{launcher,capture,compare}.py`, `dsh/plugin/tests/integration.test.js`) | 261 | 48 | +213 |
+| **Total Harness (ΔH)** | **472** | **145** | **+327** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,918 LOC** (`H_t`; **+371** from `4f7bacdd` `71,547`, comprising
-**+162** enabling and **+209** tests; **+213** over the reviewed head
-`7942008d`'s 71,705 and **213 above** the approved `71,705` ceiling, requiring
-operator reconciliation; cumulative **+17,528** from B0 `54,390`; temporary
+Harness **71,874 LOC** (`H_t`; **+327** from `4f7bacdd` `71,547`, comprising
+**+114** enabling and **+213** tests; **+169** over the reviewed head
+`7942008d`'s 71,705 and **169 above** the approved `71,705` ceiling, requiring
+operator reconciliation; cumulative **+17,484** from B0 `54,390`; temporary
 overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
-**86,274 LOC** (`C_t`). Documentation (`AGENTS.migration.md` at 11,893 raw bytes
+**86,230 LOC** (`C_t`). Documentation (`AGENTS.migration.md` at 11,893 raw bytes
 ≤ 12 KiB rendered, `dsh/README.md`, `docs/budget.md`) is outside the census.
 Zero `TRUSTED_ABI` files modified.
 
 Verification (integration checkout, corrected PR #385 head):
 - **Builds:** both Release architectures current (`ninja: no work to do.`).
-- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js` passed **35/35** (including 12 KiB rendered `AGENTS.migration.md` check, offline omission/notice/completion negative control, tri-state status applicability and historical reasons, replacement summary, non-resurrecting reconciliation, `settlementKey()` stability, and adversarial compact `status` bound).
+- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js` passed **35/35** (including 12 KiB rendered `AGENTS.migration.md` check, offline omission/notice/completion negative control, tri-state status applicability and historical reasons, replacement summary with shared `settlementSummary()`, non-resurrecting reconciliation, `settlementKey()` stability, and a large-state compact `status` test with exact effect-name and dossier-path preservation).
 - **Capture tests:** `python3.14 -m unittest tests.test_capture.CaptureRoleRoutingTests.test_native_o_g_m_progression_acceptance` passed (**1/1** including all 6 GPU proof subtests).
 - **Compare tests:** `python3.14 -m unittest tests.test_compare` passed (**11/11**).
 - **Prior full Python run (reviewed head):** `python3.14 -m unittest discover -s tests` ran **372 tests (367 passed, 4 skipped GHIDRA/JAVA-dependent, 1 failure in `tests/test_compare.py` due to non-canonical macOS `/var/folders` symlink fixture path)**; fixed with `.resolve()` (0 net LOC) and re-verified above.

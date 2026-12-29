@@ -1072,9 +1072,9 @@ test('settling a new root investigation reports the replaced O/G-only settlement
   assert.match(settledOgm.detail, /preserve any material unresolved obligations/)
   assert.deepEqual(settledOgm.replaced_settlement, {
     id: first, correspondence: 'og', metal_correspondence: 'unestablished',
-    scope: { entry: resolveScope.entry, caller: resolveScope.caller,
-      invocations: resolveScope.invocations },
+    scope: { ...resolveScope },
     effects: ['resolve-header-preservation'], dossier: 'docs/og-first.md',
+    result_count: 1,
     invalidated: ['O/G needs resolve-header-preservation'],
     rejection_reasons: ['comparator changed'],
   })
@@ -2264,11 +2264,10 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
   // 1) Read-only status: zero mutation, zero persistence; compact stress bound on large state.
   assert.deepEqual([science.progress({ action: 'status' }), writes],
     [{ ok: true, active: null, settlement: null, deferred_count: 0, deferred: [] }, 0])
-  const longEffect = tag => `${tag}-${'e'.repeat(120)}`
-  const stressEffects = Array.from({ length: 12 }, (_, i) => longEffect(`active-${i}`))
-  const stressScope = { entry: '0x' + 'a'.repeat(300), caller: '0x' + 'b'.repeat(300),
-    invocations: { gl: 1, 'gl-live': 1, 'metal-live': 1 },
-    effect_occurrences: { gl: 1, 'gl-live': 1, 'metal-live': 1 } }
+  const realEffect = 'texture-update-header-and-arguments'
+  const realDossier = 'docs/knowledge/gfx/textures/_GfxInitializeRenderTargetTexture.md'
+  const stressEffects = [realEffect,
+    ...Array.from({ length: 11 }, (_, i) => `stress-effect-${i}`)]
   const stressResults = Array.from({ length: 40 }, (_, i) => ({
     id: `r-${i}`, question: 'q-stress', pair: 'gl/gl-live', reviewed: true,
     disposition: 'exact', effects: stressEffects,
@@ -2276,20 +2275,20 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
   }))
   const stressState = {
     version: 2,
-    questions: [{ id: 'q-stress', question: 'Q '.repeat(250), scope: stressScope,
+    questions: [{ id: 'q-stress', question: 'Q '.repeat(250), scope: resolveScope,
       stage: 'og', effects: stressEffects,
       dependencies: Array.from({ length: 12 }, (_, i) => ({
-        id: `dep-${i}`, effects: stressEffects, scope: stressScope })),
+        id: `dep-${i}`, effects: stressEffects, scope: resolveScope })),
       results: stressResults }],
-    settlement: { id: 's-stress', question: 'S '.repeat(200), scope: stressScope,
+    settlement: { id: 's-stress', question: 'S '.repeat(200), scope: resolveScope,
       stage: 'metal', effects: stressEffects, correspondence: 'ogm',
-      dossier: 'docs/' + 'd'.repeat(300),
-      invalidated: Array.from({ length: 10 }, (_, i) => `invalidated ${i} ${'v'.repeat(120)}`),
-      rejection_reasons: Array.from({ length: 10 }, (_, i) => `reason ${i} ${'w'.repeat(120)}`),
+      dossier: realDossier,
+      invalidated: Array.from({ length: 10 }, (_, i) => `invalidated ${i} ${'v'.repeat(80)}`),
+      rejection_reasons: Array.from({ length: 10 }, (_, i) => `reason ${i} ${'w'.repeat(80)}`),
       results: stressResults.slice(0, 30) },
     deferred: Array.from({ length: 32 }, (_, i) => ({
-      id: `def-${i}`, question: 'Deferred '.repeat(120), scope: stressScope,
-      effects: stressEffects, reason: 'Reason '.repeat(120), dossier: 'docs/' + 'z'.repeat(300),
+      id: `def-${i}`, question: 'Deferred '.repeat(120), scope: resolveScope,
+      effects: stressEffects, reason: 'Reason '.repeat(120), dossier: realDossier,
     })),
   }
   const stressBefore = JSON.stringify(stressState)
@@ -2307,10 +2306,15 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
     stressStatus.active.results_omitted, stressStatus.settlement.effects_omitted,
     stressStatus.settlement.invalidated_omitted, stressStatus.settlement.rejection_reasons_omitted,
     stressStatus.deferred_omitted, stressStatus.deferred[0].effects_omitted],
-  [8, 9, 10, 10, 34, 8, 7, 7, 27, 11])
-  assert.ok(stressStatus.active.scope.entry.endsWith('…'))
-  assert.ok(stressStatus.settlement.dossier.endsWith('…'))
-  assert.ok(stressStatus.deferred[0].dossier.endsWith('…'))
+  [8, 9, 10, 10, 34, 8, 6, 6, 27, 11])
+  assert.deepEqual(stressStatus.active.effects, stressEffects.slice(0, 4))
+  assert.equal(stressStatus.active.dependencies[0].effects[0], realEffect)
+  assert.equal(stressStatus.active.results[0].effects[0], realEffect)
+  assert.equal(stressStatus.settlement.effects[0], realEffect)
+  assert.equal(stressStatus.settlement.dossier, realDossier)
+  assert.equal(stressStatus.deferred[0].dossier, realDossier)
+  assert.ok(stressStatus.active.question.endsWith('…'))
+  assert.ok(stressStatus.settlement.invalidated.every(reason => reason.length > 80))
   assert.equal(science.progress({ ...resolveQuestion, og_only: true }).ok, false)
   const parentId = science.progress(resolveQuestion).active.id
   assert.equal(science.progress({ action: 'settle', id: parentId, og_only: true, dossier: 'docs/p.md' }, proof).ok, false)
