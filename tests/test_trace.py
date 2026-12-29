@@ -1030,17 +1030,29 @@ class ProducerVerifierTests(unittest.TestCase):
         if not gl_lib.is_file():
             self.skipTest("x86_64 libeu4-gl-live.dylib not built")
         seen = []
+        uuid_inputs = []
         verify_snapshot = artifacts.verify_snapshot
         def capture_snapshot(library, **kwargs):
             seen.append(Path(library))
             return verify_snapshot(library, **kwargs)
+        def read_uuid(library, **kwargs):
+            if Path(library).parent.name == "artifacts":
+                uuid_inputs.append(Path(library))
+            return MODULE_UUID
+        @contextlib.contextmanager
+        def patches():
+            with mock.patch.object(artifacts, "verify_snapshot",
+                                   side_effect=capture_snapshot), \
+                 mock.patch.object(trace.original_process, "_library_uuid",
+                                   side_effect=read_uuid):
+                yield
         result = produce(
             self, mode="gl-live", evidence=self.evidence(),
-            candidate_bytes=gl_lib.read_bytes(),
-            patch=mock.patch.object(artifacts, "verify_snapshot",
-                                    side_effect=capture_snapshot))
-        self.assertEqual(seen, [Path(result["acquisition"]) / "artifacts" /
-                                "libeu4-gl-live.dylib"])
+            candidate_bytes=gl_lib.read_bytes(), patch=patches())
+        snapshot = Path(result["acquisition"]) / "artifacts" / "libeu4-gl-live.dylib"
+        self.assertEqual(seen, [snapshot])
+        self.assertTrue(uuid_inputs)
+        self.assertEqual(set(uuid_inputs), {snapshot})
 
     def test_metal_configuration_and_report_controls(self):
         evidence, original, _ = self.produced()

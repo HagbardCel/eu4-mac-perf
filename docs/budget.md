@@ -95,12 +95,13 @@ Verification (integration checkout, restacked on PR #387 `0fc3ce03`):
 
 Reviews the snapshot-backed Mach-O preflight, selector/wrapper/RVA index, and
 their tests deferred from PR #388. Relative to PR #388 head `839f6d13` it adds
-**+209 net harness LOC** (225 added, 16 removed) and **−74 migration LOC**
+**+224 net harness LOC** (245 added, 21 removed) and **−74 migration LOC**
 (`renderer/live/eu4_gl_live.cpp`, 36 added, 110 removed). This requires
 separate operator approval before merge. Preflight runs on the digest-verified
 snapshot with cancellation and deadline, validates selector, wrapper and RVA,
-binds the source SHA before the UUID query, and refuses older GL libraries
-without the embedded index when validation is requested.
+reads the executable UUID from the verified snapshot before finalizing request
+receipts, and refuses older GL libraries without the embedded index when
+validation is requested.
 
 ### Vertex-buffer lifetime evidence
 
