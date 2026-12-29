@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import time
 from tempfile import mkdtemp, gettempdir
 
 from tools import process as bounded_run
@@ -136,6 +137,106 @@ def gl_refusal(record: dict, site: str | None) -> int:
     return entries[refusing_site]
 
 
+def _run_inspection(command: list[str], *, cancelled=None, deadline=None, label: str):
+    """Run one bounded inspection command with the session cancellation and deadline."""
+    timeout = 10.0 if deadline is None else min(10.0, deadline - time.monotonic())
+    if timeout <= 0:
+        raise Refused(f"the candidate {label} inspection deadline expired")
+    try:
+        return bounded_run.run(
+            command, timeout=timeout, handle_sigterm=False, cancelled=cancelled)
+    except OSError as error:
+        raise Refused(f"the candidate {label} inspection failed: {error}") from error
+    except SystemExit as error:
+        if cancelled is not None and cancelled():
+            raise Refused(f"the candidate {label} inspection was cancelled") from error
+        raise
+
+
+def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadline=None) -> None:
+    """Confirm ``symbol`` is a defined external export of the admitted candidate."""
+    completed = _run_inspection(
+        ["/usr/bin/nm", "-gU", "-arch", "x86_64", str(library)],
+        cancelled=cancelled, deadline=deadline, label="symbol")
+    if completed.returncode != 0:
+        raise Refused("the candidate symbol inspection failed")
+    exported = {parts[-1] for line in completed.stdout.splitlines()
+                if len(parts := line.split()) >= 2}
+    if f"_{symbol}" not in exported:
+        raise ValueError(f"replacement symbol {symbol!r} is not exported by {library.name}")
+
+
+def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, tuple[str, int]] | None:
+    """Read the embedded ``__TEXT,__eu4_gl_sites`` selector, wrapper and RVA index."""
+    completed = _run_inspection(
+        ["/usr/bin/otool", "-arch", "x86_64", "-s", "__TEXT", "__eu4_gl_sites", str(library)],
+        cancelled=cancelled, deadline=deadline, label="site index")
+    if completed.returncode != 0:
+        raise Refused("the candidate site-index inspection failed")
+    lines = completed.stdout.splitlines()
+    marker = "Contents of (__TEXT,__eu4_gl_sites) section"
+    try:
+        start = next(i + 1 for i, line in enumerate(lines) if marker in line)
+    except StopIteration:
+        return None
+    raw = bytearray()
+    for line in lines[start:]:
+        parts = line.split()
+        if len(parts) < 2:
+            break
+        try:
+            raw.extend(bytes.fromhex("".join(parts[1:])))
+        except ValueError as error:
+            raise Refused("the embedded gl-live site index is malformed") from error
+    sites = {}
+    for row in raw.decode("utf-8", errors="ignore").replace("\x00", "").splitlines():
+        parts = row.split()
+        if not parts:
+            continue
+        if len(parts) != 3:
+            raise Refused("the embedded gl-live site index is malformed")
+        try:
+            sites[parts[0]] = (parts[1], int(parts[2], 16))
+        except ValueError as error:
+            raise Refused("the embedded gl-live site index is malformed") from error
+    return sites or None
+
+
+def verify_gl_live_site(library: Path, site: str | None, *, symbol: str | None = None,
+                        rva: str | None = None, cancelled=None, deadline=None) -> None:
+    """Validate the selector, installed wrapper and RVA against the embedded index."""
+    if symbol is None and site in (None, "all"):
+        return
+    sites = gl_live_sites(library, cancelled=cancelled, deadline=deadline)
+    if sites is None:
+        raise ValueError(
+            "the candidate GL library has no embedded site index; rebuild it to validate selectors")
+    selector = "depth_state" if site is None else site
+    if site != "all" and selector not in sites:
+        raise ValueError(
+            f"unknown gl-live site {site!r}; registered sites: {', '.join(sorted(sites))}")
+    if symbol is None:
+        return
+    expected = None if rva is None else int(rva, 16)
+    entries = list(sites.values()) if site == "all" else [sites[selector]]
+    if not any(wrapper == symbol and (expected is None or address == expected)
+               for wrapper, address in entries):
+        raise ValueError(
+            f"replacement symbol {symbol!r} does not match gl-live site "
+            f"{site or 'depth_state'!r} at RVA {rva!r}")
+
+
+def verify_snapshot(library: Path, *, mode: str, symbol: str | None = None,
+                    site: str | None = None, rva: str | None = None,
+                    cancelled=None, deadline=None) -> None:
+    """Validate one digest-verified candidate snapshot before any launch."""
+    if symbol is not None:
+        verify_exported_symbol(library, symbol, cancelled=cancelled, deadline=deadline)
+    if mode == "gl-live":
+        verify_gl_live_site(library, site, symbol=symbol, rva=rva,
+                            cancelled=cancelled, deadline=deadline)
+
+
 def dependency_closure(dependencies: list[str]) -> None:
     for path in dependencies:
         if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
@@ -150,17 +251,9 @@ def dependency_closure(dependencies: list[str]) -> None:
 def verify_dependencies(snapshot: Path, *, cancelled=None) -> None:
     """Admit the x86-64 slice's declared Mach-O dependency closure."""
     def otool(flag: str) -> list[str]:
-        try:
-            completed = bounded_run.run(
-                ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
-                timeout=10, handle_sigterm=False, cancelled=cancelled)
-        except (OSError, TimeoutError) as error:
-            raise Refused(
-                f"the candidate dependency closure is unavailable: {error}") from error
-        except SystemExit as error:
-            if cancelled is not None and cancelled():
-                raise Refused("the candidate dependency closure was cancelled") from error
-            raise
+        completed = _run_inspection(
+            ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
+            cancelled=cancelled, label="dependency closure")
         if completed.returncode != 0 or not completed.stdout.strip():
             raise Refused("the candidate dependency closure is unavailable")
         return [line.strip() for line in completed.stdout.splitlines() if line.strip()]

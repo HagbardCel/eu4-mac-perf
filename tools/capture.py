@@ -3156,6 +3156,14 @@ def _acquire(directory: Path, operator: dict) -> dict:
             effective_bytes = live_session.json_bytes(effective)
         else:
             effective, effective_bytes = prepared, request
+        if is_gl_live:
+            try:
+                artifacts.verify_snapshot(
+                    Path(effective["library"]["path"]), mode=mode,
+                    site=prepared.get("site"), cancelled=cancelled,
+                    deadline=live_session.budget(deadline, limit)[1])
+            except ValueError as error:
+                raise CaptureRequestError(str(error)) from error
         if is_metal:
             raw.mkdir(parents=True)
         else:

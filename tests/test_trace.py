@@ -774,7 +774,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             prepared_association: Path | None = None,
             registers: list[str] | None = None, memory: list[dict] | None = None,
             settings_change=None, cancel_during_run: bool = False,
-            cleanup_cancel: bool = False):
+            cleanup_cancel: bool = False, site: str | None = None,
+            candidate_bytes: bytes | None = None):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -803,17 +804,21 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
     build.mkdir(parents=True, exist_ok=True)
     fixture = build / ("libeu4-metal-live.dylib" if mode == "metal-live"
                        else "libeu4-gl-live.dylib")
-    fixture.write_bytes(b"reconstructed")
+    fixture.write_bytes(candidate_bytes or b"reconstructed")
     candidate = {"path": str(fixture), "root": str(build),
                  "workspace": str(workspace),
                  "role": role or ("metal" if mode == "metal-live" else "gl"),
                  "symbol": (replacement or (METAL_REPLACEMENT if mode == "metal-live"
                                             else REPLACEMENT))}
+    if site is not None:
+        candidate["site"] = site
 
     real_process_run = trace.original_process.process.run
 
     def spawn(command, **options):
         if Path(command[0]).name != "lldb":
+            if Path(command[0]).name in ("nm", "otool"):
+                return real_process_run(command, **options)
             if cleanup_cancel and Path(command[0]).name == "ps":
                 threading.Timer(0.05, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
                 real_process_run(["/bin/sleep", "0.2"], timeout=options["timeout"],
@@ -859,6 +864,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             raise TimeoutError("test LLDB timeout")
         return subprocess.CompletedProcess(command, lldb_returncode, "", "")
 
+    verify_snapshot = (contextlib.nullcontext() if candidate_bytes is not None else
+                       mock.patch.object(trace.artifacts, "verify_snapshot"))
     with (support.patch_live(mocks),
           mock.patch.object(trace.original_process, "TARGET", target),
           mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", primary),
@@ -869,6 +876,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
           mock.patch.object(trace, "TARGET", target),
           mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
           mock.patch.object(trace, "evidence_root", return_value=evidence),
+          verify_snapshot,
           patch or contextlib.nullcontext()):
         return trace.observe(
             operator, function, rva,
@@ -960,7 +968,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIsNone(result["admitted"])
 
-    def test_gl_live_exit_3_reports_startup_install_diagnostic(self):
+    def test_gl_live_exit_3_reports_startup_install_diagnostic_and_prelaunch_checks(self):
         evidence, _, root = self.produced("gl-live")
         _rewrite_retained(root, "native/observation.json", "observation_sha256",
                           lambda row: row.update(debuggee_state="exited", debuggee_exit_status=3,
@@ -971,6 +979,68 @@ class ProducerVerifierTests(unittest.TestCase):
             result = trace.acquisition_report(root)
         self.assertFalse(result["operational"]["ok"], result)
         self.assertIn("status 3 during startup/install", " ".join(result["operational"]["problems"]))
+        gl_lib = support.REPO_ROOT / ".build/x86_64/libeu4-gl-live.dylib"
+        metal_lib = support.REPO_ROOT / ".build/x86_64/libeu4-metal-live.dylib"
+        if not gl_lib.is_file():
+            self.skipTest("x86_64 libeu4-gl-live.dylib not built")
+        artifacts.verify_exported_symbol(gl_lib, "eu4_gl_live_create_depth_stencil_state")
+        artifacts.verify_gl_live_site(gl_lib, "depth_state")
+        artifacts.verify_gl_live_site(gl_lib, None, symbol="eu4_gl_live_create_depth_stencil_state", rva="0x15e9d61")
+        artifacts.verify_gl_live_site(gl_lib, "present", symbol="eu4_gl_live_present", rva="0x15ea6cb")
+        artifacts.verify_gl_live_site(gl_lib, "all", symbol="eu4_gl_live_present", rva="0x15ea6cb")
+        if metal_lib.is_file():
+            self.assertIsNone(artifacts.gl_live_sites(metal_lib))
+            with self.assertRaisesRegex(ValueError, "no embedded site index"):
+                artifacts.verify_gl_live_site(metal_lib, "depth_state")
+        with self.assertRaisesRegex(ValueError, "not exported"):
+            artifacts.verify_exported_symbol(gl_lib, "eu4_gl_live_missing_symbol")
+        with self.assertRaisesRegex(ValueError, "unknown gl-live site"):
+            artifacts.verify_gl_live_site(gl_lib, "nonexistent_site")
+        for sym, site, needle in (
+            ("eu4_gl_live_create_depth_stencil_state", "nonexistent_site", "unknown gl-live site"),
+            ("eu4_gl_live_create_depth_stencil_state", "present", "does not match gl-live site"),
+            ("eu4_gl_live_present", "present", "does not match gl-live site"),
+            ("eu4_gl_live_present", "all", "does not match gl-live site"),
+            ("eu4_gl_live_present", None, "does not match gl-live site"),
+            ("eu4_gl_live_missing_symbol", "depth_state", "not exported"),
+        ):
+            with self.subTest(sym=sym, site=site):
+                res = produce(
+                    self, mode="gl-live", evidence=self.evidence(),
+                    function="_GfxCreateDepthStencilState", rva="0x15e9d61",
+                    replacement=sym, site=site, registers=["rdi"], memory=[],
+                    candidate_bytes=gl_lib.read_bytes())
+                self.assertEqual((res["ok"], res["request_error"],
+                                  res["operational"]["execution_outcome"],
+                                  res["operational"]["settled"]),
+                                 (False, True, "not_started", True))
+                self.assertIn(needle, " ".join(res["operational"]["problems"]))
+        cancelled = lambda: True
+        with mock.patch.object(artifacts.bounded_run, "run",
+                               side_effect=SystemExit(143)) as run:
+            with self.assertRaisesRegex(artifacts.Refused, "cancelled"):
+                artifacts.verify_exported_symbol(
+                    gl_lib, "eu4_gl_live_create_depth_stencil_state",
+                    cancelled=cancelled, deadline=time.monotonic() + 5)
+            self.assertIs(run.call_args.kwargs["cancelled"], cancelled)
+            self.assertLessEqual(run.call_args.kwargs["timeout"], 5)
+
+    def test_candidate_preflight_inspects_the_retained_snapshot(self):
+        gl_lib = support.REPO_ROOT / ".build/x86_64/libeu4-gl-live.dylib"
+        if not gl_lib.is_file():
+            self.skipTest("x86_64 libeu4-gl-live.dylib not built")
+        seen = []
+        verify_snapshot = artifacts.verify_snapshot
+        def capture_snapshot(library, **kwargs):
+            seen.append(Path(library))
+            return verify_snapshot(library, **kwargs)
+        result = produce(
+            self, mode="gl-live", evidence=self.evidence(),
+            candidate_bytes=gl_lib.read_bytes(),
+            patch=mock.patch.object(artifacts, "verify_snapshot",
+                                    side_effect=capture_snapshot))
+        self.assertEqual(seen, [Path(result["acquisition"]) / "artifacts" /
+                                "libeu4-gl-live.dylib"])
 
     def test_metal_configuration_and_report_controls(self):
         evidence, original, _ = self.produced()

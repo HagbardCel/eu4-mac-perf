@@ -87,6 +87,15 @@ def acquisition_receipt(prepared, display, *, request_sha256, **fields):
 
 @contextlib.contextmanager
 def acquisition_patches(target, evidence, primary, mocks, *extra):
+    real_verify_snapshot = artifacts.verify_snapshot
+
+    def verify_snapshot(path, **kwargs):
+        magic = Path(path).read_bytes()[:4]
+        if magic in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
+                     b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
+            return real_verify_snapshot(path, **kwargs)
+        return None
+
     with contextlib.ExitStack() as stack:
         for patch in (
                 support.patch_live(mocks),
@@ -94,6 +103,7 @@ def acquisition_patches(target, evidence, primary, mocks, *extra):
                 mock.patch.object(original_process, "TARGET", target),
                 mock.patch.object(artifacts, "evidence_root", return_value=evidence),
                 mock.patch.object(artifacts, "verify_dependencies"),
+                mock.patch.object(artifacts, "verify_snapshot", side_effect=verify_snapshot),
                 mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
                 mock.patch.object(original_process, "_library_uuid", return_value="uuid")):
             stack.enter_context(patch)
@@ -3264,6 +3274,24 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             refused, _ = self.run_acquire(
                 fixture, mutate_operator=lambda op: mutate(op, fixture))
             assert_refused(self, refused, message)
+        fixture = self.fixture(gl_live=True)
+        gl_lib = support.REPO_ROOT / ".build/x86_64/libeu4-gl-live.dylib"
+        if gl_lib.is_file():
+            fixture.candidate.write_bytes(gl_lib.read_bytes())
+            with self.patched(fixture, runner=AssertionError("process launched")):
+                bad_site = capture._acquire_direct(
+                    fixture.operator, "gl-live", site="nonexistent_site", selection={"frames": 1})
+            self.assertEqual((bad_site["ok"], bad_site["request_error"],
+                              bad_site["operational"]["process_outcome"],
+                              bad_site["operational"]["settled"]),
+                             (False, True, "not_started", True))
+            self.assertIn("unknown gl-live site", " ".join(bad_site["operational"]["problems"]))
+            fixture.request_dir = fixture.scratch / "bad-site"
+            capture.prepare(fixture.request_dir, executable=fixture.exe, library=fixture.candidate,
+                            gl_live=True, site="nonexistent_site", frames=1)
+            result, seen = self.run_acquire(fixture)
+            self.assertEqual((result["request_error"], seen), (True, {}))
+            self.assertIn("unknown gl-live site", " ".join(result["operational"]["problems"]))
         fixture = self.fixture(gl_live=True)
         refused, _ = self.run_acquire(fixture, mutate_request=lambda directory: (
             directory / "request.json").write_text(json.dumps(
