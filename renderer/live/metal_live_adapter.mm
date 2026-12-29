@@ -1255,6 +1255,15 @@ uint32_t eu4_live_metal_lookup_buffer(const Eu4LiveMetalAdapter *adapter,
     return EU4_NO_BUFFER;
 }
 
+uint64_t eu4_live_metal_buffer_liveness(const Eu4LiveMetalAdapter *adapter,
+                                      const void *engine_ptr, uint32_t index) {
+    if (adapter == nullptr) return 0;
+    const int live = metal_buffer_liveness(adapter->resources, index);
+    if (live < 0 || eu4_live_metal_lookup_buffer(adapter, engine_ptr) !=
+                        (live ? index : EU4_NO_BUFFER)) return 0;
+    return reinterpret_cast<uintptr_t>(adapter) | static_cast<uint64_t>(live);
+}
+
 Eu4Status eu4_live_metal_bind_index_buffer(Eu4LiveMetalAdapter *adapter,
                                            const void *engine_ptr,
                                            char *reason, size_t reason_size) {

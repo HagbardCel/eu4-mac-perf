@@ -967,7 +967,8 @@ void *eu4_metal_live_create_index_buffer(void *handle, const void *data,
     return header;
 }
 
-void wrapper_destroy_vertex_buffer(void *header) {
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_destroy_vertex_buffer(void *header) {
     if (header == nullptr) return;
     constexpr uint64_t rva = 0x15ebd4c;
     const void *ra = __builtin_return_address(0);
@@ -984,6 +985,16 @@ void wrapper_destroy_vertex_buffer(void *header) {
     }
     adjust_vb_count(-1);
     ::operator delete(header);
+}
+
+extern "C" __attribute__((visibility("default")))
+uint64_t eu4_metal_live_vertex_buffer_liveness(uint64_t header, uint32_t index) {
+    if (pthread_mutex_trylock(&g_report_lock) != 0) return 0;
+    Eu4LiveMetalAdapter *adapter =
+        g_rt.master_state == MasterState::Active ? g_rt.init.ctx : nullptr;
+    pthread_mutex_unlock(&g_report_lock);
+    return eu4_live_metal_buffer_liveness(adapter,
+                                         reinterpret_cast<const void *>(header), index);
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -3399,7 +3410,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ec154, "_GfxCreateIndexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_index_buffer)},
         {0x15ec836, "_GfxClearTexture", 9, kClearTex9, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_clear_texture)},
         {0x15ec66f, "_GfxUpdateTexture", 9, kUpdateTex9, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_update_texture)},
-        {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(wrapper_destroy_vertex_buffer)},
+        {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_destroy_vertex_buffer)},
         {0x15ebd81, "_GfxUpdateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_update_vertex_buffer)},
         {0x15ec23c, "_GfxUpdateIndexBuffer", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_update_index_buffer)},
         {0x15ec28e, "_GfxSetIndexBuffer", 5, kSetIB5, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_index_buffer)},

@@ -10,7 +10,9 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The Window 17 display preflight change has operator approval
+**Harness limits.** The vertex-buffer lifetime change has operator approval
+for up to **400 net harness LOC** in that scope and uses **399 LOC**, for a
+working census of **72,388 harness LOC**. The Window 17 display preflight change has operator approval
 for up to **115 net harness LOC** in that scope. It uses **115 LOC**, for a
 working census of **71,989 harness LOC**. The Window 16 ceiling is reconciled to
 the final corrected census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
@@ -40,6 +42,34 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Vertex-buffer lifetime evidence
+
+The existing LLDB observer now matches the allocator's return of the exact
+entry header pointer on the traced thread. It samples buffer liveness
+separately before and after the same call. The samples reuse GL's object query
+and Metal's adapter registry and backend slot. The reviewed comparison and
+settlement proof require both effects and supersede the candidate's header-byte
+heuristic. The reviewed comparison excludes each run's distinct GL name and
+settlement recomputes provisional negative controls, preserving explicit
+invocation shifts and matching saved invocations to admitted observations; the
+debugger-safe backend lock and bounded probe timeout preserve liveness sampling
+under Rosetta. The
+native stop matcher also handles two breakpoints at one return address. The
+fixed probes share the existing deadline, process and display owners. No
+observer dependency, new launch, or `TRUSTED_ABI` change is needed.
+
+| Role / Responsibility | Added from `0505fdc6` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — LLDB observer, backend liveness and reviewed proof | 248 | 17 | +231 |
+| Harness — Comparator, settlement and native host controls | 175 | 7 | +168 |
+| **Total Harness (ΔH)** | **423** | **24** | **+399** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **72,388 LOC** (**+17,998** from B0), migration **14,356 LOC**,
+total **86,744 LOC**. Temporary overlap is zero. The change needs distinct
+proof for a free and a backend retirement, plus controls that withhold credit
+when either observation is absent. The allowance is specific to this change.
 
 ### Window 17 display preflight recovery
 

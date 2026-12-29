@@ -18,7 +18,7 @@ import lldb
 
 if os.environ.get("EU4_REPO_ROOT") not in (None, *sys.path):
     sys.path.insert(0, os.environ["EU4_REPO_ROOT"])
-from tools.trace import resolve_dispatch
+from tools.trace import DESTROY_VERTEX_BUFFER_ENTRY, resolve_dispatch
 from tools import original_process
 from tools.candidate import gl_refusal
 
@@ -135,9 +135,15 @@ class ReconstructionRefused(Exception):
     pass
 
 
+def _stopped_at(thread, breakpoint):
+    return (thread.IsValid() and thread.GetStopReason() == lldb.eStopReasonBreakpoint
+            and any(thread.GetStopReasonDataAtIndex(i) == breakpoint.GetID()
+                    for i in range(0, thread.GetStopReasonDataCount(), 2)))
+
+
 def _wait_for_stop(listener, process, breakpoint, deadline, *,
-                   thread_id=None, expected_rsp=None, min_hits=1, refusal=None):
-    bp_id = breakpoint.GetID()
+                   thread_id=None, expected_rsp=None, min_hits=1, refusal=None,
+                   observe_stop=None):
     event = lldb.SBEvent()
     while time.monotonic() < deadline:
         if not listener.WaitForEvent(1, event):
@@ -155,18 +161,17 @@ def _wait_for_stop(listener, process, breakpoint, deadline, *,
         if refusal:
             refused, observe = refusal
             for thread in process:
-                if (thread.GetStopReason() == lldb.eStopReasonBreakpoint and
-                        thread.GetStopReasonDataAtIndex(0) == refused.GetID()):
+                if _stopped_at(thread, refused):
                     observe(thread)
                     raise ReconstructionRefused
+        if observe_stop is not None:
+            observe_stop()
         if breakpoint.GetHitCount() >= min_hits:
             for index in range(process.GetNumThreads()):
                 cand = process.GetThreadAtIndex(index)
                 if thread_id is not None and cand.GetThreadID() != thread_id:
                     continue
-                if (cand.GetStopReason() != lldb.eStopReasonBreakpoint
-                        or cand.GetStopReasonDataCount() < 1
-                        or cand.GetStopReasonDataAtIndex(0) != bp_id):
+                if not _stopped_at(cand, breakpoint):
                     continue
                 if expected_rsp is not None and _register_value(cand.GetSelectedFrame(), "rsp") != expected_rsp:
                     continue
@@ -179,11 +184,12 @@ def _wait_for_stop(listener, process, breakpoint, deadline, *,
 
 
 def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
-                     return_address, entry_rsp, deadline, refusal=None):
+                     return_address, entry_rsp, deadline, refusal=None,
+                     observe_stop=None):
     """Wait for the exact entry invocation to return without Rosetta StepOut skips."""
     if (not isinstance(return_address, int) or return_address <= 0
             or not isinstance(entry_rsp, int)):
-        if refusal:
+        if refusal or observe_stop is not None:
             return thread, "exact return address or stack pointer is unavailable"
         debugger.SetAsync(False)
         try:
@@ -206,7 +212,8 @@ def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
         process.Continue()
         matched, err = _wait_for_stop(
             listener, process, ret_bp, deadline,
-            thread_id=entry_tid, expected_rsp=entry_rsp + 8, refusal=refusal)
+            thread_id=entry_tid, expected_rsp=entry_rsp + 8, refusal=refusal,
+            observe_stop=observe_stop)
         if matched is not None:
             return matched, None
         if err == DEADLINE_ERROR:
@@ -234,10 +241,104 @@ def _loaded_display(target, spec):
     return loaded
 
 
+def _system_symbol(target, name, image_prefix):
+    for symbol in target.FindSymbols(name, lldb.eSymbolTypeCode):
+        image = symbol.GetModule().GetFileSpec().fullpath
+        if image and image.startswith(image_prefix):
+            address = symbol.GetSymbol().GetStartAddress().GetLoadAddress(target)
+            if address not in (0, lldb.LLDB_INVALID_ADDRESS):
+                return address
+    return None
+
+
+class _HeaderFree:
+    """Observe return from the allocator's free of this header on this thread."""
+
+    def __init__(self, process, target, thread_id, header):
+        self.process, self.target = process, target
+        self.thread_id, self.header = thread_id, header
+        self.entry = self.return_bp = self.return_rsp = self.argument = None
+        self.returns = None
+        address = _system_symbol(target, "free", "/usr/lib/system/libsystem_malloc.dylib")
+        if address is not None:
+            self.entry = target.BreakpointCreateByAddress(address)
+            self.entry.SetThreadID(thread_id)
+            self.entry.SetCondition(f"$rdi == {header:#x}")
+            if self.entry.GetNumLocations() == 1:
+                self.returns = []
+
+    def observe(self):
+        thread = self.process.GetThreadByID(self.thread_id)
+        if not thread.IsValid():
+            return
+        frame = thread.GetFrameAtIndex(0)
+        stack = _register_value(frame, "rsp")
+        if self.return_bp is not None and _stopped_at(thread, self.return_bp):
+            if stack == self.return_rsp:
+                if len(self.returns) < 2:
+                    self.returns.append({"header": self.argument, "pc": frame.GetPC(),
+                                         "rsp": stack, "thread": thread.GetThreadID()})
+                self.target.BreakpointDelete(self.return_bp.GetID())
+                self.return_bp = None
+        if self.returns is not None and self.return_bp is None and _stopped_at(thread, self.entry):
+            self.argument = _register_value(frame, "rdi")
+            if self.argument != self.header or not stack:
+                self.returns = None
+                return
+            error = lldb.SBError()
+            pc = self.process.ReadPointerFromMemory(stack, error)
+            if error.Success() and _executable_address(self.target, pc):
+                self.return_bp = self.target.BreakpointCreateByAddress(pc)
+                self.return_bp.SetThreadID(self.thread_id)
+                self.return_rsp = stack + 8
+            else:
+                self.returns = None
+
+    def close(self):
+        pending = self.return_bp is not None
+        for breakpoint in (self.entry, self.return_bp):
+            if breakpoint is not None:
+                self.target.BreakpointDelete(breakpoint.GetID())
+        return None if pending else self.returns
+
+
+def _buffer_liveness_probe(target, module, metal, header, index):
+    if metal:
+        address = _resolved_symbol(target, module, "eu4_metal_live_vertex_buffer_liveness")
+        if address in (None, lldb.LLDB_INVALID_ADDRESS):
+            return None
+        return (f"((unsigned long long (*)(unsigned long long, unsigned)){address:#x})"
+                f"({header}ULL, {index}u)")
+    framework = "/System/Library/Frameworks/OpenGL.framework/"
+    context = _system_symbol(target, "CGLGetCurrentContext", framework)
+    is_buffer = _system_symbol(target, "glIsBuffer", framework)
+    if not context or not is_buffer:
+        return None
+    return ("({ unsigned long long eu4_trace_gl_context = (unsigned long long)"
+            f"((void *(*)()){context:#x})(); eu4_trace_gl_context ? eu4_trace_gl_context | "
+            f"(((unsigned char (*)(unsigned)){is_buffer:#x})({index}u) != 0) : 0ULL; }})")
+
+
+def _buffer_liveness(frame, expression, deadline):
+    remaining = min(5_000_000, int((deadline - time.monotonic()) * 1_000_000))
+    if not expression or remaining <= 0:
+        return None
+    options = lldb.SBExpressionOptions()
+    options.SetLanguage(lldb.eLanguageTypeC_plus_plus)
+    options.SetTimeoutInMicroSeconds(remaining)
+    options.SetTryAllThreads(False)
+    options.SetStopOthers(True)
+    options.SetIgnoreBreakpoints(True)
+    options.SetUnwindOnError(True)
+    value = frame.EvaluateExpression(expression, options)
+    return (value.GetValueAsUnsigned() or None) if value.GetError().Success() else None
+
+
 def _capture(debugger, listener, spec, process, target, thread, breakpoint,
              deadline, error, candidate, image_base, refusal=None):
     """Capture one breakpoint invocation as an authentic observation record."""
     record = {}
+    module = None
     process.SetSelectedThread(thread)
     frame = thread.GetSelectedFrame()
     record["thread_id"] = thread.GetThreadID()
@@ -309,9 +410,26 @@ def _capture(debugger, listener, spec, process, target, thread, breakpoint,
             record["status"] = "incomplete"
             record["detail"] = failure
             return record, failure
-    thread, step_error = _wait_for_return(
-        debugger, listener, process, target, thread, breakpoint,
-        record.get("return_address"), entry_rsp, deadline, refusal)
+    lifetime = witness = probe = None
+    if spec["rva"] == DESTROY_VERTEX_BUFFER_ENTRY:
+        header = _register_value(frame, "rdi")
+        data = process.ReadMemory(header, 12, error) if header else b""
+        if data and len(data) == 12 and error.Success():
+            index = struct.unpack_from("<I", data, 8)[0]
+            probe = _buffer_liveness_probe(target, module, spec.get("mode") == "metal-live",
+                                          header, index)
+            lifetime = {"header_address": header, "header": data.hex(),
+                        "before": _buffer_liveness(frame, probe, deadline)}
+            record["registers"]["entry"]["rdi"] = header
+            witness = _HeaderFree(process, target, thread.GetThreadID(), header)
+    try:
+        thread, step_error = _wait_for_return(
+            debugger, listener, process, target, thread, breakpoint,
+            record.get("return_address"), entry_rsp, deadline, refusal,
+            observe_stop=witness.observe if witness is not None else None)
+    finally:
+        if witness is not None:
+            lifetime["free_returns"] = witness.close()
     process.SetSelectedThread(thread)
     frame = thread.GetSelectedFrame()
     record["registers"]["exit"] = _registers(frame, spec["registers"])
@@ -333,6 +451,10 @@ def _capture(debugger, listener, spec, process, target, thread, breakpoint,
     record["stack_matched"] = (
         isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
         and exit_rsp == entry_rsp + 8)
+    if lifetime is not None:
+        lifetime["after"] = (_buffer_liveness(frame, probe, deadline)
+                             if record["returned"] else None)
+        record["vertex_buffer_lifetime"] = lifetime
     if window_probe and entry_window_state == "pre_window":
         exit_sample, _exit_state, exit_failure = _probe_window(display, process, deadline)
         record["window_observation_exit"] = exit_sample

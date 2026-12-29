@@ -697,10 +697,17 @@ void control_default_target_and_resource_registries() {
               buffer_index != EU4_NO_BUFFER &&
               eu4_live_metal_lookup_buffer(adapter, buffer_header) == buffer_index,
           c, "buffer creation and lookup failed");
+    const uint64_t owner = reinterpret_cast<uintptr_t>(adapter);
+    check(eu4_live_metal_buffer_liveness(adapter, buffer_header, buffer_index) == (owner | 1) &&
+              eu4_live_metal_buffer_liveness(adapter, buffer_reuse, buffer_index) == 0,
+          c, "live buffer state must match the registered header");
     check(eu4_live_metal_destroy_buffer(adapter, buffer_header, reason,
                                         sizeof reason) == EU4_OK &&
               eu4_live_metal_lookup_buffer(adapter, buffer_header) == EU4_NO_BUFFER,
           c, "buffer retirement did not remove the identity");
+    check(eu4_live_metal_buffer_liveness(adapter, buffer_header, buffer_index) == owner &&
+              eu4_live_metal_buffer_liveness(adapter, buffer_header, EU4_NO_BUFFER) == 0,
+          c, "retired slot must be observed separately from an unknown buffer");
     uint32_t buffer_again = EU4_NO_BUFFER;
     check(eu4_live_metal_create_buffer(adapter, buffer_reuse,
                                        Eu4Bytes{payload, sizeof payload}, false,
