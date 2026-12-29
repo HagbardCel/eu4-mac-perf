@@ -1363,12 +1363,16 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
       scientific: { status: 'unestablished', problems: ['pre-launch validation refused'] } },
     { ok: false, status: 'failed', operational: { ok: false, settled: true,
       problems: ['settings_missing: no settings.txt'] } },
+    { ok: false, status: 'failed', operational: { ok: false, settled: true,
+      execution_outcome: 'not_started', problems: ['display_mode_unavailable. Retry exhausted.'],
+      display_preflight: [{ retry: 'started' }, { retry: 'exhausted' }] } },
   ]) {
     const settledFailure = await opened({ worker: settledWorker(failure) })
     const operational = failure.operational.ok === false && failure.request_error !== true
     if (operational) settledFailure.h.jobs.push({ id: 'job-op' })
     const pending = capture(settledFailure.h, settledFailure)
-    if (operational) await assert.rejects(pending, /operational failure/)
+    if (operational) await assert.rejects(pending, failure.operational.display_preflight
+      ? /display_mode_unavailable.*Retry exhausted.*Launch record: .*launch-.*\.json/ : /operational failure/)
     else assert.deepEqual((await pending).operational, failure.operational)
     await tick()
     assert.equal(settledFailure.h.blocked().length, operational ? 1 : 0)
@@ -1386,15 +1390,18 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
       assert.equal(launch.operational.checkpoint, settledFailure.h.head)
       assert.equal(launch.settled, git(settledFailure.h.workspace, 'rev-parse', 'HEAD'))
       assert.equal(launch.operational.session, 'fixture')
+      assert.deepEqual(launch.operational.settlement, failure.operational)
       assert.match(launch.operational.message, /durable checkpoint at failure=/)
       assert.doesNotMatch(launch.operational.message, /execution frontier unchanged/)
     }
   }
   const guard = await opened({ worker: settledWorker({ ok: false, status: 'unsupported',
     operational: { ok: true, settled: true, problems: [] },
+    notice: 'Display preflight recovered on its only retry (display_mode_unavailable).',
     scientific: { status: 'unsupported', problems: [], diagnostics: [] } }) })
   const guarded = await capture(guard.h, guard)
   assert.equal(guarded.scientific.status, 'unsupported')
+  assert.match(guarded.notice, /recovered on its only retry/)
   assert.equal(guard.h.blocked().length, 0)
   await settle(guard)
   assert.equal((await guard.admit(2)).kind, 'enter')

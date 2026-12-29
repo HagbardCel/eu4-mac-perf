@@ -10,8 +10,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The Window 16 ceiling is reconciled to the final corrected
-census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
+**Harness limits.** The Window 17 display preflight change has operator approval
+for up to **115 net harness LOC** in that scope. It uses **115 LOC**, for a
+working census of **71,989 harness LOC**. The Window 16 ceiling is reconciled to
+the final corrected census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
 **+327** over PR #384's `71,547 LOC` at `4f7bacdd`, comprising **+114**
 enabling and **+213** tests). The reviewed head `7942008d` measured **71,705
 LOC** (**+158**: **+60** enabling, **+98** tests); the PR #385 review
@@ -38,6 +40,34 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 17 display preflight recovery
+
+Extends the existing shared display owner and replaces the ambiguous
+`display_observation_incomplete` refusal. The existing display probe, lease,
+deadline, and launch and restoration receipts carry the observation through
+capture and trace. Only a classified transient display observation is retried.
+The focused controls cover retry eligibility, cancellation, deadline, receipt
+retention, terminal tool output, and continued stop on unsettled operation.
+
+| Role / Responsibility | Added from `53adc9ba` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Shared display preflight, capture, and trace | 85 | 28 | +57 |
+| Harness — Operational tool response and launch record | 3 | 1 | +2 |
+| Harness — Existing Python and DSH controls | 93 | 37 | +56 |
+| **Total Harness (ΔH)** | **181** | **66** | **+115** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **71,989 LOC** (**+17,599** from B0), migration **14,356 LOC**,
+total **86,345 LOC**. Temporary overlap is zero. The review follow-up added
+five enabling and eight test lines net.
+
+Both architecture builds are current. DSH passed 35/35 checks, and focused
+Python checks passed 58 with three host process-state skips. Verification was
+local.
+
+The separate baseline comparison reproduced the same 19 native fixture failures
+on `53adc9ba` and the PR checkout with the same binaries.
 
 ### Window 16 harness, progression & ergonomics remediation (`redevelopment`, 2026-12-29)
 

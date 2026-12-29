@@ -433,11 +433,12 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         except OSError as error:
             reason = str(run_error) if run_error else \
                 f"the acquisition record could not be retained: {error}"
-            return _failure_result(root, mode, effective, [reason],
-                                   settled=live_session.session_settled(session),
-                                   scientific_problems=(reason,))
+            result = _failure_result(root, mode, effective, [reason],
+                                     settled=live_session.session_settled(session),
+                                     scientific_problems=(reason,))
+            return live_session.display_result(result, session)
         report = acquisition_report(root)
-        return _public_summary(report, root, mode, effective)
+        return live_session.display_result(_public_summary(report, root, mode, effective), session)
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
@@ -454,7 +455,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 outcome=outcome, settled=settled)
             if root is not None and settled and not preserve:
                 shutil.rmtree(root, ignore_errors=True)
-            return result
+            return live_session.display_result(result, session)
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise TraceError(str(error)) from None

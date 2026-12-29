@@ -14,7 +14,6 @@ import ctypes
 import errno
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import pwd
@@ -36,6 +35,10 @@ DEFAULT_MARGIN = original_process.DEFAULT_MARGIN
 
 class SessionError(RuntimeError):
     """The bounded launch conditions are not established."""
+
+
+class _DisplayUnavailable(SessionError):
+    """The bound virtual display observation is eligible for one retry."""
 
 
 class _SettingsChanged(SessionError):
@@ -267,10 +270,10 @@ def _identifier(*, cancelled=None, deadline=None) -> int | None:
 
 def _number(value) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+            and -sys.float_info.max <= value <= sys.float_info.max)
 
 
-def _display(probe: Path, display_id: int, *, cancelled=None, deadline=None) -> dict:
+def _display(probe: Path, display_id: int, attempt: dict, *, cancelled, deadline) -> dict:
     ran = _run([probe, "display", str(display_id)], 15, cancelled=cancelled,
                deadline=deadline)
     if ran.returncode != 0:
@@ -286,11 +289,15 @@ def _display(probe: Path, display_id: int, *, cancelled=None, deadline=None) -> 
     numeric = ("origin_x", "origin_y", "width", "height", "mode_width", "mode_height")
     integers = ("display_id", "main_display_id", "pixel_width", "pixel_height")
     booleans = ("main", "hidpi", "valid")
-    if (any(not _number(record.get(key)) for key in numeric)
-            or any(type(record.get(key)) is not int for key in integers)
-            or any(type(record.get(key)) is not bool for key in booleans)
-            or record["display_id"] != display_id):
-        raise SessionError("display_observation_incomplete")
+    invalid = [key for key in numeric if not _number(record.get(key))]
+    invalid += [key for key in integers if type(record.get(key)) is not int]
+    invalid += [key for key in booleans if type(record.get(key)) is not bool]
+    attempt["observed"] = {key: record[key] for key in numeric + integers + booleans
+                           if key not in invalid}
+    if invalid:
+        raise SessionError(f"display_probe_contract: invalid fields {', '.join(invalid)}")
+    if record["display_id"] != display_id:
+        raise SessionError(f"display_probe_contract: expected display ID {display_id}")
     try:
         original_process.qualified_display_values(
             record["display_id"], record["main_display_id"], record["width"],
@@ -299,16 +306,64 @@ def _display(probe: Path, display_id: int, *, cancelled=None, deadline=None) -> 
             mode_height=record["mode_height"], main=record["main"],
             hidpi=record["hidpi"], valid=record["valid"])
     except original_process.LaunchError:
-        raise SessionError("display_observation_incomplete") from None
+        primary = record["main_display_id"]
+        mode = (record["mode_width"], record["mode_height"],
+                record["pixel_width"], record["pixel_height"])
+        if (primary > 0 and primary != display_id and not record["main"]
+                and not record["hidpi"] and (record["width"], record["height"]) == QUALIFIED_DISPLAY):
+            if mode == (0, 0, 0, 0):
+                raise _DisplayUnavailable("display_mode_unavailable: CoreGraphics returned no current mode") from None
+            if mode == QUALIFIED_DISPLAY * 2 and not record["valid"]:
+                raise _DisplayUnavailable("display_inactive: the virtual display is inactive, offline or asleep") from None
+        raise SessionError("display_unqualified: expected a valid non-primary 1920×1200 display with HiDPI off") from None
     return record
 
 
-def find_display(probe: Path, *, cancelled=None, deadline=None) -> dict | None:
-    display_id = _identifier(cancelled=cancelled, deadline=deadline)
-    if display_id is None:
-        return None
-    record = _display(probe, display_id, cancelled=cancelled, deadline=deadline)
-    return record if record["valid"] else None
+def find_display(probe: Path, attempts: list[dict], *, cancelled, deadline) -> dict:
+    for number in (1, 2):
+        attempt = {}
+        attempts.append(attempt)
+        try:
+            display_id = _identifier(cancelled=cancelled, deadline=deadline)
+            attempt["requested_id"] = display_id
+            if display_id is None:
+                raise SessionError("display_unavailable: BetterDisplay did not identify EU4 Test")
+            record = _display(probe, display_id, attempt, cancelled=cancelled, deadline=deadline)
+            attempt["qualified"] = True
+            return record
+        except SessionError as error:
+            reason, _, detail = str(error).partition(": ")
+            attempt.update(reason=reason, detail=detail)
+            transient = isinstance(error, _DisplayUnavailable)
+            if transient and number == 1 and not cancelled() and deadline - time.monotonic() >= 15:
+                attempt["retry"] = "started"
+                continue
+            if reason == "display_probe_cancelled":
+                attempt["retry"] = "cancelled"
+                action = "The observation needs a new admitted run."
+            else:
+                if transient and number == 1:
+                    attempt["retry"] = "skipped because of cancellation or remaining time"
+                else:
+                    attempt["retry"] = "exhausted" if number == 2 else "ineligible"
+                target = "the bound display probe" if attempt.get("requested_id") else "BetterDisplay and its CLI"
+                if transient or reason == "display_unqualified":
+                    target = "the qualified display"
+                action = f"Check {target} before starting a new admitted run."
+            raise SessionError(
+                f"Display preflight: {error}. Retry {attempt['retry']}. "
+                f"Observed {attempt.get('observed', {})}. EU4 did not start and settings were untouched. "
+                f"{action}") from error
+
+
+def display_result(result: dict, session: dict) -> dict:
+    attempts = session.get("display_preflight", [])
+    if len(attempts) == 2 and attempts[-1].get("qualified") is True:
+        reason = attempts[0]["reason"]
+        result["notice"] = f"Display preflight recovered on its only retry ({reason})."
+    if attempts and "reason" in attempts[0] and not result["operational"]["ok"]:
+        result["operational"]["display_preflight"] = attempts
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -612,10 +667,9 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             raise SessionError(f"display probe identity unavailable: {error}") from error
         if probe_digest != binding["files"]["window_probe"][1]:
             raise SessionError("the display probe differs from the operator binding")
-        screen = find_display(paths["window_probe"], cancelled=cancelled,
-                              deadline=helper_deadline)
-        if not screen:
-            raise SessionError("the qualified background display is unavailable")
+        session["display_preflight"] = []
+        screen = find_display(paths["window_probe"], session["display_preflight"],
+                              cancelled=cancelled, deadline=helper_deadline)
         launch_request = original_process.prepare(
             **{key: value for key, value in paths.items() if key != "library"},
             window_pos=f"{int(screen['origin_x'] + DEFAULT_MARGIN)},"
@@ -685,7 +739,9 @@ def settings(session: dict, *, cancelled=lambda: False,
                     primary = {"restored": False, "error": str(error)}
             primary.update(path=record["path"], backup=record["backup"])
             restored = bool(primary.get("restored") is True and not conflict)
-            (destination / "display-restoration.json").write_text(json.dumps(
-                dict(restored=restored, primary=primary, cancelled=bool(cancelled()))))
+            receipt = dict(restored=restored, primary=primary, cancelled=bool(cancelled()))
+            if len(session.get("display_preflight", [])) == 2:
+                receipt["display_preflight"] = session["display_preflight"]
+            (destination / "display-restoration.json").write_text(json.dumps(receipt))
             session["restored"] = restored
 

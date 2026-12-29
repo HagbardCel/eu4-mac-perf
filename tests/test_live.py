@@ -1005,32 +1005,70 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 self.assertEqual(len(descriptors), 2)
 
     def test_display_selection(self):
-        root = support.scratch(self, prefix="display-").resolve()
-        record = {"display_id": 7, "main": False, "hidpi": False, "valid": True,
-                  "main_display_id": 1, "mode_width": 1920, "mode_height": 1200,
-                  "origin_x": 1728, "origin_y": 0, "width": 1920, "height": 1200,
-                  "pixel_width": 1920, "pixel_height": 1200}
-        probe = root / "probe"
-        with (mock.patch.object(live_session, "_identifier", return_value=7),
-              mock.patch.object(live_session, "_display", return_value=record)):
-            display = live_session.find_display(probe)
-            self.assertEqual((display["display_id"], display["origin_x"], display["width"],
-                              display["pixel_width"], display["hidpi"]),
-                             (7, 1728.0, 1920.0, 1920, False))
-        with mock.patch.object(live_session, "_identifier", return_value=None):
-            self.assertIsNone(live_session.find_display(probe))
-        documents = ['{"display_id": 7}', *(
-            json.dumps(dict(record, **change)) for change in (
-                {"main": True}, {"hidpi": True}, {"valid": False},
-                {"main_display_id": 7}, {"width": 3840}, {"mode_height": 1080},
-                {"pixel_height": 2400}, {"origin_x": float("nan")}))]
-        for document in documents:
-            with self.subTest(document=document), mock.patch.object(
-                    live_session, "_run", return_value=mock.Mock(
-                        returncode=0, stdout=document, stderr="")):
-                with self.assertRaisesRegex(
-                        live_session.SessionError, "display_observation_incomplete"):
-                    live_session._display(probe, 7)
+        root, operator, primary, mocks, prepared = self._bounded_fixture("display-")
+        record = mocks.display.find_display.return_value
+        mocks.display.find_display.side_effect = live_session.find_display
+        no_mode = dict(mode_width=0, mode_height=0, pixel_width=0, pixel_height=0)
+        cases = (
+            ("qualified", [{}], None), ("recovered", [no_mode, {}], None),
+            ("exhausted", [no_mode, {"valid": False}], "exhausted"),
+            ("cancelled", [no_mode], "skipped"), ("deadline", [no_mode], "skipped"),
+            ("probe-cancelled", [no_mode, {}], "Retry cancelled.*needs a new admitted run"),
+            ("malformed", [{}], "probe_output"),
+            ("identifier-failed", [], "betterdisplay_output.*Check BetterDisplay"),
+            *(("contract", [change], "display_probe_contract") for change in (
+                {"display_id": 7}, {"origin_x": float("nan")}, {"height": None})),
+            *(("unsafe", [change], "display_unqualified") for change in (
+                {"main": True, **no_mode}, {"hidpi": True, **no_mode}, {"main_display_id": 8},
+                {"width": 3840}, {"mode_height": 1080}, {"pixel_height": 2400})),
+        )
+        for name, changes, error in cases:
+            outputs = [mock.Mock(returncode=0, stdout=json.dumps(dict(record, **change)))
+                       for change in changes]
+            if name == "malformed":
+                outputs[0].stdout = "{"
+            if name == "probe-cancelled":
+                outputs[-1] = SystemExit()
+            state = {}
+            cancelled = (mock.Mock(side_effect=[False] * len(changes) + [True])
+                         if name in ("cancelled", "probe-cancelled") else lambda: False)
+            with (self.subTest(case=name, changes=changes), support.patch_live(mocks),
+                  mock.patch.object(live_session, "_identifier", return_value=8, side_effect=None if changes
+                                    else live_session.SessionError("betterdisplay_output: unreadable identifier")) as identify,
+                  mock.patch.object(live_session.process, "run", side_effect=outputs) as probe,
+                  mock.patch.object(live_session.time, "monotonic",
+                                    side_effect=lambda: 120 if name == "deadline" and probe.called else 100),
+                  mock.patch.object(original_process, "prepare", return_value=prepared) as prepare,
+                  mock.patch.object(original_process, "DEFAULT_SETTINGS", primary)):
+                run = root / name
+                envelope = live_session.bounded(operator, root=run, cancelled=cancelled, state=state)
+                if error:
+                    with self.assertRaisesRegex(live_session.SessionError, error), envelope:
+                        self.fail("launch reached after a refused display")
+                    prepare.assert_not_called()
+                    self.assertFalse(state["settings_owned"])
+                    self.assertTrue(live_session.session_settled(state))
+                    result = live_session.display_result({"operational": {"ok": False}}, state)
+                    self.assertEqual(result["operational"]["display_preflight"], state["display_preflight"])
+                    self.assertEqual(len(result["operational"]["display_preflight"]), identify.call_count)
+                    self.assertNotIn("notice", result)
+                else:
+                    with envelope as session, live_session.settings(session):
+                        prepare.assert_called_once()
+                    result = live_session.display_result({"operational": {"ok": True}}, state)
+                    receipt = json.loads((run / "display-restoration.json").read_text())
+                    if name == "recovered":
+                        self.assertEqual(result["notice"].splitlines(), [
+                            "Display preflight recovered on its only retry (display_mode_unavailable)."])
+                        self.assertEqual(receipt["display_preflight"], state["display_preflight"])
+                        self.assertEqual([a["observed"]["pixel_width"] for a in receipt["display_preflight"]], [0, 1920])
+                        failed = live_session.display_result({"operational": {"ok": False}}, state)
+                        self.assertEqual(failed["operational"]["display_preflight"], receipt["display_preflight"])
+                    else:
+                        self.assertNotIn("notice", result)
+                        self.assertNotIn("display_preflight", receipt)
+                self.assertEqual((identify.call_count, probe.call_count), (max(1, len(changes)), len(changes)))
+                self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
 
     def test_windowed_settings_parser_and_restoration_contract(self):
         root = support.scratch(self, prefix="settings-").resolve()

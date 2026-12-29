@@ -3210,7 +3210,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     if binding is not None:
         for key in ("submitted_request", "artifact_admission"):
             result[key] = result["references"][key]
-    return dict(result, acquisition=str(raw))
+    return live_session.display_result(dict(result, acquisition=str(raw)), session)
 
 
 def _acquire_direct(operator: dict, mode: str, *,
@@ -3296,7 +3296,7 @@ def _settled_failure(error: BaseException, mode: str | None, *,
                                   settled=settled, request_error=request_error)
         if root is not None and settled and not preserve:
             shutil.rmtree(root, ignore_errors=True)
-        return result
+        return live_session.display_result(result, session)
     if root is not None:
         shutil.rmtree(root, ignore_errors=True)
     raise error

@@ -167,7 +167,7 @@ Every run requires admission under an approved launch or tool revision. Policy e
 
 ### Failure and settlement
 
-Preserve the [stop rules](AGENTS.migration.md#checkpoint-and-settle). Continue through scientific disagreements and correct malformed requests. Immediately block on operational failure without retries or shell fallback. Preserve [native settlement](dsh/README.md#deadline-cancellation-checkpoints), reserve, deadline, cancellation, recovery and reporting of uncertainty.
+Preserve the [stop rules](AGENTS.migration.md#checkpoint-and-settle). Continue through scientific disagreements and correct malformed requests. The trusted display preflight may retry a classified transient observation once before launch or settings mutation. Immediately block on terminal operational failure. Agents may not retry live tools or substitute shell execution. Preserve [native settlement](dsh/README.md#deadline-cancellation-checkpoints), reserve, deadline, cancellation, recovery and reporting of uncertainty.
 
 ## 13. Knowledge and documentation
 
