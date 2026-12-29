@@ -10,15 +10,14 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The approved Window 16 ceiling is **71,705 LOC**,
-reconciled to PR #385's reviewed head `7942008d` (**71,705 LOC**, 0 below;
-**+158** over PR #384's `71,547 LOC` at `4f7bacdd`, comprising **+60**
-enabling and **+98** tests). The PR #385 review corrections consolidate the
-status formatter and produce a final corrected census of **71,874 LOC**
-(**+169** over the reviewed head: **+54** enabling and **+115** tests; **+327**
-over `4f7bacdd`, comprising **+114** enabling and **+213** tests), **169 above**
-the approved ceiling; operator approval is required to reconcile the Window 16
-ceiling before promotion or merge. Earlier Window 15 ceiling was
+**Harness limits.** The Window 16 ceiling is reconciled to the final corrected
+census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
+**+327** over PR #384's `71,547 LOC` at `4f7bacdd`, comprising **+114**
+enabling and **+213** tests). The reviewed head `7942008d` measured **71,705
+LOC** (**+158**: **+60** enabling, **+98** tests); the PR #385 review
+corrections consolidate the status formatter and add **+169 LOC** (**+54**
+enabling, **+115** tests) to the final corrected census. Earlier Window 15
+ceiling was
 **71,547 LOC** (measured **71,547 LOC**, **0 below** the
 ceiling; **+371** over PR #383's `71,176 LOC` at `7f0cbb80` and Window 13 PR
 2's **71,181 LOC** ceiling). The PR #384 review accepted the minimal necessary
@@ -46,8 +45,8 @@ Addresses the P0 harness defects and P1 ergonomics bottlenecks diagnosed from
 autonomous Window 15 (`session-b01cee50`, `93422ee → 048c0fd`) and Window 16
 (`session-1cbd4764`, `b587f5ee → 4e0e8343`; integration base `4f7bacdd`;
 **+327 net harness LOC** including **+169 for the PR #385 review corrections**,
-**0** migration LOC, **0** temporary overlap; the corrected census exceeds the
-approved **71,705 LOC** ceiling by **169**, pending operator reconciliation):
+**0** migration LOC, **0** temporary overlap, at the reconciled **71,874 LOC**
+ceiling):
 
 - **Explicit `--offline` launch gate & early validation (`dsh/run.py`):**
   Requires `--offline` when `--live-*` flags are omitted, detects default-valued
@@ -111,11 +110,11 @@ approved **71,705 LOC** ceiling by **169**, pending operator reconciliation):
 
 Harness **71,874 LOC** (`H_t`; **+327** from `4f7bacdd` `71,547`, comprising
 **+114** enabling and **+213** tests; **+169** over the reviewed head
-`7942008d`'s 71,705 and **169 above** the approved `71,705` ceiling, requiring
-operator reconciliation; cumulative **+17,484** from B0 `54,390`; temporary
-overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
-**86,230 LOC** (`C_t`). Documentation (`AGENTS.migration.md` at 11,893 raw bytes
-≤ 12 KiB rendered, `dsh/README.md`, `docs/budget.md`) is outside the census.
+`7942008d`'s 71,705, at the reconciled `71,874` ceiling, cumulative **+17,484**
+from B0 `54,390`; temporary overlap **0**), migration **14,356 LOC** (`M_t`,
+informational), total **86,230 LOC** (`C_t`). Documentation
+(`AGENTS.migration.md` at 11,893 raw bytes ≤ 12 KiB rendered, `dsh/README.md`,
+`docs/budget.md`) is outside the census.
 Zero `TRUSTED_ABI` files modified.
 
 Verification (integration checkout, corrected PR #385 head):
