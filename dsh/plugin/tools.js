@@ -653,7 +653,8 @@ const progressTool = {
 }
 
 export const activeDefinitions = config => [...DEFINITIONS.filter(definition =>
-  config?.emulateAvailable !== false || definition.name !== 'eu4_emulate'),
+  (config?.emulateAvailable !== false || definition.name !== 'eu4_emulate') &&
+  (Boolean(config?.live?.capture) || !definition.live)),
   ...(config?.integrationCommit ? [progressTool] : [])]
 
 export function mountTools(ctx, config) {
@@ -771,7 +772,7 @@ async function invoke(ctx, config, definition, args, exec) {
   const exploration = args.explore?.trim()
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
   if (definition === progressTool && args.action === 'status') {
-    return science.progress(args)
+    return science.progress(args, undefined, session.settlementApplicability?.() ?? null)
   }
   const normalMetal = science && !exploration &&
     (definition.name === 'eu4_trace' || definition.name === 'eu4_capture') && args.mode === 'metal-live'

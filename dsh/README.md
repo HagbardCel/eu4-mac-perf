@@ -258,11 +258,20 @@ ceiling, evidence root, dedicated home and session-history location.
 
 A live-enabled session requires `--live-exe`, `--live-placement-lib`,
 `--live-isolate-lib`, `--live-window-probe`, `--live-capture-lib` and a 15–120
-second `--live-timeout`. Both candidate
+second `--live-timeout` (default `120` when live). Both candidate
 outputs are admitted at launch, must resolve to distinct paths, and may be
 rebuilt during the session; `--live-candidate-metal` must not be combined with
-`--live-capture-mode metal-live`. A launch without live bindings is offline-only
-and conveys no live authority; incomplete live bindings are refused explicitly.
+`--live-capture-mode metal-live` (default `gl` when live). Offline-only sessions
+must pass `--offline` explicitly; `--offline` is mutually exclusive with every
+`--live-*` flag (including default-valued `--live-timeout 120` and
+`--live-capture-mode gl`), and bare launches omitting both are refused before
+admission, locks, or prerequisite checks. In `--offline` mode, `eu4_trace` and
+`eu4_capture` are omitted from the mounted and recognized scientific tool sets,
+the session injects an explicit offline-only notice (static research,
+implementation, and offline diagnostics only; no live correspondence), and
+`update_goal(complete)` is refused because an offline-only session cannot
+establish live migration completion; expiry, checkpoints and genuine blockers
+remain available.
 
 Direct captures and function traces set `SDL_AUDIODRIVER=dummy` in the
 EU4 process environment. This uses the audio backend bundled with the pinned
@@ -307,13 +316,21 @@ or resume, automate the browser or add a supervisor.
    by `controls` in the active launch record); never delete retained evidence
    under `$EU4_EVIDENCE_ROOT/research/`.
    When a harness update changes the reviewed comparator revision or contract
-   SHA (invalidating proof applicability for a settled or active investigation
-   such as `_GfxInitializeTexture`), resume that investigation on the next
-   window without restarting it, discarding retained acquisitions, or reseeding
-   the candidate: re-evaluate retained authentic acquisitions with the updated
-   reviewed comparator wherever their binary identities and provenance remain
-   applicable, repeat live acquisitions only where necessary, and reconcile
-   `docs/status.md` with the recovered native scientific state.
+   SHA, distinguish an unfinished active investigation from historical
+   correspondence. Resume a genuinely unfinished active investigation on the
+   next window without restarting it, discarding retained acquisitions, or
+   reseeding the candidate: re-evaluate retained authentic acquisitions with
+   the updated reviewed comparator wherever their binary identities and
+   provenance remain applicable, repeat live acquisitions only where
+   necessary, and reconcile `docs/status.md` with the recovered native
+   scientific state. Revalidate a completed settlement's historical
+   correspondence only when that correspondence is scientifically consequential
+   (for example a pending obligation or a continuing claim); re-evaluate
+   retained observations with the updated comparator and repeat live
+   acquisitions only where necessary. When a historical settlement has merely
+   lost current proof applicability, continue freely with the next material G
+   gap instead of reopening the old settlement; record any genuine unresolved
+   obligation in its dossier and `docs/status.md`.
 3. Launch on the settled head (or its reconciled descendant) with a newly
    authorized window. A fresh DSH session is required because the owner guard
    rejects prior user messages. Native history remains available for inspection.
@@ -791,9 +808,22 @@ reports `invalid_provenance`). The sandbox prepends the operator-controlled Pyth
 
 ### Scientific progress
 
-Use `eu4_progress` `{"action":"status"}` to inspect the active investigation,
-latest settlement (with `correspondence`: `"og"` or `"ogm"`), and deferred list
-read-only with no mutation or proof-worker invocation.
+Use `eu4_progress` `{"action":"status"}` to inspect a compact, bounded view of
+the active investigation (count plus recent results), latest settlement
+(`correspondence`: `"og"` or `"ogm"`, tri-state `applicable`, bounded
+`invalidated` and granular `rejection_reasons`), and deferred summary
+(`deferred_count` plus up to 5 recent entries) read-only with no mutation or
+proof-worker invocation. `applicable: true` means current applicability was
+established by reconciliation, `false` means it was checked and rejected, and
+`null` means it is not yet established for the current state (for example after
+a mutation, pending background job, or while another investigation prevents
+reconciliation). Historical rejection reasons remain visible. Status summarizes
+complete entries with counts (including omitted counts for dependencies, recent
+results, deferred investigations and effect lists) and shortens only descriptive
+question prose; question and comparison IDs, entry and caller RVAs, effect names
+and dossier paths are always returned exactly. Oversized responses rely on the
+existing DSH spill fallback instead of truncating scientific identifiers;
+underlying scientific state remains lossless.
 
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `effects`, and `scope` with `entry`, `caller` and `invocations` keyed by
@@ -849,7 +879,23 @@ diagnostic. After consequential edits, rebuild and reacquire affected
 observations. Settlement establishes scope for the observed binaries, with
 source-to-binary association recorded as unverified.
 
-Discrepancies reopen when the evidence that resolved them loses applicability.
+Reconciliation distinguishes historical correspondence (established for the
+observed binaries), current proof applicability, and outstanding migration
+obligations. When a comparator update or library rebuild invalidates the latest
+root settlement, `reconcile()` records `settlement.invalidated` and concrete
+`settlement.rejection_reasons` (reusing the same library-state checks for CPU
+and GPU proofs) **without resurrecting the settlement onto `active`**. You may
+`defer` or `open` new G-first investigations without re-running proofs on the
+stale settlement. Carry genuinely outstanding material obligations (such as
+pending Metal verification or consequential revalidation) in dossiers and
+`docs/status.md` before replacing the single settlement slot. A successful root
+settlement that replaces the previous slot reports its compact summary under
+`replaced_settlement` (correspondence, scope, effects, dossier and outstanding
+applicability concerns) and instructs preserving unresolved obligations in the
+existing documentation workflow. `update_goal(complete)`
+continues refusing completion when the latest settlement is `og`-only,
+invalidated, or un-reconciled (and a valid latest settlement alone never proves
+mission-wide completion; cumulative and end-to-end live evidence are required).
 Necessary dependencies keep their effect obligations attached to the parent
 until settlement. If a dependency loses applicability, revisit it using its
 original scope. Normal Metal traces and captures must use the direct `mode`
@@ -882,17 +928,25 @@ entry effect is reported explicitly rather than mapped to another comparator.
 Use `reviewed: true` without `out` for the JSON-only comparison from the
 launcher-bound integration revision. It uses the same admitted references.
 During an active investigation, candidate comparisons also run and report the
-reviewed comparison for that pair. For a candidate negative control, select
-admitted observations with a known material mismatch and pass `control: true`.
-Use the resulting divergent comparison ID as `controls` for the exact
-candidate comparison of the matching observations. Record the scientific
-justification in the dossier. Both comparisons use the same contract digest
-and function entry across both reference and candidate observations. In the
-comparator, set `failed_effects` and non-empty `findings` on a divergent
-result to the effects actually demonstrated incorrect by the control.
-Progression re-admits both control observations (verifying mode pair, entry,
-and request/observation digests) and credits only effects named by both the
-negative and positive results.
+reviewed comparison for that pair. For a candidate negative control, select admitted observations with a known
+material mismatch and pass `control: true`. For a new `LiveContract` without a
+prior broken trace at that entry RVA:
+1. Obtain or reuse an admitted original (`gl`) observation at the function entry.
+2. Introduce a targeted, material defect in G.
+3. Build and acquire the divergent `gl-live` observation.
+4. Run `eu4_live_compare` with `control: true` into a fresh `.build/` directory.
+5. Restore the correct G implementation and rebuild.
+6. Acquire the corrected `gl-live` observation.
+7. Run the positive comparison with the recorded negative-control ID in `controls`.
+8. Settle verified O/G correspondence with `og_only: true`.
+Both comparisons must use the same unchanged comparator digest, function entry,
+and covered material effect across both reference and candidate observations.
+Record the scientific justification in the dossier. In the comparator, set
+`failed_effects` and non-empty `findings` on a divergent result to the effects
+actually demonstrated incorrect by the control. Progression re-admits both
+control observations (verifying mode pair, entry, and request/observation
+digests) and credits only effects named by both the negative and positive
+results.
 The `effects` list names covered effects. Header or argument checks leave
 unobserved GPU effects open. To resolve a discrepancy with a different
 observation, supply its ID in `supersedes` and explain the causal correction

@@ -635,7 +635,7 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(incomplete_result["disposition"], "incomparable")
 
         # Re-admission recomputes every identity and the exact pixel bytes.
-        lib = support.scratch(self, prefix="gpu-lib-") / "libeu4-gl-live.dylib"
+        lib = support.scratch(self, prefix="gpu-lib-").resolve() / "libeu4-gl-live.dylib"
         lib.write_bytes(b"candidate-library")
         actual["library_sha256"] = sha256_bytes(lib.read_bytes())
         exact = fc.gpu_effect_record(
@@ -662,22 +662,22 @@ class ObservationComparisonTests(unittest.TestCase):
 
         with mock.patch.object(fc.artifacts, "build_current", return_value=True), \
                 mock.patch("tools.capture.verified_frame", side_effect=verified):
-            self.assertTrue(fc._gpu_progress_admissible(record, plan))
+            self.assertIsNone(fc._gpu_progress_rejection(record, plan))
             tampered = json.loads(json.dumps(record))
             tampered["observations"][1]["prefix_sha256"] = "2" * 64
-            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            self.assertIsNotNone(fc._gpu_progress_rejection(tampered, plan))
             tampered = json.loads(json.dumps(record))
             tampered["observations"][1]["input_sha256"] = "ignored-workload-digest"
-            self.assertTrue(fc._gpu_progress_admissible(tampered, plan))
+            self.assertIsNone(fc._gpu_progress_rejection(tampered, plan))
             tampered = json.loads(json.dumps(record))
             tampered["observations"][0]["executable_sha256"] = "different"
-            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            self.assertIsNotNone(fc._gpu_progress_rejection(tampered, plan))
             tampered = json.loads(json.dumps(record))
             tampered["effects"] = ["other-effect"]
-            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            self.assertIsNotNone(fc._gpu_progress_rejection(tampered, plan))
             tampered = json.loads(json.dumps(record))
             tampered["reviewed"] = False
-            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            self.assertIsNotNone(fc._gpu_progress_rejection(tampered, plan))
 
     def test_image_comparison_detects_channel_and_alpha_changes(self):
         rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,

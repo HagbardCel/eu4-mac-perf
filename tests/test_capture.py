@@ -2874,8 +2874,37 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     }
                     with mock.patch.object(fc.artifacts, "build_current",
                                            return_value=True):
-                        self.assertTrue(fc._gpu_progress_admissible(record, plan),
-                                        (label, item["pair"]))
+                        self.assertIsNone(fc._gpu_progress_rejection(record, plan),
+                                          (label, item["pair"]))
+                if label == "clear":
+                    contract_sha = fc.sha256_bytes(Path(fc.__file__).read_bytes())
+                    gm_rec = {
+                        "id": "gpu-gm", "pair": "gl-live/metal-live", "reviewed": True,
+                        "revision": plan["revision"], "contract": contract_sha,
+                        "input_differences": {}, "disposition": "exact",
+                        "effects": [effect_name], "findings": [],
+                        "observations": [items[2]["result"]["identity"][k] for k in ("reference", "candidate")],
+                    }
+                    base_plan = {**plan, "workspace": str(fixture.scratch), "reviewedContract": contract_sha}
+                    wrong_lib = fixture.scratch / "wrong-gl-live.dylib"
+                    wrong_lib.write_bytes(b"different-gl-live")
+                    for name, rec, cplan, current, expected in (
+                        ("valid", gm_rec, base_plan, True, None),
+                        ("contract", {**gm_rec, "contract": "0" * 64}, base_plan, True, "reviewed comparator contract SHA changed"),
+                        ("revision", {**gm_rec, "revision": "1" * 40}, base_plan, True, "reviewed comparator revision changed"),
+                        ("missing-lib", gm_rec, {**base_plan, "libraries": {}}, True, "gl-live library binding is missing"),
+                        ("stale-lib", gm_rec, base_plan, False, "gl-live library build is stale"),
+                        ("sha-mismatch", gm_rec, {**base_plan, "libraries": {**plan["libraries"], "gl-live": str(wrong_lib)}}, True, "gl-live library SHA differs from current build"),
+                    ):
+                        full = {**cplan, "records": [rec]}
+                        with (self.subTest(gpu_proof=name),
+                              mock.patch.object(fc.artifacts, "build_current", return_value=current),
+                              mock.patch.object(fc.artifacts, "source", return_value={"head": plan["revision"]}),
+                              mock.patch.object(fc.artifacts, "_git_observation", return_value="")):
+                            self.assertEqual(fc._gpu_progress_rejection(rec, full), expected)
+                            rejected = {}
+                            got = fc.progress_proof(full, rejected)
+                            self.assertEqual((got, rejected), ([rec["id"]], {}) if expected is None else ([], {rec["id"]: expected}))
 
             proof_code = (
                 "import json, sys\n"
@@ -2887,7 +2916,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 "with mock.patch.object(capture, 'TARGET_PATH', Path(data['target'])), "
                 "mock.patch.object(original_process, 'TARGET', Path(data['target'])), "
                 "mock.patch.object(fc.artifacts, 'build_current', return_value=True):\n"
-                "    print('1' if fc._gpu_progress_admissible(data['record'], data['plan']) else '0')\n")
+                "    print('1' if fc._gpu_progress_rejection(data['record'], data['plan']) is None else '0')\n")
             node_source = fixture.scratch / "progression.mjs"
             node_source.write_text(
                 "import { readFileSync } from 'node:fs'\n"

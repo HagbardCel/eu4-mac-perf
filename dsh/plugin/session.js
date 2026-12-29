@@ -259,8 +259,12 @@ export function createSession(ctx, config, scientific = []) {
     const libs = (config.liveLibs ?? []).map(path => {
       try { const st = lstatSync(path); return [path, st.mtimeMs, st.size] } catch { return [path, null, null] }
     })
-    return JSON.stringify([science?.settlement?.(), lastSettled, mutationSeq, libs])
+    const s = science?.settlement?.()
+    return JSON.stringify([s && [s.id, s.results, s.correspondence], lastSettled, mutationSeq, libs])
   }
+  const offlineNotice = () => config.liveAvailable === false
+    ? 'Envelope: offline-only (static research, implementation, and offline diagnostics only; live EU4 capture/trace tools are disabled and cannot establish live correspondence).'
+    : ''
   const validatorDriftNotice = () => {
     const d = config.validatorDrift, sha8 = String(d?.commit ?? '').slice(0, 8)
     if (!d) return ''
@@ -296,6 +300,12 @@ export function createSession(ctx, config, scientific = []) {
     && owns(agent) && admittedTurn === turn && nativeWrapup(messages)
   const activeJobs = () => ctx.get('jobs').list(owner.session.id)
     .filter(job => job.finishedAt === undefined)
+  const settlementApplicability = () => {
+    const settlement = science?.settlement?.()
+    if (!settlement || !proofCheck || activeJobs().length > 0 ||
+        checkedSettlementKey === null || checkedSettlementKey !== settlementKey()) return null
+    return !settlement.invalidated?.length
+  }
 
   ctx.effect(() => {
     const runtime = ctx.get('subprocess')
@@ -608,10 +618,10 @@ export function createSession(ctx, config, scientific = []) {
         const key = JSON.stringify([turn, current?.id, current?.stage])
         if (key !== contextKey || compacted) {
           contextKey = key; compacted = false
-          const drift = validatorDriftNotice()
+          const notices = [offlineNotice(), validatorDriftNotice()].filter(Boolean).join(' ')
           const text = (current
             ? `Active scientific investigation: ${current.question} (${current.id}, stage ${current.stage}). Use eu4_progress and compare the required effects: ${current.effects.join(', ')}.`
-            : 'Use eu4_progress status to inspect state or eu4_progress open for the earliest material gap in scientific evidence.') + (drift ? ` ${drift}` : '')
+            : 'Use eu4_progress status to inspect state or eu4_progress open for the earliest material gap in scientific evidence.') + (notices ? ` ${notices}` : '')
           return { ...decision, messages: [...(decision.messages ?? []), { id: randomUUID(), role: 'user',
             source: { kind: 'eu4-science', form: 'snapshot', sections: [{ name: 'eu4-science', text }] },
             content: [{ type: 'text', text }] }] }
@@ -632,15 +642,19 @@ export function createSession(ctx, config, scientific = []) {
     const args = exec.arguments ?? {}
     const name = exec.name
     if (name === 'update_goal' && args.action === 'complete') {
+      if (config.liveAvailable === false)
+        return 'This offline-only session cannot establish live migration completion; live EU4 execution is unavailable.'
+      const settled = science?.settlement?.()
       if (science?.current())
         return 'Settle the active scientific investigation before requesting goal completion.'
-      if (science?.settlement()?.correspondence === 'og')
+      if (settled?.correspondence === 'og')
         return 'The latest settled investigation established O/G correspondence only; Metal correspondence remains unestablished for mission completion.'
-      if (science?.settlement() && proofCheck
-          && (activeJobs().length > 0 || settlementKey() !== checkedSettlementKey))
+      if (settled && proofCheck && (activeJobs().length > 0 || settlementKey() !== checkedSettlementKey))
         return activeJobs().length > 0
           ? 'Wait for active background jobs to finish and reconcile the settled investigation before requesting goal completion.'
           : 'Reconcile the settled investigation before requesting goal completion.'
+      if (settled?.invalidated?.length)
+        return `The latest settled investigation is no longer applicable to current binaries/revision${settled.rejection_reasons?.length ? ` (${settled.rejection_reasons.join('; ')})` : ''}; re-verify or establish applicable cumulative/live evidence before requesting goal completion.`
     }
     const scientific = scientificTools.has(name)
     if (scientific && !ctx.tools.executable(name, exec.agent, exec.toolSet)
@@ -687,6 +701,7 @@ export function createSession(ctx, config, scientific = []) {
     modifiedPaths,
     trackLive,
     science,
+    settlementApplicability,
     setProofCheck: fn => { proofCheck = fn },
   }
 

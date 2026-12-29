@@ -10,8 +10,15 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The Window 15 ceiling is reconciled to the exact justified
-correction census: **71,547 LOC** (measured **71,547 LOC**, **0 below** the
+**Harness limits.** The Window 16 ceiling is reconciled to the final corrected
+census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
+**+327** over PR #384's `71,547 LOC` at `4f7bacdd`, comprising **+114**
+enabling and **+213** tests). The reviewed head `7942008d` measured **71,705
+LOC** (**+158**: **+60** enabling, **+98** tests); the PR #385 review
+corrections consolidate the status formatter and add **+169 LOC** (**+54**
+enabling, **+115** tests) to the final corrected census. Earlier Window 15
+ceiling was
+**71,547 LOC** (measured **71,547 LOC**, **0 below** the
 ceiling; **+371** over PR #383's `71,176 LOC` at `7f0cbb80` and Window 13 PR
 2's **71,181 LOC** ceiling). The PR #384 review accepted the minimal necessary
 extension for the four localized corrections with no discretionary capacity;
@@ -31,6 +38,91 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 16 harness, progression & ergonomics remediation (`redevelopment`, 2026-12-29)
+
+Addresses the P0 harness defects and P1 ergonomics bottlenecks diagnosed from
+autonomous Window 15 (`session-b01cee50`, `93422ee → 048c0fd`) and Window 16
+(`session-1cbd4764`, `b587f5ee → 4e0e8343`; integration base `4f7bacdd`;
+**+327 net harness LOC** including **+169 for the PR #385 review corrections**,
+**0** migration LOC, **0** temporary overlap, at the reconciled **71,874 LOC**
+ceiling):
+
+- **Explicit `--offline` launch gate & early validation (`dsh/run.py`):**
+  Requires `--offline` when `--live-*` flags are omitted, detects default-valued
+  `--live-timeout 120` and `--live-capture-mode gl` as explicit live flags,
+  rejects bare and conflicting `--offline` + `--live-*` launches immediately
+  after argument parsing (before `resolve`, locks, or admission), and prints an
+  explicit offline-only summary.
+- **Consistent offline live-tool omission, completion boundary & session notice (`dsh/plugin/{index,tools,session}.js`):**
+  Passes the single `live`/`liveAvailable` flag into both `activeDefinitions()`
+  invocations (`createSession` and `mountTools`), omits `eu4_trace`/`eu4_capture`
+  when offline while retaining defense-in-depth `argv` guards, injects an
+  offline-only notice in `agent/pre-step`, ignores reconciliation-written
+  `invalidated`/`rejection_reasons` fields in `settlementKey()` so a single
+  reconciliation settles cleanly, refuses `update_goal(complete)` on
+  non-applicable settlements (after checking pending jobs/reconciliation), and
+  refuses `update_goal(complete)` in offline-only sessions while leaving
+  expiry, checkpoints and genuine blockers available.
+- **Non-resurrecting reconciliation, tri-state `status` & replacement summary (`dsh/plugin/progress.js`):**
+  Replaces `reopenIfInvalid()` with `reconcileSettlement()`, preserving the R10
+  `proof.evaluated` check while storing `invalidated` + concrete
+  `rejection_reasons` only on transitions without resurrecting stale settlements
+  onto `active`. Keeps `open`/`defer` free of proof checks on stale settlements
+  and returns a compact inline `status` view whose `applicable` is
+  `true` (current reconciliation established), `false` (checked and rejected)
+  or `null` (not yet established, including after mutations, pending jobs or
+  during another investigation), reusing session settlement-key/background-job
+  checks without triggering proof work. Preserves historical rejection reasons,
+  keeps scientific identifiers exact (question/comparison IDs, entry/caller
+  RVAs, effect names, dossier paths), limits complete entries with counts for
+  dependencies, recent results, deferred investigations and effect lists,
+  shortens only descriptive question prose, leaves exceptional outputs to the
+  DSH spill fallback, keeps stored state lossless, reuses one
+  `settlementSummary()` for status and `replaced_settlement`, and instructs
+  preserving unresolved obligations on root replacement.
+- **Shared `_library_state()` & granular GPU proof rejection reasons (`validation/function_compare.py`):**
+  Shares `_library_state()` across CPU and GPU proof checks (enforcing canonical
+  library paths for both), extracts `_gpu_progress_rejection()` with specific
+  contract/revision/library/admission/pixel diagnostic causes, and removes the
+  test-only `_gpu_progress_admissible()` wrapper.
+- **Positive & negative controls (`tests/test_{launcher,capture,compare}.py`, `dsh/plugin/tests/integration.test.js`):**
+  Covers bare/default-flag/conflicting `--offline` launches before admission/locks,
+  6 granular GPU proof rejection subtests on the existing
+  `test_native_o_g_m_progression_acceptance` fixture, canonicalized `gpu-lib-`
+  fixture path in `test_compare.py`, offline tool omission/notice with an
+  offline-without-settlement completion negative control, stale/mutation/pending
+  job/successful reconciliation/investigation status applicability, historical
+  rejection reasons, replacement of an O/G-only settlement by an O/G/M
+  settlement, non-resurrecting `ogm`/`og_only` reconciliation,
+  `settlementKey()` stability, and a large-state compact `status` stress test
+  preserving exact real effect names and dossier references.
+
+| Role / Responsibility | Added from `4f7bacdd` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Launcher `--offline` gate & early validation (`dsh/run.py`) | 25 | 14 | +11 |
+| Harness — Offline live-tool omission, notice, completion boundary & applicability (`dsh/plugin/{index,tools,session}.js`) | 29 | 11 | +18 |
+| Harness — Reconciliation, tri-state `status` & replacement summary (`dsh/plugin/progress.js`) | 102 | 27 | +75 |
+| Harness — Shared `_library_state()` & granular GPU rejection reasons (`validation/function_compare.py`) | 55 | 45 | +10 |
+| Harness — Parameterized positive & negative controls (`tests/test_{launcher,capture,compare}.py`, `dsh/plugin/tests/integration.test.js`) | 261 | 48 | +213 |
+| **Total Harness (ΔH)** | **472** | **145** | **+327** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **71,874 LOC** (`H_t`; **+327** from `4f7bacdd` `71,547`, comprising
+**+114** enabling and **+213** tests; **+169** over the reviewed head
+`7942008d`'s 71,705, at the reconciled `71,874` ceiling, cumulative **+17,484**
+from B0 `54,390`; temporary overlap **0**), migration **14,356 LOC** (`M_t`,
+informational), total **86,230 LOC** (`C_t`). Documentation
+(`AGENTS.migration.md` at 11,893 raw bytes ≤ 12 KiB rendered, `dsh/README.md`,
+`docs/budget.md`) is outside the census.
+Zero `TRUSTED_ABI` files modified.
+
+Verification (integration checkout, corrected PR #385 head):
+- **Builds:** both Release architectures current (`ninja: no work to do.`).
+- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js` passed **35/35** (including 12 KiB rendered `AGENTS.migration.md` check, offline omission/notice/completion negative control, tri-state status applicability and historical reasons, replacement summary with shared `settlementSummary()`, non-resurrecting reconciliation, `settlementKey()` stability, and a large-state compact `status` test with exact effect-name and dossier-path preservation).
+- **Capture tests:** `python3.14 -m unittest tests.test_capture.CaptureRoleRoutingTests.test_native_o_g_m_progression_acceptance` passed (**1/1** including all 6 GPU proof subtests).
+- **Compare tests:** `python3.14 -m unittest tests.test_compare` passed (**11/11**).
+- **Prior full Python run (reviewed head):** `python3.14 -m unittest discover -s tests` ran **372 tests (367 passed, 4 skipped GHIDRA/JAVA-dependent, 1 failure in `tests/test_compare.py` due to non-canonical macOS `/var/folders` symlink fixture path)**; fixed with `.resolve()` (0 net LOC) and re-verified above.
 
 ### Window 15 harness, progression & ergonomics remediation (`redevelopment`, 2026-12-28)
 

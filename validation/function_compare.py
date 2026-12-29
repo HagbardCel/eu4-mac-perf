@@ -3303,68 +3303,89 @@ def gpu_effect_record(reference_path: Path | str, actual_path: Path | str,
             "evidence": "gpu", "pixel_exact": bool(pixel_exact)}
 
 
-def _gpu_progress_admissible(record: dict, plan: dict) -> bool:
+def _library_state(mode: str, value: object) -> tuple[str | None, str | None]:
+    if not value:
+        return None, f"{mode} library binding is missing"
+    path = Path(str(value))
+    if not path.is_file():
+        return None, f"{mode} library is missing"
+    if path.resolve() != path:
+        return None, f"{mode} library path is not canonical"
+    if not artifacts.build_current(path):
+        return None, f"{mode} library build is stale"
+    return sha256_bytes(path.read_bytes()), None
+
+
+def _gpu_progress_rejection(
+    record: dict,
+    plan: dict,
+    library_state: dict[str, tuple[str | None, str | None]] | None = None,
+) -> str | None:
     from tools import capture
     from tools.compare import compare_pixels
 
+    if record.get("contract") != plan["reviewedContract"]:
+        return "reviewed comparator contract SHA changed"
+    if record.get("revision") != plan["revision"]:
+        return "reviewed comparator revision changed"
     if (not record.get("reviewed") or record.get("disposition") != "exact" or
-            record.get("contract") != plan["reviewedContract"] or
-            record.get("revision") != plan["revision"] or
             record.get("input_differences") or record.get("findings") or
             record.get("control") or record.get("controls")):
-        return False
+        return "GPU effect record metadata is invalid"
     items = record.get("observations")
     if not isinstance(items, list) or len(items) != 2 or any(
             not isinstance(item, dict) or item.get("kind") != "gpu" or
             item.get("invocation_kind") != "effect" for item in items):
-        return False
+        return "GPU effect record metadata is invalid"
     if tuple(item.get("mode") for item in items) not in ALLOWED_PAIRS:
-        return False
+        return "GPU effect record metadata is invalid"
     if record.get("pair") != "/".join(item["mode"] for item in items):
-        return False
+        return "GPU effect record metadata is invalid"
     admitted = []
     for item in items:
         image = item.get("image")
         if not isinstance(image, str) or not image:
-            return False
+            return "GPU frame observation is no longer admitted"
         mode = item["mode"]
         role = "actual" if mode == "metal-live" else "original" if mode == "gl" else "reference"
         try:
             payload, frame = capture.verified_frame(Path(image), role=role)
         except (capture.CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError):
-            return False
+            return "GPU frame observation is no longer admitted"
         if frame.get("mode") != mode:
-            return False
+            return "GPU frame observation is no longer admitted"
         anchor = _gpu_anchor(frame.get("anchor"))
         if anchor is None:
-            return False
+            return "GPU frame observation is no longer admitted"
         contract, caller, occurrence = anchor
         if frame.get("kind") != contract["kind"]:
-            return False
+            return "GPU frame observation is no longer admitted"
         if (item.get("entry") != contract["entry"] or item.get("caller") != caller or
                 item.get("effect_occurrence") != occurrence or
                 item.get("effect") != contract["effect"] or
                 item.get("prefix_sha256") != frame.get("prefix_sha256") or
                 item.get("resolve_witness") != frame.get("resolve_witness") or
                 item.get("clear_witness") != frame.get("clear_witness")):
-            return False
+            return "GPU frame observation is no longer admitted"
         if (frame.get("executable_sha256") != item.get("executable_sha256") or
                 frame.get("observation_sha256") != item.get("observation_sha256") or
                 frame.get("library_sha256") != item.get("library_sha256")):
-            return False
+            return "GPU frame observation is no longer admitted"
         if mode != "gl":
-            expected_library = (plan.get("libraries") or {}).get(mode)
-            if (not isinstance(expected_library, str) or
-                    not Path(expected_library).is_file() or
-                    item.get("library_sha256") !=
-                    sha256_bytes(Path(expected_library).read_bytes()) or
-                    not artifacts.build_current(Path(expected_library))):
-                return False
+            current_sha, lib_err = (
+                library_state.get(mode, (None, f"{mode} library binding is missing"))
+                if library_state is not None
+                else _library_state(mode, (plan.get("libraries") or {}).get(mode)))
+            if lib_err:
+                return lib_err
+            if current_sha != item.get("library_sha256"):
+                return f"{mode} library SHA differs from current build"
         admitted.append((payload, frame))
     first, second = admitted[0][1], admitted[1][1]
     if (first.get("executable_sha256") != second.get("executable_sha256") or
-            first.get("anchor") != second.get("anchor")):
-        return False
+            first.get("anchor") != second.get("anchor") or
+            first["width"] != second["width"] or first["height"] != second["height"]):
+        return "GPU pixel evaluation no longer establishes exact effect"
     try:
         statistics = compare_pixels(
             admitted[0][0], admitted[1][0], width=first["width"],
@@ -3372,14 +3393,14 @@ def _gpu_progress_admissible(record: dict, plan: dict) -> bool:
             reference_origin=first["origin"], actual_layout=second["layout"],
             actual_origin=second["origin"])
     except (ValueError, TypeError, KeyError):
-        return False
-    if first["width"] != second["width"] or first["height"] != second["height"]:
-        return False
+        return "GPU pixel evaluation no longer establishes exact effect"
     evaluation = _gpu_evaluation(first, second, statistics["exact"])
     if evaluation is None or evaluation["disposition"] != "exact":
-        return False
-    return (record.get("effects") == evaluation["effects"] and
-            evaluation["effects"] == [evaluation["contract"]["effect"]])
+        return "GPU pixel evaluation no longer establishes exact effect"
+    if not (record.get("effects") == evaluation["effects"] and
+            evaluation["effects"] == [evaluation["contract"]["effect"]]):
+        return "GPU pixel evaluation no longer establishes exact effect"
+    return None
 
 
 def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[str]:
@@ -3397,19 +3418,8 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
         candidate_contract = sha256_bytes(admitted_output_file(contract, workspace).read_bytes())
     except (EvidenceError, OSError):
         candidate_contract = None
-    def _library_state(mode: str, value: object) -> tuple[str | None, str | None]:
-        if not value:
-            return None, f"{mode} library binding is missing"
-        path = Path(str(value))
-        if not path.is_file():
-            return None, f"{mode} library is missing"
-        if path.resolve() != path:
-            return None, f"{mode} library path is not canonical"
-        if not artifacts.build_current(path):
-            return None, f"{mode} library build is stale"
-        return sha256_bytes(path.read_bytes()), None
-
-    library_state = {mode: _library_state(mode, value) for mode, value in plan["libraries"].items()}
+    library_state = {mode: _library_state(mode, value)
+                     for mode, value in (plan.get("libraries") or {}).items()}
 
     def admit_pair(items: list[dict], entry: str | None = None) -> list[dict] | None:
         if len(items) != 2 or tuple(item["mode"] for item in items) not in ALLOWED_PAIRS:
@@ -3430,10 +3440,10 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
             if (isinstance(record.get("observations"), list) and
                     any(isinstance(item, dict) and item.get("kind") == "gpu"
                         for item in record["observations"])):
-                if _gpu_progress_admissible(record, plan):
-                    applicable.append(rid)
+                if problem := _gpu_progress_rejection(record, plan, library_state):
+                    note(rid, problem)
                 else:
-                    note(rid, "GPU effect evidence is not admissible for current contract/binaries")
+                    applicable.append(rid)
                 continue
             contract = plan["reviewedContract"] if record["reviewed"] else candidate_contract
             if record["contract"] != contract:
