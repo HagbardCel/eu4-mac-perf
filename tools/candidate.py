@@ -32,6 +32,10 @@ class Refused(RuntimeError):
     """The candidate artifact is not admissible as the executing identity."""
 
 
+class InspectionError(Refused):
+    """A candidate inspection tool failed or returned malformed output."""
+
+
 def inside(root: Path, path: Path) -> bool:
     return root == path or root in path.parents
 
@@ -138,7 +142,10 @@ def gl_refusal(record: dict, site: str | None) -> int:
 
 
 def _tool(name: str) -> str:
-    """The resolved toolchain tool, avoiding the sandboxed /usr/bin xcrun shim."""
+    """The launcher-bound toolchain tool, avoiding the /usr/bin xcrun shim."""
+    bound = os.environ.get(f"EU4_{name.upper()}")
+    if isinstance(bound, str) and bound:
+        return bound
     return shutil.which(name) or f"/usr/bin/{name}"
 
 
@@ -152,15 +159,15 @@ def _run_inspection(command: list[str], *, cancelled=None, deadline=None, label:
     """Run one bounded inspection command with the session cancellation and deadline."""
     timeout = 10.0 if deadline is None else min(10.0, deadline - time.monotonic())
     if timeout <= 0:
-        raise Refused(f"the candidate {label} inspection deadline expired")
+        raise InspectionError(f"the candidate {label} inspection deadline expired")
     try:
         return bounded_run.run(
             command, timeout=timeout, handle_sigterm=False, cancelled=cancelled)
     except OSError as error:
-        raise Refused(f"the candidate {label} inspection failed: {error}") from error
+        raise InspectionError(f"the candidate {label} inspection failed: {error}") from error
     except SystemExit as error:
         if cancelled is not None and cancelled():
-            raise Refused(f"the candidate {label} inspection was cancelled") from error
+            raise InspectionError(f"the candidate {label} inspection was cancelled") from error
         raise
 
 
@@ -170,7 +177,7 @@ def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadli
         [_tool("nm"), "-gU", "-arch", "x86_64", str(library)],
         cancelled=cancelled, deadline=deadline, label="symbol")
     if completed.returncode != 0:
-        raise Refused(_inspection_failure(completed, "symbol"))
+        raise InspectionError(_inspection_failure(completed, "symbol"))
     exported = {parts[-1] for line in completed.stdout.splitlines()
                 if len(parts := line.split()) >= 2}
     if f"_{symbol}" not in exported:
@@ -183,7 +190,7 @@ def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, 
         [_tool("otool"), "-arch", "x86_64", "-s", "__TEXT", "__eu4_gl_sites", str(library)],
         cancelled=cancelled, deadline=deadline, label="site index")
     if completed.returncode != 0:
-        raise Refused(_inspection_failure(completed, "site-index"))
+        raise InspectionError(_inspection_failure(completed, "site-index"))
     lines = completed.stdout.splitlines()
     marker = "Contents of (__TEXT,__eu4_gl_sites) section"
     try:
@@ -198,18 +205,18 @@ def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, 
         try:
             raw.extend(bytes.fromhex("".join(parts[1:])))
         except ValueError as error:
-            raise Refused("the embedded gl-live site index is malformed") from error
+            raise InspectionError("the embedded gl-live site index is malformed") from error
     sites = {}
     for row in raw.decode("utf-8", errors="ignore").replace("\x00", "").splitlines():
         parts = row.split()
         if not parts:
             continue
         if len(parts) != 3:
-            raise Refused("the embedded gl-live site index is malformed")
+            raise InspectionError("the embedded gl-live site index is malformed")
         try:
             sites[parts[0]] = (parts[1], int(parts[2], 16))
         except ValueError as error:
-            raise Refused("the embedded gl-live site index is malformed") from error
+            raise InspectionError("the embedded gl-live site index is malformed") from error
     return sites or None
 
 
@@ -251,12 +258,12 @@ def verify_snapshot(library: Path, *, mode: str, symbol: str | None = None,
 def dependency_closure(dependencies: list[str]) -> None:
     for path in dependencies:
         if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
-            raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
+            raise InspectionError(f"the candidate artifact has an unadmitted executable dependency: {path}")
         if not path.startswith(SYSTEM_DEPENDENCIES):
-            raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
+            raise InspectionError(f"the candidate artifact has an unadmitted executable dependency: {path}")
         resolved = str(Path(path).resolve())
         if not resolved.startswith(SYSTEM_DEPENDENCIES):
-            raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
+            raise InspectionError(f"the candidate artifact has an unadmitted executable dependency: {path}")
 
 
 def verify_dependencies(snapshot: Path, *, cancelled=None) -> None:
@@ -266,15 +273,15 @@ def verify_dependencies(snapshot: Path, *, cancelled=None) -> None:
             [_tool("otool"), "-arch", "x86_64", flag, str(snapshot)],
             cancelled=cancelled, label="dependency closure")
         if completed.returncode != 0 or not completed.stdout.strip():
-            raise Refused(_inspection_failure(completed, "dependency-closure"))
+            raise InspectionError(_inspection_failure(completed, "dependency closure"))
         return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
 
     install, listing = otool("-D"), otool("-L")
     if len(install) < 2 or len(listing) < 3:
-        raise Refused("the candidate dependency closure is malformed")
+        raise InspectionError("the candidate dependency closure is malformed")
     image = listing[1].split(" (compatibility version", 1)[0].strip()
     if install[1] != image:
-        raise Refused("the candidate install identity differs from its image")
+        raise InspectionError("the candidate install identity differs from its image")
     dependency_closure([line.split(" (compatibility version", 1)[0].strip()
                         for line in listing[2:]])
 

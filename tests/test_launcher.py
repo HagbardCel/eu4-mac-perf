@@ -200,7 +200,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                     hold_lock=mock.Mock(return_value=0),
                     admit=mock.Mock(return_value={"branch": "b", "head": "b" * 40}),
                     sandbox_profile=mock.Mock(return_value="(version 1)"),
-                    compiler_environment=mock.Mock(return_value={}),
+                    compiler_environment=mock.Mock(return_value={
+                        "EU4_NM": "/x/nm", "EU4_OTOOL": "/x/otool"}),
                     run_once=mock.Mock(return_value=""),
                     verify_integration_gl_host=mock.Mock(),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
@@ -237,6 +238,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             offline = run_cli(offline_argv)
             offline_output = last["stdout"]
         self.assertEqual(live["live"]["capture"]["mode"], "gl")
+        self.assertEqual(live["qualifierEnvironment"]["EU4_NM"], "/x/nm")
+        self.assertEqual(live["qualifierEnvironment"]["EU4_OTOOL"], "/x/otool")
         self.assertEqual(live["live"]["capture"]["gameArguments"],
                          ["--start_tag=VEN", "--continuelastsave"])
         self.assertEqual(live["live"]["capture"]["continueSave"],

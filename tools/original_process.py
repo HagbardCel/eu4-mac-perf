@@ -515,6 +515,9 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
         problems.append("the launch receipt is not bound to request.json")
     if config_sha256 is not None and launch.get("config_sha256") != config_sha256:
         problems.append("the launch receipt is not bound to metal-live-config.json")
+    if launch.get("scenario") != request.get("scenario") and (
+            launch.get("scenario") is not None or request.get("scenario") is not None):
+        problems.append("the launch receipt scenario differs from the request")
     launch_pid = _pos_int(launch.get("pid"))
     if launch_pid is None:
         problems.append("the launch receipt has no positive process identity")
@@ -671,9 +674,17 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         libraries = [library] + ([candidate] if candidate is not None else [])
         env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
         env[env_var[0]] = env_var[1]
+        scenario = {}
+        if isinstance(prepared.get("scenario"), dict):
+            scenario.update(prepared["scenario"])
+        if isinstance(request.get("scenario"), dict):
+            scenario.update(request["scenario"])
+        if request.get("arguments") and "arguments" not in scenario:
+            scenario["arguments"] = list(request["arguments"])
         receipt = dict(prepared, display=display, window_probes=[], isolated=False,
                        loaded=False, stopping_reason="not_started",
-                       audio_driver=env.get("SDL_AUDIODRIVER"), **receipt_extra)
+                       audio_driver=env.get("SDL_AUDIODRIVER"),
+                       **({"scenario": scenario} if scenario else {}), **receipt_extra)
         complete = lambda placed: complete_fn(receipt, placed)
         stopping = False
 

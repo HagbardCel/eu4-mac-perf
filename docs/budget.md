@@ -63,10 +63,14 @@ for Node under Seatbelt (`tools/candidate.py`, `dsh/run.py`); and record the
 one-scene/one-fallback priority in the migration brief and standing goal
 (`AGENTS.migration.md`, `dsh/run.py`). The restore owner keeps the previous
 continuation file and removes the scenario copy; settings, display, focus
-guard and cleanup owners are unchanged. Estimated and actual growth is **+363
-net harness LOC** (+245 enabling, +118 tests), bringing the working census to
-**73,059 harness LOC**, with **14,282 migration LOC** (informational) and
-**87,341 total LOC**. The enabling growth exceeds 200 LOC because the route
+guard and cleanup owners are unchanged. Review corrections tighten restoration
+to preserve unexpected continuation edits, wait for verified termination, use
+a fresh owned save copy, bind resolved tool paths into privileged workers,
+classify dependency-inspection failures operationally, and retain scenario
+identity in admissions/requests/receipts. Actual growth is **+501 net harness
+LOC** (+306 enabling, +195 tests), bringing the working census to **73,197
+harness LOC**, with **14,282 migration LOC** (informational) and **87,479 total
+LOC**. The enabling growth exceeds 200 LOC because the route
 must preserve the existing launch envelope and restore user data; no
 alternative smaller integration existed without weakening those safeguards.
 Temporary overlap is zero. Verification: focused Python suites

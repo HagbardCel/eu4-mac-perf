@@ -3264,6 +3264,29 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertIsNone(summary["source"])
                 self.assertIsNone(summary["references"]["artifact_admission"])
 
+    def test_candidate_inspection_failure_is_operational(self):
+        fixture = self.fixture(gl_live=True)
+        with self.patched(fixture, runner=AssertionError("process launched")), \
+                mock.patch.object(artifacts, "verify_dependencies",
+                                  side_effect=artifacts.InspectionError(
+                                      "the candidate dependency closure inspection failed: simulated otool")):
+            result = capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertEqual((result["ok"], result["operational"]["settled"],
+                          result.get("request_error")), (False, True, None))
+        self.assertIn("simulated otool", " ".join(result["operational"]["problems"]))
+
+    def test_capture_retains_effective_scenario_in_request_and_receipt(self):
+        fixture = self.fixture(gl_live=True)
+        fixture.operator["gameArguments"] = ["--continuelastsave"]
+        result, seen = self.run_acquire(fixture)
+        self.assertTrue(result["operational"]["ok"], result)
+        self.assertEqual(seen["effective"]["scenario"],
+                         {"arguments": ["--continuelastsave"]})
+        request = json.loads((seen["raw"] / "request.json").read_text())
+        self.assertEqual(request["scenario"], {"arguments": ["--continuelastsave"]})
+        admission = json.loads((seen["raw"].parent / "artifact-admission.json").read_text())
+        self.assertEqual(admission["scenario"], {"arguments": ["--continuelastsave"]})
+
     def test_gl_live_capture_refuses_absent_or_conflicting_bindings(self):
         for mutate, message in (
                 (lambda op, f: op.pop("candidateGl"), "reconstructed-GL candidate"),

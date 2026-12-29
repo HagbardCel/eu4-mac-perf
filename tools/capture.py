@@ -796,6 +796,8 @@ def _derive_effective(submitted: dict, admission: dict) -> dict:
     effective = {**submitted,
                  "library": {"path": library["snapshot_path"],
                              "sha256": library["sha256"]}}
+    if isinstance(admission.get("scenario"), dict):
+        effective["scenario"] = admission["scenario"]
     if submitted.get("mode") == "gl-live":
         effective["observer"] = admission.get("observer")
         return effective
@@ -3018,6 +3020,8 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
             prepared, binding, artifacts.evidence_root(), root)
     if mode == "gl-live":
         admission["observer"] = observer
+    if isinstance(prepared.get("scenario"), dict):
+        admission["scenario"] = prepared["scenario"]
     effective = _derive_effective(prepared, admission)
     effective_bytes = live_session.json_bytes(effective)
     return effective, effective_bytes, artifacts.finalize(admission, effective_bytes)
@@ -3071,6 +3075,9 @@ def _acquire(directory: Path, operator: dict) -> dict:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureRequestError(
                 "the bounded session deadline closed before artifact preparation")
+        scenario = live_session.scenario_metadata(operator)
+        if scenario:
+            prepared = {**prepared, "scenario": scenario}
         _verify_request(prepared, problems, verify_prepared=False, effective=False)
         if problems:
             raise CaptureRequestError(", ".join(problems))
@@ -3145,6 +3152,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     prepared, binding, request, root, mode,
                     observer=observer if is_gl_live else None,
                     cancelled=cancelled)
+            except artifacts.InspectionError:
+                raise
             except artifacts.Refused as error:
                 raise CaptureRequestError(str(error)) from None
         elif is_metal and prepared.get("prepared_programs"):
@@ -3155,7 +3164,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
                 "association_sha256": binding_record["association_sha256"]}}
             effective_bytes = live_session.json_bytes(effective)
         else:
-            effective, effective_bytes = prepared, request
+            effective = prepared
+            effective_bytes = live_session.json_bytes(effective) if scenario else request
         if is_gl_live:
             try:
                 artifacts.verify_snapshot(

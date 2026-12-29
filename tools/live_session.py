@@ -22,6 +22,7 @@ import shutil
 import signal
 import sys
 import time
+import uuid
 import zipfile
 
 from tools import original_process, process
@@ -616,15 +617,37 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
     if sha256_file(path) != digest:
         raise SessionError("scenario_save_changed: the pinned save differs from its digest")
     user_data = Path(user_data)
+    continue_path = user_data / "continue_game.json"
+    backup = Path(run_dir) / "display" / "continue_game.json.original"
+    if continue_path.is_symlink():
+        raise SessionError(f"scenario_continuation_symlink: {continue_path}")
+    try:
+        original = continue_path.read_bytes()
+    except FileNotFoundError:
+        original = None
+    except OSError as error:
+        raise SessionError(f"scenario_continuation_unreadable: {error}") from error
+    date, title = _save_metadata(path)
     save_dir = user_data / "save games"
-    save_dir.mkdir(parents=True, exist_ok=True)
-    working = save_dir / f"EU4Scenario_{digest[:16]}.eu4"
-    created = not working.exists()
-    if working.is_symlink() or (working.exists() and not working.is_file()):
-        raise SessionError(f"scenario_save_conflict: {working}")
-    if not created and sha256_file(working) != digest:
-        raise SessionError(f"scenario_save_conflict: {working}")
-    if created:
+    working = save_dir / f"EU4Scenario_{digest[:16]}_{uuid.uuid4().hex[:8]}.eu4"
+    prepared = json.dumps({
+        "title": title or path.stem,
+        "desc": "Pinned migration scenario",
+        "date": date,
+        "filename": f"save games/{working.name}",
+    }, indent=2).encode("utf-8") + b"\n"
+    record = {"path": str(continue_path), "backup": str(backup),
+              "original_sha256": None if original is None else sha256_bytes(original),
+              "existed": original is not None, "prepared": prepared,
+              "save_path": str(working), "save_sha256": digest,
+              "save_backup": str(Path(run_dir) / "display" / "scenario-working-save.changed.eu4")}
+    if state is not None:
+        state["continuation"] = record
+    try:
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        if original is not None:
+            _atomic_write(backup, original)
+        save_dir.mkdir(parents=True, exist_ok=True)
         temporary = working.with_name(f".{working.name}.harness-tmp")
         try:
             shutil.copyfile(path, temporary)
@@ -635,50 +658,21 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
         finally:
             with suppress(OSError):
                 temporary.unlink()
-    continue_path = user_data / "continue_game.json"
-    backup = Path(run_dir) / "display" / "continue_game.json.original"
-    backup.parent.mkdir(parents=True, exist_ok=True)
-    if continue_path.is_symlink():
-        raise SessionError(f"scenario_continuation_symlink: {continue_path}")
-    try:
-        original = continue_path.read_bytes()
-    except FileNotFoundError:
-        original = None
-    except OSError as error:
-        raise SessionError(f"scenario_continuation_unreadable: {error}") from error
-    try:
-        if original is not None:
-            _atomic_write(backup, original)
-        date, title = _save_metadata(path)
-        prepared = json.dumps({
-            "title": title or path.stem,
-            "desc": "Pinned migration scenario",
-            "date": date,
-            "filename": f"save games/{working.name}",
-        }, indent=2).encode("utf-8") + b"\n"
-        record = {"path": str(continue_path), "backup": str(backup),
-                  "original_sha256": None if original is None else sha256_bytes(original),
-                  "existed": original is not None, "prepared": prepared,
-                  "save_path": str(working), "save_sha256": digest,
-                  "save_created": created,
-                  "save_backup": str(Path(run_dir) / "display" / "scenario-working-save.changed.eu4")}
-        if state is not None:
-            state["continuation"] = record
         if original != prepared:
             try:
                 _atomic_write(continue_path, prepared, expected=original)
             except _SettingsChanged as error:
                 raise SessionError(f"scenario_changed: {continue_path}") from error
     except BaseException:
-        if created:
-            with suppress(OSError):
+        with suppress(OSError):
+            if working.is_file() and not working.is_symlink():
                 working.unlink()
         raise
     return record
 
 
-def restore_continuation(record: dict, *, game_normalized: bool = False) -> dict:
-    """Restore the continuation file and remove the launcher's working save."""
+def restore_continuation(record: dict) -> dict:
+    """Restore an unchanged continuation file and remove the owned working save."""
     path, backup = Path(record["path"]), Path(record["backup"])
     if record.get("existed") is True:
         if not backup.is_file():
@@ -700,7 +694,7 @@ def restore_continuation(record: dict, *, game_normalized: bool = False) -> dict
     result = {"restored": False, "reason": "termination unestablished"}
     if current == original:
         result.update(restored=True, reason="already_original")
-    elif current == prepared or game_normalized:
+    elif current == prepared:
         try:
             if original is None:
                 path.unlink(missing_ok=True)
@@ -712,12 +706,11 @@ def restore_continuation(record: dict, *, game_normalized: bool = False) -> dict
             actual = path.read_bytes() if path.exists() else None
             verified = actual == original
             result.update(restored=verified,
-                          reason="restored" if verified else "restore_unverified",
-                          game_changed=current != prepared)
+                          reason="restored" if verified else "restore_unverified")
     else:
         result.update(reason="conflict", conflict=True)
     working = Path(record["save_path"])
-    if record.get("save_created") is True and working.is_file() and not working.is_symlink():
+    if working.is_file() and not working.is_symlink():
         try:
             if sha256_file(working) != record.get("save_sha256"):
                 shutil.copyfile(working, record["save_backup"])
@@ -794,6 +787,22 @@ def restore_settings(record: dict, *, game_normalized: bool = False) -> dict:
         sha256=sha256_bytes(actual))
 
 
+def scenario_metadata(binding: dict) -> dict:
+    """The effective pinned-save and game-argument identity of one binding."""
+    scenario = {}
+    arguments = original_process.launch_arguments(binding.get("gameArguments"))
+    if arguments:
+        scenario["arguments"] = arguments
+    if binding.get("continueSave") is not None:
+        continue_save = binding["continueSave"]
+        if not isinstance(continue_save, dict) or \
+                not isinstance(continue_save.get("sha256"), str) or \
+                re.fullmatch(r"[0-9a-f]{64}", continue_save["sha256"]) is None:
+            raise SessionError("scenario_save_malformed: the pinned save binding is invalid")
+        scenario["save_sha256"] = continue_save["sha256"]
+    return scenario
+
+
 @contextmanager
 def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             state: dict | None = None):
@@ -830,6 +839,9 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             pixel_height=int(screen["pixel_height"]),
             arguments=binding.get("gameArguments"),
             handle_sigterm=False, cancelled=cancelled, deadline=helper_deadline)
+        scenario = scenario_metadata(binding)
+        if scenario:
+            launch_request["scenario"] = scenario
         if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
                for key, role in (("placement_library", "placement"),
                                  ("isolation_library", "isolate"),
@@ -905,12 +917,18 @@ def settings(session: dict, *, cancelled=lambda: False,
             continuation = session.get("continuation")
             continuation_result = None
             if continuation:
-                try:
-                    continuation_result = restore_continuation(
-                        continuation, game_normalized=launch_state == "terminated")
-                except (OSError, SessionError) as error:
+                if launch_state in ("terminated", "not_started"):
+                    try:
+                        continuation_result = restore_continuation(continuation)
+                    except (OSError, SessionError) as error:
+                        continuation_result = {
+                            "restored": False, "error": str(error),
+                            "path": continuation.get("path"),
+                            "backup": continuation.get("backup"),
+                            "save_path": continuation.get("save_path")}
+                else:
                     continuation_result = {
-                        "restored": False, "error": str(error),
+                        "restored": False, "reason": "termination unestablished",
                         "path": continuation.get("path"),
                         "backup": continuation.get("backup"),
                         "save_path": continuation.get("save_path")}

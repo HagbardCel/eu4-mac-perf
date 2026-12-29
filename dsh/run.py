@@ -314,11 +314,22 @@ def python_bin_dir(executable: str | None = None) -> Path:
     return resolved.parent
 
 
+def toolchain_tools() -> dict:
+    tools = {}
+    for name in ("nm", "otool"):
+        path = run_once(["/usr/bin/xcrun", "--find", name]).strip()
+        if not Path(path).is_file():
+            raise SystemExit(f"run: resolved {name} is unavailable: {path}")
+        tools[f"EU4_{name.upper()}"] = path
+    return tools
+
+
 def compiler_environment(py_bin: Path | None = None) -> dict:
     clang, clangxx, real_git = (run_once(["/usr/bin/xcrun", "--find", name]).strip()
                                 for name in ("clang", "clang++", "git"))
     sdk = run_once(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"]).strip()
-    env = {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk, "GIT": real_git}
+    env = {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk, "GIT": real_git,
+           **toolchain_tools()}
     if py_bin is not None:
         env["PYTHON_BIN"] = str(py_bin)
     return env
@@ -803,8 +814,9 @@ def main(argv: list[str] | None = None) -> int:
         trusted["emulation"]["scratch"] = Path(
             tempfile.mkdtemp(prefix="eu4-ghidra-", dir="/private/tmp")).resolve()
     workspace = str(paths["candidate"])
+    compiler_env = compiler_environment(py_bin)
     runner = [python, "-I", "-B", str(Path(__file__).resolve()), "--sandbox-worker",
-              workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment(py_bin))]
+              workspace, sandbox_profile(paths, trusted), json.dumps(compiler_env)]
     probe = ("import os,pathlib,subprocess,sys\n"
              "assert pathlib.Path('AGENTS.migration.md').read_bytes()\n"
              "assert len(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())==40\n"
@@ -889,7 +901,10 @@ def main(argv: list[str] | None = None) -> int:
         "researchCorpus": str(trusted["research_corpus"]),
         "emulateAvailable": emulation is not None,
         "diagnostics": list(DIAGNOSTICS), "acquisitionPattern": ACQUISITION,
-        "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
+        "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]),
+                                 "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C",
+                                 **{key: compiler_env[key] for key in ("EU4_NM", "EU4_OTOOL")
+                                    if key in compiler_env}},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],
                    "anchor": identity.get("anchor", identity["head"]),

@@ -147,10 +147,11 @@ The launcher accepts `--live-continue-save <path>` to bind one operator-pinned
 EU4 save. The launch envelope copies it into the GOG user-data save directory,
 writes `continue_game.json` for that copy (backing up the previous continuation
 file), and appends `--continuelastsave` unless the operator already supplied it.
-It restores the continuation file and removes the working copy on settlement;
-a changed game save is retained under the acquisition's `display/` directory.
-The scenario remains subject to the same settings, display, focus-guard and
-cleanup owners. `--live-game-argument <arg>` is repeatable and passes additional
+It restores the continuation file and removes its fresh working copy only after
+verified termination or a pre-launch refusal; unexpected continuation edits are
+preserved and reported as a restoration conflict, and a changed game save is
+retained under the acquisition's `display/` directory. The scenario remains
+subject to the same settings, display, focus-guard and cleanup owners. `--live-game-argument <arg>` is repeatable and passes additional
 bounded arguments to the pinned executable for both direct GL/Metal launches
 and LLDB function traces; use `--live-game-argument=--flag` for leading-dash
 values. Preflight the pinned scenario with two original GL
@@ -855,7 +856,9 @@ established (`applicable_reason`: `"proof_unavailable"`,
 `"pending_reconciliation"`). Historical rejection reasons remain visible. Before
 settings changes or launch, `tools/candidate.py` validates the digest-verified
 candidate snapshot with the resolved `nm` and `otool` toolchain (bypassing the
-`/usr/bin` `xcrun` shim), using the session cancellation and remaining deadline.
+`/usr/bin` `xcrun` shim; the launcher binds their absolute paths into the
+privileged worker environment), using the session cancellation and remaining
+deadline.
 It checks exported replacement symbols and the selected
 `__TEXT,__eu4_gl_sites` selector, wrapper and RVA (including default
 `depth_state` and `all`) so a typo returns a correctable request refusal while
