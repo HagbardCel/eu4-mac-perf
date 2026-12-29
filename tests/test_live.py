@@ -1287,33 +1287,80 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 for entry in entries:
                     entry.unlink()
 
-    def test_cleanup_treats_replaced_staged_save_as_conflict(self):
-        root = support.scratch(self, prefix="scenario-replace-").resolve()
-        user = root / "Europa Universalis IV"
-        (user / "save games").mkdir(parents=True)
-        save = root / "pinned.eu4"
-        with zipfile.ZipFile(save, "w") as archive:
-            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-        digest = sha256_file(save)
-        (user / "continue_game.json").write_bytes(b'{"filename": "save games/other.eu4"}\n')
-        record = live_session.prepare_continuation(
-            user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
-        working = Path(record["save_path"])
-        working.write_bytes(b"game wrote a save")
-        real_read = live_session._read_regular
-        def replace(path, label):
-            data, info = real_read(path, label)
-            if label == "scenario_staged_save":
-                Path(path).unlink()
-                Path(path).write_bytes(b"replacement")
-            return data, info
-        with mock.patch.object(live_session, "_read_regular", side_effect=replace):
-            restored = live_session.restore_continuation(record)
-        self.assertFalse(restored["restored"])
-        self.assertTrue(restored["conflict"])
-        self.assertIn("replaced", restored["save_conflict"])
-        self.assertEqual(working.read_bytes(), b"replacement")
-        working.unlink()
+    def test_cleanup_treats_replaced_or_rewritten_staged_save_as_conflict(self):
+        for name, action in (
+                ("replaced", lambda path: (path.unlink(), path.write_bytes(b"replacement"))),
+                ("rewritten", lambda path: path.write_bytes(b"rewritten"))):
+            with self.subTest(case=name):
+                root = support.scratch(self, prefix=f"scenario-{name}-").resolve()
+                user = root / "Europa Universalis IV"
+                (user / "save games").mkdir(parents=True)
+                save = root / "pinned.eu4"
+                with zipfile.ZipFile(save, "w") as archive:
+                    archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+                digest = sha256_file(save)
+                (user / "continue_game.json").write_bytes(
+                    b'{"filename": "save games/other.eu4"}\n')
+                record = live_session.prepare_continuation(
+                    user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
+                working = Path(record["save_path"])
+                working.write_bytes(b"game wrote a save")
+                real_read = live_session._read_regular
+                def replace(path, label):
+                    data, info = real_read(path, label)
+                    if label == "scenario_staged_save":
+                        action(Path(path))
+                    return data, info
+                with mock.patch.object(live_session, "_read_regular", side_effect=replace):
+                    restored = live_session.restore_continuation(record)
+                self.assertFalse(restored["restored"])
+                self.assertTrue(restored["conflict"])
+                self.assertIn("replaced or changed", restored["save_conflict"])
+                self.assertEqual(working.read_bytes(),
+                                 b"replacement" if name == "replaced" else b"rewritten")
+                working.unlink()
+
+    def test_continuation_restoration_guards_final_replacement_read(self):
+        for name in ("symlink", "fifo"):
+            with self.subTest(case=name):
+                root = support.scratch(self, prefix=f"scenario-final-{name}-").resolve()
+                user = root / "Europa Universalis IV"
+                (user / "save games").mkdir(parents=True)
+                save = root / "pinned.eu4"
+                with zipfile.ZipFile(save, "w") as archive:
+                    archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+                digest = sha256_file(save)
+                continue_path = user / "continue_game.json"
+                continue_path.write_bytes(b'{"filename": "save games/other.eu4"}\n')
+                record = live_session.prepare_continuation(
+                    user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
+                target = root / "prepared.json"
+                target.write_bytes(record["prepared"])
+                real_read = live_session._read_continuation
+                replaced = [False]
+                def read(path):
+                    data = real_read(path)
+                    if not replaced[0]:
+                        replaced[0] = True
+                        if name == "symlink":
+                            begin = Path(path)
+                            begin.unlink()
+                            begin.symlink_to(target)
+                        else:
+                            Path(path).unlink()
+                            os.mkfifo(path)
+                    return data
+                with mock.patch.object(live_session, "_read_continuation", side_effect=read):
+                    restored = live_session.restore_continuation(record)
+                self.assertFalse(restored["restored"])
+                self.assertTrue(restored["conflict"])
+                self.assertIn("continuation_conflict", restored)
+                if name == "symlink":
+                    self.assertTrue(continue_path.is_symlink())
+                else:
+                    self.assertTrue(stat.S_ISFIFO(continue_path.lstat().st_mode))
+                continue_path.unlink()
+                Path(record["save_path"]).unlink()
 
     def test_direct_launch_receipt_ignores_prepared_scenario(self):
         root = support.scratch(self, prefix="launch-forged-").resolve()

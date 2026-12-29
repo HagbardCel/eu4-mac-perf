@@ -376,7 +376,8 @@ def display_result(result: dict, session: dict) -> dict:
 _UNCHECKED = object()
 
 
-def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED) -> None:
+def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED,
+                  reader=None) -> None:
     temporary = path.with_name(path.name + ".harness-tmp")
     try:
         with temporary.open("wb") as handle:
@@ -384,9 +385,12 @@ def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         if expected is not _UNCHECKED:
-            current = None
-            with suppress(FileNotFoundError):
-                current = path.read_bytes()
+            if reader is None:
+                current = None
+                with suppress(FileNotFoundError):
+                    current = path.read_bytes()
+            else:
+                current = reader(path)
             if current != expected:
                 raise _SettingsChanged("settings_changed: source changed before replacement")
         os.replace(temporary, path)
@@ -654,7 +658,8 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
                 temporary.unlink()
         if original != prepared:
             try:
-                _atomic_write(continue_path, prepared, expected=original)
+                _atomic_write(continue_path, prepared, expected=original,
+                              reader=_read_continuation)
             except _SettingsChanged as error:
                 raise SessionError(f"scenario_changed: {continue_path}") from error
     except BaseException:
@@ -736,10 +741,17 @@ def restore_continuation(record: dict) -> dict:
         elif current == prepared:
             try:
                 if original is None:
+                    if _read_continuation(path) != current:
+                        raise SessionError(
+                            "scenario_continuation_changed: the continuation file changed")
                     path.unlink(missing_ok=True)
                 else:
-                    _atomic_write(path, original, expected=current)
-            except (OSError, SessionError) as error:
+                    _atomic_write(path, original, expected=current,
+                                  reader=_read_continuation)
+            except SessionError as error:
+                result.update(reason="conflict", conflict=True,
+                              continuation_conflict=str(error))
+            except OSError as error:
                 result.update(reason="restore_unverified", error=str(error))
             else:
                 try:
@@ -771,17 +783,18 @@ def restore_continuation(record: dict) -> dict:
                 result.update(restored=False, reason="conflict", conflict=True,
                               save_conflict=str(error))
             else:
-                def same_entry() -> bool:
+                def unchanged_entry() -> bool:
                     try:
-                        current_info = working.lstat()
-                    except OSError:
+                        current_data, current_opened = _read_regular(
+                            working, "scenario_staged_save")
+                    except (OSError, SessionError):
                         return False
-                    return (stat.S_ISREG(current_info.st_mode)
-                            and (current_info.st_dev, current_info.st_ino)
-                            == (opened.st_dev, opened.st_ino))
-                if not same_entry():
+                    return ((current_opened.st_dev, current_opened.st_ino)
+                            == (opened.st_dev, opened.st_ino)
+                            and current_data == data)
+                if not unchanged_entry():
                     result.update(restored=False, reason="conflict", conflict=True,
-                                  save_conflict="the staged save was replaced during cleanup")
+                                  save_conflict="the staged save was replaced or changed during cleanup")
                 else:
                     try:
                         changed = sha256_bytes(data) != record.get("save_sha256")
@@ -791,9 +804,9 @@ def restore_continuation(record: dict) -> dict:
                             if changed:
                                 _atomic_write(Path(record["save_backup"]), data)
                                 result["save_backup"] = record["save_backup"]
-                            if not same_entry():
+                            if not unchanged_entry():
                                 result.update(restored=False, reason="conflict", conflict=True,
-                                              save_conflict="the staged save was replaced during cleanup")
+                                              save_conflict="the staged save was replaced or changed during cleanup")
                             else:
                                 working.unlink()
                                 result["save_removed"] = True

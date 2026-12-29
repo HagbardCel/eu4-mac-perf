@@ -153,11 +153,12 @@ operator already supplied it.
 It restores the continuation file and removes its fresh working copy only after
 verified termination or a pre-launch refusal and a successful continuation
 restore; unexpected continuation edits are preserved and reported as a
-restoration conflict, the working copy is kept whenever restoration leaves it
+restoration conflict (including content rewrites in place or replacement
+during cleanup), the working copy is kept whenever restoration leaves it
 possibly referenced or when an unexpected non-regular entry occupies its path,
 a changed saved copy is backed up from the verified descriptor under the
 acquisition's `display/` directory, and non-regular continuation entries are
-preserved as conflicts. The scenario remains subject to the same
+preserved as conflicts through the guarded final comparison. The scenario remains subject to the same
 settings, display, focus-guard and cleanup owners. `--live-game-argument <arg>` is repeatable and passes additional
 bounded arguments to the pinned executable for both direct GL/Metal launches
 and LLDB function traces; use `--live-game-argument=--flag` for leading-dash
