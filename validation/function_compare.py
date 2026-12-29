@@ -3545,15 +3545,23 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
                     note(rid, "provisional negative control is missing")
                     continue
                 control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
-                control_pair = admit_pair(
-                    [control["identity"][s] for s in ("reference", "candidate")],
-                    items[0]["entry"])
+                identity = control["identity"]
                 if (control["disposition"] != "divergent" or not control.get("findings")
-                        or control["identity"]["contract_sha256"] != record["contract"]
-                        or not record["effects"] or not set(record["effects"]) <= set(control.get("failed_effects", ()))
-                        or control_pair is None):
+                        or identity["contract_sha256"] != record["contract"]
+                        or not record["effects"]
+                        or not set(record["effects"]) <= set(control.get("failed_effects", ()))):
                     note(rid, "provisional negative control no longer satisfies contract")
                     continue
+                control_items = [identity[side] for side in ("reference", "candidate")]
+                control_pair = admit_pair(control_items, items[0]["entry"])
+                if (control_pair is None or
+                        (identity.get("reference_invocation"),
+                         identity.get("candidate_invocation")) !=
+                        tuple(state["observation"].get("invocation") for state in control_pair)):
+                    note(rid, "provisional negative control no longer satisfies contract")
+                    continue
+                if identity.get("invocation_correspondence") == "explicit_shift":
+                    control_pair = [dict(state, allow_invocation_shift=True) for state in control_pair]
                 if items[0]["entry"] == DESTROY_VERTEX_BUFFER_ENTRY:
                     evaluated = compare_live(DESTROY_VERTEX_BUFFER_ENTRY, *control_pair)
                     if (evaluated["disposition"] != "divergent"

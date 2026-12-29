@@ -4822,56 +4822,56 @@ class DestroyVertexBufferContractTests(unittest.TestCase):
         def add(acquisition, mode, candidate):
             item = {"entry": fc.DESTROY_VERTEX_BUFFER_ENTRY, "mode": mode,
                     "acquisition": acquisition, "invocation": 1,
-                    "library_sha256": "b" * 64,
-                    "request_sha256": "c" * 64, "observation_sha256": "d" * 64}
+                    "library_sha256": "b" * 64, "request_sha256": "c" * 64,
+                    "observation_sha256": "d" * 64}
             state = self._state(mode, candidate)
             state["record"] = item
             state["request"]["library"] = {"sha256": item["library_sha256"]}
             state["source"] = {"build_current": True}
             states[acquisition] = state
-            return item, state
+            return item
 
-        release = [add("release-gl", "gl", False)[0],
-                   add("release-gl-live", "gl-live", True)[0]]
+        release = [add("release-gl", "gl", False), add("release-gl-live", "gl-live", True)]
         candidate_contract = root / "validation/function_compare.py"
         candidate_contract.parent.mkdir(parents=True)
         candidate_contract.write_bytes(b"candidate comparator")
         candidate_sha = trace.sha256_file(candidate_contract)
 
-        def control(path, reference_item, candidate_item):
+        def provisional(name, reference_item, candidate_item):
+            path = root / f"{name}.json"
             path.write_text(json.dumps({
                 "disposition": "divergent", "findings": ["negative control"],
                 "failed_effects": ["vertex-buffer-release"],
                 "identity": {"contract_sha256": candidate_sha,
                              "reference": reference_item,
-                             "candidate": candidate_item}}))
-            return str(path)
-
-        def record(rid, reviewed, *, controls=None):
-            return {"id": rid, "reviewed": reviewed, "revision": revision,
-                    "contract": reviewed_sha if reviewed else candidate_sha,
-                    "observations": release,
-                    "effects": ["vertex-buffer-release"],
-                    **({"controls": controls} if controls else {})}
+                             "candidate": candidate_item,
+                             "reference_invocation": reference_item["invocation"],
+                             "candidate_invocation": candidate_item["invocation"],
+                             "invocation_correspondence": "explicit_shift"
+                                 if reference_item["invocation"] != candidate_item["invocation"]
+                                 else "equal"}}))
+            return {"id": name, "reviewed": False, "revision": revision,
+                    "contract": candidate_sha, "observations": release,
+                    "effects": ["vertex-buffer-release"], "controls": str(path)}
 
         def plan(*records):
             return {"workspace": str(root), "revision": revision,
                     "reviewedContract": reviewed_sha,
                     "libraries": {"gl-live": "gl"}, "records": list(records)}
 
-        name_reference, _ = add("name-gl", "gl", False)
-        name_candidate, name_state = add("name-gl-live", "gl-live", True)
-        name_state["observation"]["vertex_buffer_lifetime"]["header"] = struct.pack(
+        name_reference = add("name-gl", "gl", False)
+        name_candidate = add("name-gl-live", "gl-live", True)
+        states["name-gl-live"]["observation"]["vertex_buffer_lifetime"]["header"] = struct.pack(
             "<III", 1, 36000, 99).hex()
-        name_control = record("stale-control", False, controls=control(
-            root / "name-control.json", name_reference, name_candidate))
-        live_reference, _ = add("live-gl", "gl", False)
-        live_candidate, live_state = add("live-gl-live", "gl-live", True)
-        witness = live_state["observation"]["vertex_buffer_lifetime"]
+        stale = provisional("stale-control", name_reference, name_candidate)
+        live_reference = add("live-gl", "gl", False)
+        live_candidate = add("live-gl-live", "gl-live", True)
+        witness = states["live-gl-live"]["observation"]["vertex_buffer_lifetime"]
         witness["after"] = witness["before"]
-        live_control = record("live-control", False, controls=control(
-            root / "live-control.json", live_reference, live_candidate))
-        reviewed = record("release", True)
+        live_control = provisional("live-control", live_reference, live_candidate)
+        reviewed = {"id": "release", "reviewed": True, "revision": revision,
+                    "contract": reviewed_sha, "observations": release,
+                    "effects": ["vertex-buffer-release"]}
         release_plan = plan(reviewed)
         with (mock.patch.object(fc.artifacts, "source", return_value={"head": revision}),
               mock.patch.object(fc.artifacts, "_git_observation", return_value=""),
@@ -4880,11 +4880,14 @@ class DestroyVertexBufferContractTests(unittest.TestCase):
                                 side_effect=lambda acquisition, **_: states[acquisition])):
             self.assertEqual(fc.progress_proof(release_plan), ["release"])
             rejected = {}
-            self.assertEqual(fc.progress_proof(plan(reviewed, name_control), rejected),
-                             ["release"])
+            self.assertEqual(fc.progress_proof(plan(reviewed, stale), rejected), ["release"])
             self.assertIn("negative control no longer satisfies", rejected["stale-control"])
             self.assertEqual(fc.progress_proof(plan(reviewed, live_control)),
                              ["release", "live-control"])
+            live_candidate["invocation"] = states["live-gl-live"]["observation"]["invocation"] = 2
+            shifted = provisional("shifted-control", live_reference, live_candidate)
+            self.assertEqual(fc.progress_proof(plan(reviewed, shifted)),
+                             ["release", "shifted-control"])
             witness = states["release-gl-live"]["observation"].pop("vertex_buffer_lifetime")
             rejected = {}
             self.assertEqual(fc.progress_proof(release_plan, rejected), [])
