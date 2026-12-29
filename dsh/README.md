@@ -146,14 +146,16 @@ unsettled operational failure.
 The launcher accepts `--live-continue-save <path>` to bind one operator-pinned
 EU4 save. The launch envelope copies it into the GOG user-data save directory,
 writes `continue_game.json` for that copy (backing up the previous continuation
-file), rechecks the staged save digest and continuation at launch handoff, and
+file), rechecks the staged save's regular-file identity and digest plus the
+continuation at launch handoff (refusing symlinks and special files), and
 appends `--continuelastsave` unless the operator already supplied it.
 It restores the continuation file and removes its fresh working copy only after
 verified termination or a pre-launch refusal and a successful continuation
 restore; unexpected continuation edits are preserved and reported as a
 restoration conflict, the working copy is kept whenever restoration leaves it
-possibly referenced, and a changed saved copy is retained under the
-acquisition's `display/` directory. The scenario remains subject to the same
+possibly referenced or when an unexpected non-regular entry occupies its path,
+and a changed saved copy is retained under the acquisition's `display/`
+directory. The scenario remains subject to the same
 settings, display, focus-guard and cleanup owners. `--live-game-argument <arg>` is repeatable and passes additional
 bounded arguments to the pinned executable for both direct GL/Metal launches
 and LLDB function traces; use `--live-game-argument=--flag` for leading-dash

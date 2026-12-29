@@ -13,6 +13,7 @@ from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import pwd
 import re
 import shutil
 import signal
+import stat
 import sys
 import time
 import uuid
@@ -671,6 +673,32 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
     return record
 
 
+def _staged_save_digest(path: Path) -> str:
+    """Hash one regular, non-symlink staged save without following or blocking."""
+    try:
+        info = path.lstat()
+    except OSError as error:
+        raise SessionError(f"scenario_staged_save_unavailable: {error}") from error
+    if not stat.S_ISREG(info.st_mode):
+        raise SessionError("scenario_staged_save_unsafe: the staged save is not a regular file")
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                             | getattr(os, "O_NONBLOCK", 0))
+    except OSError as error:
+        raise SessionError(f"scenario_staged_save_unreadable: {error}") from error
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise SessionError("scenario_staged_save_unsafe: the staged save is not a regular file")
+        digest = hashlib.sha256()
+        while chunk := os.read(descriptor, 1 << 20):
+            digest.update(chunk)
+        return digest.hexdigest()
+    except OSError as error:
+        raise SessionError(f"scenario_staged_save_unreadable: {error}") from error
+    finally:
+        os.close(descriptor)
+
+
 def restore_continuation(record: dict) -> dict:
     """Restore an unchanged continuation file and remove the owned working save."""
     path, backup = Path(record["path"]), Path(record["backup"])
@@ -710,21 +738,36 @@ def restore_continuation(record: dict) -> dict:
     else:
         result.update(reason="conflict", conflict=True)
     working = Path(record["save_path"])
-    if working.is_file() and not working.is_symlink():
-        try:
-            changed = sha256_file(working) != record.get("save_sha256")
-            if changed:
-                result["save_changed"] = True
-            if result.get("restored") is True:
-                if changed:
-                    shutil.copyfile(working, record["save_backup"])
-                    result["save_backup"] = record["save_backup"]
-                working.unlink()
-                result["save_removed"] = True
+    try:
+        info = working.lstat()
+    except FileNotFoundError:
+        info = None
+    except OSError as error:
+        result.update(restored=False, save_error=str(error))
+    else:
+        if info is not None and not stat.S_ISREG(info.st_mode):
+            result.update(restored=False, reason="conflict", conflict=True,
+                          save_conflict="the staged save is not a regular file")
+        elif info is not None:
+            try:
+                changed = _staged_save_digest(working) != record.get("save_sha256")
+            except SessionError as error:
+                result.update(restored=False, reason="conflict", conflict=True,
+                              save_conflict=str(error))
             else:
-                result["save_kept"] = True
-        except OSError as error:
-            result.update(restored=False, save_error=str(error), save_kept=True)
+                try:
+                    if changed:
+                        result["save_changed"] = True
+                    if result.get("restored") is True:
+                        if changed:
+                            shutil.copyfile(working, record["save_backup"])
+                            result["save_backup"] = record["save_backup"]
+                        working.unlink()
+                        result["save_removed"] = True
+                    else:
+                        result["save_kept"] = True
+                except OSError as error:
+                    result.update(restored=False, save_error=str(error), save_kept=True)
     return {**base, **result}
 
 
@@ -895,10 +938,12 @@ def settings(session: dict, *, cancelled=lambda: False,
                 if current != continuation["prepared"]:
                     conflict["continuation"] = "scenario continuation changed before launch"
             try:
-                if sha256_file(Path(continuation["save_path"])) != continuation["save_sha256"]:
+                staged = _staged_save_digest(Path(continuation["save_path"]))
+            except SessionError as error:
+                conflict["save"] = str(error)
+            else:
+                if staged != continuation["save_sha256"]:
                     conflict["save"] = "scenario staged save differs from its digest"
-            except OSError as error:
-                conflict["save"] = f"scenario staged save is unavailable: {error}"
         if conflict:
             record["conflict"] = {**(record.get("conflict") or {}), **conflict}
             if "continuation" in conflict or "save" in conflict:

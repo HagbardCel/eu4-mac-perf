@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -1190,8 +1191,16 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         with zipfile.ZipFile(save, "w") as archive:
             archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
         digest = sha256_file(save)
-        for name, mutate in (("deleted", lambda path: path.unlink()),
-                             ("rewritten", lambda path: path.write_bytes(b"changed"))):
+        def symlink(path):
+            path.unlink()
+            path.symlink_to(save)
+        def fifo(path):
+            path.unlink()
+            os.mkfifo(path)
+        for name, mutate in (
+                ("deleted", lambda path: path.unlink()),
+                ("rewritten", lambda path: path.write_bytes(b"changed")),
+                ("symlink", symlink), ("fifo", fifo)):
             with self.subTest(case=name):
                 root, operator, primary, mocks, prepared = (
                     self._bounded_fixture(f"scenario-handoff-{name}-"))
@@ -1216,9 +1225,20 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                         with live_session.settings(session):
                             self.fail("launch reached after staged save change")
                 self.assertEqual((user / "continue_game.json").read_bytes(), original_continue)
-                self.assertEqual(list((user / "save games").glob("EU4Scenario_*")), [])
                 receipt = json.loads((root / "run/display-restoration.json").read_text())
                 self.assertFalse(receipt["restored"])
+                entries = list((user / "save games").glob("EU4Scenario_*"))
+                if name in ("deleted", "rewritten"):
+                    self.assertEqual(entries, [])
+                else:
+                    self.assertEqual(len(entries), 1)
+                    if name == "symlink":
+                        self.assertTrue(entries[0].is_symlink())
+                    else:
+                        self.assertTrue(stat.S_ISFIFO(entries[0].lstat().st_mode))
+                    self.assertTrue(receipt["continuation"]["conflict"])
+                    self.assertIn("save_conflict", receipt["continuation"])
+                    entries[0].unlink()
 
     def test_direct_launch_receipt_ignores_prepared_scenario(self):
         root = support.scratch(self, prefix="launch-forged-").resolve()
