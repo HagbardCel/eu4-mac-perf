@@ -13,7 +13,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 **Harness limits.** The Window 18 remediation change (stacked on PR #387) has
 operator approval for up to **165 net harness LOC** in that scope (**72,553 LOC**
 working ceiling) and uses **74 LOC**, reconciled to **72,462 harness LOC**
-(**91 below** the working ceiling). The vertex-buffer lifetime change has
+(**91 below** the working ceiling). The deferred snapshot preflight change has
+operator approval for up to **234 net harness LOC** in that scope and uses
+**234 LOC**, for a working census of **72,696 harness LOC**. The
+vertex-buffer lifetime change has
 operator approval for up to **400 net harness LOC** in that scope and uses
 **399 LOC**, for a working census of **72,388 harness LOC**. The Window 17 display preflight change has operator approval
 for up to **115 net harness LOC** in that scope. It uses **115 LOC**, for a
@@ -91,17 +94,18 @@ Verification (integration checkout, restacked on PR #387 `0fc3ce03`):
 - **Native self-tests:** not rerun here because this environment has no
   available Metal device; authentic EU4 execution remains unverified.
 
-### Deferred Mach-O snapshot preflight (requires separate approval)
+### Deferred Mach-O snapshot preflight (approved)
 
 Reviews the snapshot-backed Mach-O preflight, selector/wrapper/RVA index, and
 their tests deferred from PR #388. Relative to PR #388 head `839f6d13` it adds
 **+234 net harness LOC** (255 added, 21 removed) and **−74 migration LOC**
-(`renderer/live/eu4_gl_live.cpp`, 36 added, 110 removed). This requires
-separate operator approval before merge. Preflight runs on the digest-verified
-snapshot with cancellation and deadline, validates selector, wrapper and RVA,
-reads the executable UUID from the verified snapshot before finalizing request
-receipts, and refuses older GL libraries without the embedded index when
-validation is requested.
+(`renderer/live/eu4_gl_live.cpp`, 36 added, 110 removed). Operator approved
+this separate allowance. Preflight runs on the digest-verified snapshot with
+cancellation and deadline, validates selector, wrapper and RVA, reads the
+executable UUID from the verified snapshot before finalizing request receipts,
+and refuses older GL libraries without the embedded index when validation is
+requested. The working census is **72,696 harness LOC** (**+18,306** from B0),
+**14,282 migration LOC**, total **86,978 LOC**; temporary overlap is zero.
 
 ### Vertex-buffer lifetime evidence
 
