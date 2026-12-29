@@ -125,6 +125,18 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
         rejected = subprocess.run([*runner, "--", "/bin/true"], capture_output=True, text=True)
         self.assertIn(LAUNCHER.RUNNER_ERROR, rejected.stderr)
 
+    def test_sandbox_admits_resolved_toolchain_and_homebrew_config(self):
+        root = support.scratch(self).resolve()
+        for name in ("candidate", "evidence", "corpus"):
+            (root / name).mkdir()
+        (root / "evidence/research").mkdir()
+        args = dict(candidate=root / "candidate", git_common=root / "store",
+                    evidence=root / "evidence", validator=root / "validator",
+                    home=root / "home")
+        profile = LAUNCHER.sandbox_profile(args, {"research_corpus": root / "corpus"})
+        self.assertIn('/opt/homebrew/etc', profile)
+        self.assertIn('/Applications/Xcode.app', profile)
+
     def test_trusted_path_admission(self):
         root = support.scratch(self).resolve()
         candidate, trusted, temp = (root / name for name in ("candidate", "trusted", "temp"))
@@ -188,7 +200,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                     hold_lock=mock.Mock(return_value=0),
                     admit=mock.Mock(return_value={"branch": "b", "head": "b" * 40}),
                     sandbox_profile=mock.Mock(return_value="(version 1)"),
-                    compiler_environment=mock.Mock(return_value={}),
+                    compiler_environment=mock.Mock(return_value={
+                        "EU4_NM": "/x/nm", "EU4_OTOOL": "/x/otool"}),
                     run_once=mock.Mock(return_value=""),
                     verify_integration_gl_host=mock.Mock(),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
@@ -214,13 +227,23 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             for fragment in fragments:
                 self.assertIn(fragment, str(caught.exception))
 
+        pinned = root / "pinned.eu4"
+        pinned.write_bytes(b"pinned save")
         with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}), \
                 mock.patch.object(LAUNCHER.time, "time", return_value=1000.0):
-            live = run_cli(live_argv("--minutes", "35791"))
+            live = run_cli(live_argv("--minutes", "35791",
+                                     "--live-continue-save", str(pinned),
+                                     "--live-game-argument=--start_tag=VEN"))
             live_output = last["stdout"]
             offline = run_cli(offline_argv)
             offline_output = last["stdout"]
         self.assertEqual(live["live"]["capture"]["mode"], "gl")
+        self.assertEqual(live["qualifierEnvironment"]["EU4_NM"], "/x/nm")
+        self.assertEqual(live["qualifierEnvironment"]["EU4_OTOOL"], "/x/otool")
+        self.assertEqual(live["live"]["capture"]["gameArguments"],
+                         ["--start_tag=VEN", "--continuelastsave"])
+        self.assertEqual(live["live"]["capture"]["continueSave"],
+                         {"path": str(pinned), "sha256": sha256_file(pinned)})
         self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
         self.assertEqual([last["env"][k] for k in ("DSH_HOME", "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS")],
                          [str(paths["home"]), str(paths["evidence"]), str(corpus)])
@@ -272,6 +295,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
         for timeout in ("14", "121"):
             with self.subTest(timeout=timeout):
                 refused(live_argv("--live-timeout", timeout), "--live-timeout")
+        too_many = sum((["--live-game-argument", f"a{i}"] for i in range(16)), [])
+        refused(live_argv("--live-continue-save", str(pinned), *too_many), "at most 16")
 
         def binding(relative):
             return {"path": str((paths["candidate"] / relative).resolve()),
