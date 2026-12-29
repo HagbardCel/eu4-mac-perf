@@ -113,6 +113,13 @@ from tools.evidence import sha256_file  # noqa: E402
 from validation import function_compare as fc  # noqa: E402
 
 
+def launch_arguments(values: object) -> list:
+    try:
+        return original_process.launch_arguments(values)
+    except original_process.LaunchError as error:
+        raise SystemExit(f"run: {error}") from None
+
+
 def reviewed_effects() -> dict[str, list[str]]:
     effects: dict[str, list[str]] = {
         entry: list(contract.effects)
@@ -863,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
                  for key, value in dict(exe=executable, library=args.live_capture_lib,
                      placement=args.live_placement_lib, isolate=args.live_isolate_lib,
                      window_probe=args.live_window_probe).items()}
-        game_arguments = original_process.launch_arguments(args.live_game_argument)
+        game_arguments = launch_arguments(args.live_game_argument)
         continue_save = None
         if args.live_continue_save is not None:
             save = protect(Path(args.live_continue_save), paths["candidate"],
@@ -873,6 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             continue_save = {"path": str(save), "sha256": sha256_file(save)}
             if "--continuelastsave" not in game_arguments:
                 game_arguments.append("--continuelastsave")
+            game_arguments = launch_arguments(game_arguments)
         capture = dict(deadline=deadline, limit=live_timeout,
                        workspace=str(paths["candidate"]),
                        files={key: [str(path), sha256_file(path)] for key, path in bound.items()},

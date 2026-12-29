@@ -1185,6 +1185,26 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertTrue(receipt["continuation"]["save_changed"], receipt)
         self.assertTrue(Path(receipt["continuation"]["save_backup"]).is_file())
 
+    def test_direct_launch_receipt_ignores_prepared_scenario(self):
+        root = support.scratch(self, prefix="launch-forged-").resolve()
+        exe, lib, place, iso, target, out, _settings, prepared, request = (
+            support.mock_process_fixture(root, library_name="lib.dylib"))
+        prepared["scenario"] = {"arguments": ["--continuelastsave"],
+                                "save_sha256": "b" * 64}
+        def spawn(command, **kwargs):
+            raise OSError("captured")
+        with (mock.patch.object(original_process, "TARGET", target),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", root / "settings.txt"),
+              mock.patch.object(original_process.subprocess, "Popen", side_effect=spawn),
+              mock.patch.object(original_process, "_library_uuid", return_value="qualified")):
+            receipt = original_process._run_monitored(
+                prepared, request, out, executable=exe, library=lib, duration=30,
+                lease_fds=(1,), cancelled=None, protocol="capture",
+                env_var=("EU4_TEST", "1"), receipt_extra={},
+                require_placement_for_lsof=True, complete_fn=lambda *_: False,
+                finalize=lambda _receipt: None)
+        self.assertNotIn("scenario", receipt)
+
     def test_continuation_preserves_edits_and_requires_verified_termination(self):
         root = support.scratch(self, prefix="scenario-guards-").resolve()
         user = root / "Europa Universalis IV"
@@ -1199,12 +1219,15 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         record = live_session.prepare_continuation(
             user, {"path": str(save), "sha256": digest}, run_dir=root / "conflict")
         working = Path(record["save_path"])
-        continue_path.write_text('{"filename": "save games/concurrent.eu4"}')
+        reformatted = json.dumps(json.loads(continue_path.read_text()), separators=(",", ":"))
+        continue_path.write_text(reformatted)
         restored = live_session.restore_continuation(record)
         self.assertFalse(restored["restored"])
         self.assertTrue(restored["conflict"])
-        self.assertEqual(continue_path.read_text(), '{"filename": "save games/concurrent.eu4"}')
-        self.assertFalse(working.exists())
+        self.assertEqual(continue_path.read_text(), reformatted)
+        self.assertTrue(working.exists())
+        self.assertTrue(restored["save_kept"])
+        working.unlink()
 
         # An unreadable continuation file refuses before creating the working copy.
         continue_path.unlink()

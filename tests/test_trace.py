@@ -5442,19 +5442,22 @@ class SetterTrustedPathTests(unittest.TestCase):
         out.mkdir()
         exe = support.scratch(self) / "eu4"
         exe.write_bytes(b"exe")
-        spec_doc = {"exe": str(exe), "out": str(out / "observation.json"),
-                    "environment": {}, "arguments": ["--continuelastsave"]}
-        spec_path = out / "spec.json"
-        spec_path.write_text(json.dumps(spec_doc))
-        with mock.patch.dict(sys.modules, {"lldb": fake_lldb}), \
-                mock.patch.dict(os.environ, {"EU4_TRACE_SPEC": str(spec_path)}):
-            spec = importlib.util.spec_from_file_location("eu4_function_trace_args", trace.SCRIPT)
-            ft = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(ft)
-            ft.main(debugger)
-        self.assertEqual(captured["argv"], [str(exe), "--continuelastsave"])
-        self.assertEqual(json.loads((out / "observation.json").read_text())["status"],
-                         "launch-failed")
+        for arguments in (["--continuelastsave"], []):
+            captured.clear()
+            spec_doc = {"exe": str(exe), "out": str(out / "observation.json"),
+                        "environment": {}, "arguments": arguments}
+            spec_path = out / "spec.json"
+            spec_path.write_text(json.dumps(spec_doc))
+            with mock.patch.dict(sys.modules, {"lldb": fake_lldb}), \
+                    mock.patch.dict(os.environ, {"EU4_TRACE_SPEC": str(spec_path)}):
+                spec = importlib.util.spec_from_file_location(
+                    f"eu4_function_trace_args_{len(arguments)}", trace.SCRIPT)
+                ft = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(ft)
+                ft.main(debugger)
+            self.assertEqual(captured["argv"], arguments)
+            self.assertEqual(json.loads((out / "observation.json").read_text())["status"],
+                             "launch-failed")
 
     def test_direct_callsite_decoder_and_fallback(self):
         """T1: _direct_callsite recognizes direct E8 rel32 calls and falls back otherwise."""

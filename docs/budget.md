@@ -67,9 +67,9 @@ guard and cleanup owners are unchanged. Review corrections tighten restoration
 to preserve unexpected continuation edits, wait for verified termination, use
 a fresh owned save copy, bind resolved tool paths into privileged workers,
 classify dependency-inspection failures operationally, and retain scenario
-identity in admissions/requests/receipts. Actual growth is **+501 net harness
-LOC** (+306 enabling, +195 tests), bringing the working census to **73,197
-harness LOC**, with **14,282 migration LOC** (informational) and **87,479 total
+identity in admissions/requests/receipts. Actual growth is **+558 net harness
+LOC** (+319 enabling, +239 tests), bringing the working census to **73,254
+harness LOC**, with **14,282 migration LOC** (informational) and **87,536 total
 LOC**. The enabling growth exceeds 200 LOC because the route
 must preserve the existing launch envelope and restore user data; no
 alternative smaller integration existed without weakening those safeguards.

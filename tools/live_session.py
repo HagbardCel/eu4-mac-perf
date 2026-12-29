@@ -712,14 +712,19 @@ def restore_continuation(record: dict) -> dict:
     working = Path(record["save_path"])
     if working.is_file() and not working.is_symlink():
         try:
-            if sha256_file(working) != record.get("save_sha256"):
-                shutil.copyfile(working, record["save_backup"])
+            changed = sha256_file(working) != record.get("save_sha256")
+            if changed:
                 result["save_changed"] = True
-                result["save_backup"] = record["save_backup"]
-            working.unlink()
-            result["save_removed"] = True
+            if result.get("restored") is True:
+                if changed:
+                    shutil.copyfile(working, record["save_backup"])
+                    result["save_backup"] = record["save_backup"]
+                working.unlink()
+                result["save_removed"] = True
+            else:
+                result["save_kept"] = True
         except OSError as error:
-            result.update(restored=False, save_error=str(error))
+            result.update(restored=False, save_error=str(error), save_kept=True)
     return {**base, **result}
 
 

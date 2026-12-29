@@ -544,7 +544,7 @@ def main(debugger):
         observation["detail"] = "LLDB could not create the target"
         _write(spec, observation)
         return
-    launch = lldb.SBLaunchInfo([spec["exe"], *arguments])
+    launch = lldb.SBLaunchInfo(arguments)
     listener = debugger.GetListener()
     launch.SetEnvironmentEntries([f"{key}={value}"
                                   for key, value in spec.get("environment", {}).items()],

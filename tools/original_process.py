@@ -675,13 +675,12 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
         env[env_var[0]] = env_var[1]
         scenario = {}
-        if isinstance(prepared.get("scenario"), dict):
-            scenario.update(prepared["scenario"])
         if isinstance(request.get("scenario"), dict):
             scenario.update(request["scenario"])
-        if request.get("arguments") and "arguments" not in scenario:
+        if request.get("arguments"):
             scenario["arguments"] = list(request["arguments"])
-        receipt = dict(prepared, display=display, window_probes=[], isolated=False,
+        receipt = {key: value for key, value in prepared.items() if key != "scenario"}
+        receipt.update(display=display, window_probes=[], isolated=False,
                        loaded=False, stopping_reason="not_started",
                        audio_driver=env.get("SDL_AUDIODRIVER"),
                        **({"scenario": scenario} if scenario else {}), **receipt_extra)

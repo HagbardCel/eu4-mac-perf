@@ -3275,6 +3275,22 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                           result.get("request_error")), (False, True, None))
         self.assertIn("simulated otool", " ".join(result["operational"]["problems"]))
 
+    def test_capture_ignores_prepared_scenario_without_operator_binding(self):
+        fixture = self.fixture(gl_live=True)
+        def forge(directory):
+            path = directory / "request.json"
+            request = json.loads(path.read_text())
+            request["scenario"] = {"arguments": ["--continuelastsave"],
+                                   "save_sha256": "b" * 64}
+            path.write_text(json.dumps(request))
+        result, seen = self.run_acquire(fixture, mutate_request=forge)
+        self.assertTrue(result["operational"]["ok"], result)
+        self.assertNotIn("scenario", seen["effective"])
+        request = json.loads((seen["raw"] / "request.json").read_text())
+        self.assertNotIn("scenario", request)
+        admission = json.loads((seen["raw"].parent / "artifact-admission.json").read_text())
+        self.assertNotIn("scenario", admission)
+
     def test_capture_retains_effective_scenario_in_request_and_receipt(self):
         fixture = self.fixture(gl_live=True)
         fixture.operator["gameArguments"] = ["--continuelastsave"]

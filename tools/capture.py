@@ -793,9 +793,9 @@ def _frame_start(selection: dict) -> str:
 def _derive_effective(submitted: dict, admission: dict) -> dict:
     """The one permitted candidate transformation of a submitted request."""
     library = admission["library"]
-    effective = {**submitted,
-                 "library": {"path": library["snapshot_path"],
-                             "sha256": library["sha256"]}}
+    effective = {key: value for key, value in submitted.items() if key != "scenario"}
+    effective["library"] = {"path": library["snapshot_path"],
+                            "sha256": library["sha256"]}
     if isinstance(admission.get("scenario"), dict):
         effective["scenario"] = admission["scenario"]
     if submitted.get("mode") == "gl-live":
@@ -3076,8 +3076,9 @@ def _acquire(directory: Path, operator: dict) -> dict:
             raise CaptureRequestError(
                 "the bounded session deadline closed before artifact preparation")
         scenario = live_session.scenario_metadata(operator)
+        prepared = {key: value for key, value in prepared.items() if key != "scenario"}
         if scenario:
-            prepared = {**prepared, "scenario": scenario}
+            prepared["scenario"] = scenario
         _verify_request(prepared, problems, verify_prepared=False, effective=False)
         if problems:
             raise CaptureRequestError(", ".join(problems))

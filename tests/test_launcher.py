@@ -295,6 +295,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
         for timeout in ("14", "121"):
             with self.subTest(timeout=timeout):
                 refused(live_argv("--live-timeout", timeout), "--live-timeout")
+        too_many = sum((["--live-game-argument", f"a{i}"] for i in range(16)), [])
+        refused(live_argv("--live-continue-save", str(pinned), *too_many), "at most 16")
 
         def binding(relative):
             return {"path": str((paths["candidate"] / relative).resolve()),
