@@ -11,8 +11,8 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
 **Harness limits.** The vertex-buffer lifetime change has operator approval
-for up to **400 net harness LOC** in that scope and uses **329 LOC**, for a
-working census of **72,318 harness LOC**. The Window 17 display preflight change has operator approval
+for up to **400 net harness LOC** in that scope and uses **389 LOC**, for a
+working census of **72,378 harness LOC**. The Window 17 display preflight change has operator approval
 for up to **115 net harness LOC** in that scope. It uses **115 LOC**, for a
 working census of **71,989 harness LOC**. The Window 16 ceiling is reconciled to
 the final corrected census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
@@ -50,19 +50,22 @@ entry header pointer on the traced thread. It samples buffer liveness
 separately before and after the same call. The samples reuse GL's object query
 and Metal's adapter registry and backend slot. The reviewed comparison and
 settlement proof require both effects and supersede the candidate's header-byte
-heuristic. The native stop matcher also handles two breakpoints at one return
-address. The fixed probes share the existing deadline, process and display
-owners. No observer dependency, new launch, or `TRUSTED_ABI` change is needed.
+heuristic. The reviewed comparison excludes each run's distinct GL name and
+settlement recomputes provisional negative controls; the debugger-safe backend
+lock and bounded probe timeout preserve liveness sampling under Rosetta. The
+native stop matcher also handles two breakpoints at one return address. The
+fixed probes share the existing deadline, process and display owners. No
+observer dependency, new launch, or `TRUSTED_ABI` change is needed.
 
 | Role / Responsibility | Added from `0505fdc6` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — LLDB observer, backend liveness and reviewed proof | 244 | 17 | +227 |
-| Harness — Comparator, settlement and native host controls | 105 | 3 | +102 |
-| **Total Harness (ΔH)** | **349** | **20** | **+329** |
+| Harness — LLDB observer, backend liveness and reviewed proof | 248 | 17 | +231 |
+| Harness — Comparator, settlement and native host controls | 162 | 4 | +158 |
+| **Total Harness (ΔH)** | **410** | **21** | **+389** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **72,318 LOC** (**+17,928** from B0), migration **14,356 LOC**,
-total **86,674 LOC**. Temporary overlap is zero. The change needs distinct
+Harness **72,378 LOC** (**+17,988** from B0), migration **14,356 LOC**,
+total **86,734 LOC**. Temporary overlap is zero. The change needs distinct
 proof for a free and a backend retirement, plus controls that withhold credit
 when either observation is absent. The allowance is specific to this change.
 

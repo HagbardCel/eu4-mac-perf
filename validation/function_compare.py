@@ -1789,7 +1789,7 @@ def evaluate_destroy_vertex_buffer(original: dict, replacement: dict) -> dict:
             findings.append(f"the {label} backend buffer remained live")
         if findings and state["mode"] == "gl":
             return _disposition(findings, "unsupported")
-    excluded = (8, 9, 10, 11) if "metal-live" in (original["mode"], replacement["mode"]) else ()
+    excluded = (8, 9, 10, 11)
     if consequential_bytes(original["header"], excluded) != consequential_bytes(
             replacement["header"], excluded):
         findings.append("the entry vertex buffer headers differ")
@@ -3545,12 +3545,21 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
                     note(rid, "provisional negative control is missing")
                     continue
                 control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
+                control_pair = admit_pair(
+                    [control["identity"][s] for s in ("reference", "candidate")],
+                    items[0]["entry"])
                 if (control["disposition"] != "divergent" or not control.get("findings")
                         or control["identity"]["contract_sha256"] != record["contract"]
                         or not record["effects"] or not set(record["effects"]) <= set(control.get("failed_effects", ()))
-                        or admit_pair([control["identity"][s] for s in ("reference", "candidate")], items[0]["entry"]) is None):
+                        or control_pair is None):
                     note(rid, "provisional negative control no longer satisfies contract")
                     continue
+                if items[0]["entry"] == DESTROY_VERTEX_BUFFER_ENTRY:
+                    evaluated = compare_live(DESTROY_VERTEX_BUFFER_ENTRY, *control_pair)
+                    if (evaluated["disposition"] != "divergent"
+                            or "vertex-buffer-release" not in evaluated.get("failed_effects", ())):
+                        note(rid, "provisional negative control no longer satisfies contract")
+                        continue
             applicable.append(rid)
         except trace.TracePrerequisiteError:
             raise

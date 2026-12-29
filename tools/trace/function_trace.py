@@ -320,7 +320,7 @@ def _buffer_liveness_probe(target, module, metal, header, index):
 
 
 def _buffer_liveness(frame, expression, deadline):
-    remaining = min(500_000, int((deadline - time.monotonic()) * 1_000_000))
+    remaining = min(5_000_000, int((deadline - time.monotonic()) * 1_000_000))
     if not expression or remaining <= 0:
         return None
     options = lldb.SBExpressionOptions()

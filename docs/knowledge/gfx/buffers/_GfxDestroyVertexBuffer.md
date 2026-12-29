@@ -42,16 +42,19 @@ non-null invocation:
   pointer, on the traced thread. The observer matches the allocator return
   address and stack pointer within the enclosing function invocation.
 - The buffer identity in the entry header is live before the call and retired
-  after it in the same backend owner. O and G sample `glIsBuffer` in the same
-  current GL context. M checks the adapter registration and the actual Metal
-  resource slot, including its liveness flag. Metal slot zero is a valid
-  identity. The comparison preserves stride/count and compares the GL name
-  for O/G. Cross-Metal pairs exclude the backend-local identity word.
+  after it in the same backend owner. O and G sample `glIsBuffer` for each
+  run's own header name in the same current GL context. M checks the adapter
+  registration and the actual Metal resource slot, including its liveness
+  flag. Metal slot zero is a valid identity. The comparison preserves
+  stride/count and excludes the backend-local identity word (`+8..+11`) for
+  every pair, including O/G.
 
 `eu4_trace` takes these samples automatically at this entry. Trace the
 reconstructed site `destroy_vertex_buffer` in G and the exported
-`eu4_metal_live_destroy_vertex_buffer` in M. The comparison needs fresh
-acquisitions from all applicable roles. Earlier header-only observations
+`eu4_metal_live_destroy_vertex_buffer` in M with `"registers": ["rdi"],
+"memory": []` (omitting exit reads of the freed header, since the automatic
+lifetime witness captures the 12-byte entry header directly). The comparison
+needs fresh acquisitions from all applicable roles. Earlier header-only observations
 remain useful for dispatch and entry ABI research. Missing exit memory or a
 change in header bytes cannot establish a free. Backend retirement means the
 buffer leaves the backend's live resource table or GL namespace. It makes no

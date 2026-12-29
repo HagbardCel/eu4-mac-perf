@@ -989,7 +989,11 @@ void eu4_metal_live_destroy_vertex_buffer(void *header) {
 
 extern "C" __attribute__((visibility("default")))
 uint64_t eu4_metal_live_vertex_buffer_liveness(uint64_t header, uint32_t index) {
-    return eu4_live_metal_buffer_liveness(active_adapter(),
+    if (pthread_mutex_trylock(&g_report_lock) != 0) return 0;
+    Eu4LiveMetalAdapter *adapter =
+        g_rt.master_state == MasterState::Active ? g_rt.init.ctx : nullptr;
+    pthread_mutex_unlock(&g_report_lock);
+    return eu4_live_metal_buffer_liveness(adapter,
                                          reinterpret_cast<const void *>(header), index);
 }
 

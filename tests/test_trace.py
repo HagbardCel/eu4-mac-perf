@@ -4767,7 +4767,7 @@ class DestroyVertexBufferContractTests(unittest.TestCase):
 
     @staticmethod
     def _state(mode, candidate):
-        header = struct.pack("<III", 1, 36000, 0 if mode == "metal-live" else 7)
+        header = struct.pack("<III", 1, 36000, {"gl": 7, "gl-live": 9, "metal-live": 0}[mode])
         return make_live_state(
             "_GfxDestroyVertexBuffer", fc.DESTROY_VERTEX_BUFFER_ENTRY,
             caller_rva=0x14d443b, mode=mode, candidate=candidate,
@@ -4795,6 +4795,8 @@ class DestroyVertexBufferContractTests(unittest.TestCase):
             ({"after": 0x8000}, "incomplete", "one context"),
             ({"after": 0x7001}, "divergent", "remained live"),
             ({"before": 0x7000}, "incomparable", "not live at entry"),
+            ({"header": struct.pack("<III", 2, 36000, 9).hex()}, "divergent", "headers differ"),
+            ({"header": struct.pack("<III", 1, 36001, 9).hex()}, "divergent", "headers differ"),
         ):
             for mode in ("gl-live", "metal-live"):
                 with self.subTest(change=change, mode=mode):
@@ -4816,35 +4818,80 @@ class DestroyVertexBufferContractTests(unittest.TestCase):
         reviewed_sha = trace.sha256_file(Path(fc.__file__))
         revision = "a" * 40
         states = {}
-        items = []
-        for mode, candidate in (("gl", False), ("gl-live", True)):
+
+        def add(acquisition, mode, candidate):
             item = {"entry": fc.DESTROY_VERTEX_BUFFER_ENTRY, "mode": mode,
-                    "acquisition": mode, "invocation": 1, "library_sha256": "b" * 64,
+                    "acquisition": acquisition, "invocation": 1,
+                    "library_sha256": "b" * 64,
                     "request_sha256": "c" * 64, "observation_sha256": "d" * 64}
             state = self._state(mode, candidate)
             state["record"] = item
             state["request"]["library"] = {"sha256": item["library_sha256"]}
             state["source"] = {"build_current": True}
-            states[mode] = state
-            items.append(item)
-        plan = {"workspace": str(root), "revision": revision, "reviewedContract": reviewed_sha,
-                "libraries": {"gl-live": "gl"}, "records": [
-                    {"id": "release", "reviewed": True, "revision": revision,
-                     "contract": reviewed_sha, "observations": items,
-                     "effects": ["vertex-buffer-release"]}]}
+            states[acquisition] = state
+            return item, state
+
+        release = [add("release-gl", "gl", False)[0],
+                   add("release-gl-live", "gl-live", True)[0]]
+        candidate_contract = root / "validation/function_compare.py"
+        candidate_contract.parent.mkdir(parents=True)
+        candidate_contract.write_bytes(b"candidate comparator")
+        candidate_sha = trace.sha256_file(candidate_contract)
+
+        def control(path, reference_item, candidate_item):
+            path.write_text(json.dumps({
+                "disposition": "divergent", "findings": ["negative control"],
+                "failed_effects": ["vertex-buffer-release"],
+                "identity": {"contract_sha256": candidate_sha,
+                             "reference": reference_item,
+                             "candidate": candidate_item}}))
+            return str(path)
+
+        def record(rid, reviewed, *, controls=None):
+            return {"id": rid, "reviewed": reviewed, "revision": revision,
+                    "contract": reviewed_sha if reviewed else candidate_sha,
+                    "observations": release,
+                    "effects": ["vertex-buffer-release"],
+                    **({"controls": controls} if controls else {})}
+
+        def plan(*records):
+            return {"workspace": str(root), "revision": revision,
+                    "reviewedContract": reviewed_sha,
+                    "libraries": {"gl-live": "gl"}, "records": list(records)}
+
+        name_reference, _ = add("name-gl", "gl", False)
+        name_candidate, name_state = add("name-gl-live", "gl-live", True)
+        name_state["observation"]["vertex_buffer_lifetime"]["header"] = struct.pack(
+            "<III", 1, 36000, 99).hex()
+        name_control = record("stale-control", False, controls=control(
+            root / "name-control.json", name_reference, name_candidate))
+        live_reference, _ = add("live-gl", "gl", False)
+        live_candidate, live_state = add("live-gl-live", "gl-live", True)
+        witness = live_state["observation"]["vertex_buffer_lifetime"]
+        witness["after"] = witness["before"]
+        live_control = record("live-control", False, controls=control(
+            root / "live-control.json", live_reference, live_candidate))
+        reviewed = record("release", True)
+        release_plan = plan(reviewed)
         with (mock.patch.object(fc.artifacts, "source", return_value={"head": revision}),
               mock.patch.object(fc.artifacts, "_git_observation", return_value=""),
               mock.patch.object(fc, "_library_state", return_value=("b" * 64, None)),
               mock.patch.object(trace, "admit_acquisition",
-                                side_effect=lambda mode, **_: states[mode])):
-            self.assertEqual(fc.progress_proof(plan), ["release"])
-            witness = states["gl-live"]["observation"].pop("vertex_buffer_lifetime")
+                                side_effect=lambda acquisition, **_: states[acquisition])):
+            self.assertEqual(fc.progress_proof(release_plan), ["release"])
             rejected = {}
-            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            self.assertEqual(fc.progress_proof(plan(reviewed, name_control), rejected),
+                             ["release"])
+            self.assertIn("negative control no longer satisfies", rejected["stale-control"])
+            self.assertEqual(fc.progress_proof(plan(reviewed, live_control)),
+                             ["release", "live-control"])
+            witness = states["release-gl-live"]["observation"].pop("vertex_buffer_lifetime")
+            rejected = {}
+            self.assertEqual(fc.progress_proof(release_plan, rejected), [])
             self.assertIn("direct vertex-buffer lifetime", rejected["release"])
             witness["after"] = witness["before"]
-            states["gl-live"]["observation"]["vertex_buffer_lifetime"] = witness
-            self.assertEqual(fc.progress_proof(plan, rejected), [])
+            states["release-gl-live"]["observation"]["vertex_buffer_lifetime"] = witness
+            self.assertEqual(fc.progress_proof(release_plan, rejected), [])
             self.assertIn("remained live", rejected["release"])
 
 
@@ -4946,7 +4993,7 @@ def _expected_excluded(entry, left_mode, right_mode):
     if entry == fc.SET_RASTERIZER_STATE_ENTRY:
         return [hex(offset) for offset in fc.SET_RASTERIZER_STATE_PADDING]
     metal = "metal-live" in (left_mode, right_mode)
-    if metal and entry == fc.DESTROY_VERTEX_BUFFER_ENTRY:
+    if entry == fc.DESTROY_VERTEX_BUFFER_ENTRY:
         return [hex(i) for i in range(8, 12)]
     if entry in (fc.INITIALIZE_TEXTURE_ENTRY, fc.CREATE_INDEX_BUFFER_ENTRY,
                  fc.UPDATE_TEXTURE_ENTRY, fc.SET_INDEX_BUFFER_ENTRY,
