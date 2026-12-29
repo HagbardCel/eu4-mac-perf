@@ -835,10 +835,17 @@ fail the session. `applicable: true` means current applicability was established
 `false` means it was checked and rejected, and `null` means it is not yet
 established (`applicable_reason`: `"proof_unavailable"`,
 `"active_background_jobs"`, `"active_investigation"`, or
-`"pending_reconciliation"`). Historical rejection reasons remain visible. An
-unexpected post-launch `gl-live` exit 3 without `gl_refusal` still fails
-operationally with a startup/install diagnostic. Status summarizes complete
-entries with counts (including omitted counts for dependencies, recent
+`"pending_reconciliation"`). Historical rejection reasons remain visible. Before
+settings changes or launch, `tools/candidate.py` validates the digest-verified
+candidate snapshot with `/usr/bin/nm` and `/usr/bin/otool`, using the session
+cancellation and remaining deadline. It checks exported replacement symbols and
+the selected `__TEXT,__eu4_gl_sites` selector, wrapper and RVA (including
+default `depth_state` and `all`) so a typo returns a correctable request refusal while
+inspection failure or cancellation is operational. Selector and RVA validation
+requires the embedded `__TEXT,__eu4_gl_sites` index; an older GL library without
+it is refused with a rebuild message when that check is needed. An unexpected post-launch
+`gl-live` exit 3 without `gl_refusal` still fails operationally with a
+startup/install diagnostic. Status summarizes complete entries with counts (including omitted counts for dependencies, recent
 results, deferred investigations and effect lists) and shortens only descriptive
 question prose; question and comparison IDs, entry and caller RVAs, effect names
 and dossier paths are always returned exactly. Oversized responses rely on the

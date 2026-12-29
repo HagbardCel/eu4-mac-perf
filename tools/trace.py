@@ -358,13 +358,28 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
                     raise TraceError("the candidate library is not a file")
-                uuid = original_process._library_uuid(source, handle_sigterm=False, cancelled=cancelled)
+                source_library = {"path": str(source), "sha256": sha256_file(source)}
+                _, admission = artifacts.snapshot(
+                    candidate, {"library": source_library},
+                    live_session.json_bytes({"library": source_library}),
+                    root, mode=mode, cancelled=cancelled)
+                snapshot_path = Path(admission["library"]["snapshot_path"])
+                _, probe_deadline = live_session.budget(session["deadline"], session["limit"])
+                try:
+                    artifacts.verify_snapshot(
+                        snapshot_path, mode=mode, symbol=candidate["symbol"],
+                        site=candidate.get("site"), rva=rva,
+                        cancelled=cancelled, deadline=probe_deadline)
+                except ValueError as error:
+                    raise capture.CaptureRequestError(str(error)) from None
+                uuid = original_process._library_uuid(
+                    snapshot_path, handle_sigterm=False, cancelled=cancelled,
+                    deadline=probe_deadline)
                 if not uuid:
                     raise TraceError(
                         "the candidate artifact has no executable-architecture UUID")
                 submitted = {**session["launch_request"], **selectors,
-                             "library": {"path": str(source),
-                                         "sha256": sha256_file(source)},
+                             "library": source_library,
                              "replacement": {"symbol": candidate["symbol"],
                                              "uuid": uuid}}
                 if candidate.get("site") is not None:
@@ -381,9 +396,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                             "directory": str(root / "prepared"),
                             "association_sha256": info["association_sha256"]}
                 submitted_bytes = live_session.json_bytes(submitted)
-                _, admission = artifacts.snapshot(
-                    candidate, submitted, submitted_bytes, root, mode=mode,
-                    cancelled=cancelled)
+                admission["submitted_request_sha256"] = sha256_bytes(submitted_bytes)
                 config_bytes = (live_session.json_bytes(_metal_config(submitted, admission))
                                 if mode == "metal-live" else None)
                 effective = _derive_effective(submitted, admission, config_bytes)
@@ -453,7 +466,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             retained = root if preserve else None
             result = _failure_result(
                 retained, mode, effective, problems,
-                outcome=outcome, settled=settled)
+                outcome=outcome, settled=settled,
+                request_error=isinstance(error, capture.CaptureRequestError))
             if root is not None and settled and not preserve:
                 shutil.rmtree(root, ignore_errors=True)
             return live_session.display_result(result, session)

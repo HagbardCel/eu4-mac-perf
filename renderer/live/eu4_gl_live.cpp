@@ -57,61 +57,36 @@ void eu4_gl_live_refuse_domain(const char *site, const char *reason) {
 
 namespace {
 
-constexpr uint32_t kDepthStateRva = 0x15e9d61;
 constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
-constexpr uint32_t kSetDepthStateRva = 0x15ea261;
 constexpr uint8_t kSetDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kSetShaderRva = 0x15ebbb0;
 constexpr uint8_t kSetShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kSetTexturesRva = 0x15ecbf2;
 constexpr uint8_t kSetTexturesPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kDrawRva = 0x15ea789;
 constexpr uint8_t kDrawPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kDrawIndexedRva = 0x15eaa77;
 constexpr uint8_t kDrawIndexedPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr std::size_t kGfxDrawIndexedCountOffset = 0x68;
-constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
 constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kCreateBlendStateRva = 0x15e9d11;
 constexpr uint8_t kCreateBlendPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
-constexpr uint32_t kPresentRva = 0x15ea6cb;
 constexpr uint8_t kPresentPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b};
-constexpr uint32_t kLinkShaderRva = 0x15eb884;
 constexpr uint8_t kLinkShaderPrologue[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xf7};
-constexpr uint32_t kInitializeTextureRva = 0x15ec43b;
 constexpr uint8_t kInitializeTexturePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kUpdateVertexBufferRva = 0x15ebd81;
 constexpr uint8_t kUpdateVertexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kCreateIndexBufferRva = 0x15ec154;
 constexpr uint8_t kCreateIndexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kUpdateIndexBufferRva = 0x15ec23c;
 constexpr uint8_t kUpdateIndexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
-constexpr uint32_t kDestroyShaderRva = 0x15ebb1c;
 constexpr uint8_t kDestroyShaderPrologue[6] = {0x48, 0x85, 0xff, 0x74, 0x1c, 0x55};
-constexpr uint32_t kBeginSceneRva = 0x15ea6df;
 constexpr uint8_t kBeginScenePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kSetBlendStateRva = 0x15ea0bf;
 constexpr uint8_t kSetBlendStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kClearTextureRva = 0x15ec836;
 constexpr uint8_t kClearTexturePrologue[9] = {0x48, 0x85, 0xff, 0x0f, 0x84,
                                               0xa2, 0x00, 0x00, 0x00};
-constexpr uint32_t kCreateRenderTargetTextureRva = 0x15ecb7f;
 constexpr uint8_t kCreateRenderTargetTexturePrologue[6] = {
     0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kSetRenderTargetRva = 0x15ed004;
 constexpr uint8_t kSetRenderTargetPrologue[6] = {
     0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kClearRva = 0x15ea552;
 constexpr uint8_t kClearPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kSetRasterizerStateRva = 0x15ea35a;
 constexpr uint8_t kSetRasterizerStatePrologue[6] = {
     0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint32_t kUpdateTextureRva = 0x15ec66f;
 constexpr uint8_t kUpdateTexturePrologue[9] = {0x4d, 0x85, 0xc9, 0x0f, 0x84,
                                                0x84, 0x00, 0x00, 0x00};
-constexpr uint32_t kSetIndexBufferRva = 0x15ec28e;
 constexpr uint8_t kSetIndexBufferPrologue[6] = {0x48, 0x85, 0xf6, 0x74, 0x28, 0x55};
-constexpr uint32_t kResolveRva = 0x15ece13;
 constexpr uint8_t kResolvePrologue[5] = {0x48, 0x85, 0xf6, 0x74, 0x4a};
 constexpr uint32_t kRvaGlIbCount = 0x2238584;
 constexpr uint32_t kRvaGlIbCacheTop = 0x2238588;
@@ -1483,6 +1458,38 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
     return header;
 }
 
+// Single source of truth for registered G sites and the Mach-O selector index.
+#define EU4_GL_LIVE_SITES(X) \
+    X("depth_state", 0x15e9d61, "_GfxCreateDepthStencilState", kDepthStatePrologue, eu4_gl_live_create_depth_stencil_state) \
+    X("vertex_buffers", 0x15ebf41, "_GfxSetVertexBuffers", kSetVertexBuffersPrologue, eu4_gl_live_set_vertex_buffers) \
+    X("shader", 0x15ebbb0, "_GfxSetShader", kSetShaderPrologue, eu4_gl_live_set_shader) \
+    X("set_textures", 0x15ecbf2, "_GfxSetTextures", kSetTexturesPrologue, eu4_gl_live_set_textures) \
+    X("draw", 0x15ea789, "_GfxDraw", kDrawPrologue, eu4_gl_live_draw) \
+    X("draw_indexed", 0x15eaa77, "_GfxDrawIndexed", kDrawIndexedPrologue, eu4_gl_live_draw_indexed) \
+    X("present", 0x15ea6cb, "_GfxPresent", kPresentPrologue, eu4_gl_live_present) \
+    X("link_shader", 0x15eb884, "_GfxLinkShader", kLinkShaderPrologue, eu4_gl_live_link_shader) \
+    X("initialize_texture", 0x15ec43b, "_GfxInitializeTexture", kInitializeTexturePrologue, eu4_gl_live_initialize_texture) \
+    X("update_vertex_buffer", 0x15ebd81, "_GfxUpdateVertexBuffer", kUpdateVertexBufferPrologue, eu4_gl_live_update_vertex_buffer) \
+    X("create_index_buffer", 0x15ec154, "_GfxCreateIndexBuffer", kCreateIndexBufferPrologue, eu4_gl_live_create_index_buffer) \
+    X("update_index_buffer", 0x15ec23c, "_GfxUpdateIndexBuffer", kUpdateIndexBufferPrologue, eu4_gl_live_update_index_buffer) \
+    X("destroy_shader", 0x15ebb1c, "_GfxDestroyShader", kDestroyShaderPrologue, eu4_gl_live_destroy_shader) \
+    X("begin_scene", 0x15ea6df, "_GfxBeginScene", kBeginScenePrologue, eu4_gl_live_begin_scene) \
+    X("clear_texture", 0x15ec836, "_GfxClearTexture", kClearTexturePrologue, eu4_gl_live_clear_texture) \
+    X("create_render_target_texture", 0x15ecb7f, "_GfxCreateRenderTargetTexture", kCreateRenderTargetTexturePrologue, eu4_gl_live_create_render_target_texture) \
+    X("set_render_target", 0x15ed004, "_GfxSetRenderTarget", kSetRenderTargetPrologue, eu4_gl_live_set_render_target) \
+    X("clear", 0x15ea552, "_GfxClear", kClearPrologue, eu4_gl_live_clear) \
+    X("set_rasterizer_state", 0x15ea35a, "_GfxSetRasterizerState", kSetRasterizerStatePrologue, eu4_gl_live_set_rasterizer_state) \
+    X("update_texture", 0x15ec66f, "_GfxUpdateTexture", kUpdateTexturePrologue, eu4_gl_live_update_texture) \
+    X("set_index_buffer", 0x15ec28e, "_GfxSetIndexBuffer", kSetIndexBufferPrologue, eu4_gl_live_set_index_buffer) \
+    X("resolve", 0x15ece13, "_GfxResolve", kResolvePrologue, eu4_gl_live_resolve) \
+    X("set_blend_state", 0x15ea0bf, "_GfxSetBlendState", kSetBlendStatePrologue, eu4_gl_live_set_blend_state) \
+    X("set_depth_state", 0x15ea261, "_GfxSetDepthStencilState", kSetDepthStatePrologue, eu4_gl_live_set_depth_state) \
+    X("blend_state", 0x15e9d11, "_GfxCreateBlendState", kCreateBlendPrologue, eu4_gl_live_create_blend_state)
+
+#define EU4_GL_SITE_NAME(sel, rva, sym, pro, fn) sel " " #fn " " #rva "\n"
+__attribute__((used, section("__TEXT,__eu4_gl_sites")))
+static const char eu4_gl_live_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME);
+
 // Bounded newline-delimited committed slot identities, read by trusted observers.
 extern "C" {
 __attribute__((visibility("default"))) char eu4_gl_live_installed[8192];
@@ -1515,93 +1522,12 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         const uint8_t *prefix;
         void (*wrapper)(void);
     };
+#define EU4_GL_SITE_ROW(sel, rva, sym, pro, fn) \
+    {sel, rva, sym, static_cast<uint8_t>(sizeof pro), pro, reinterpret_cast<void (*)(void)>(fn)},
     static const GlLiveRegistration registrations[] = {
-        {"depth_state", kDepthStateRva, "_GfxCreateDepthStencilState",
-         static_cast<uint8_t>(sizeof kDepthStatePrologue), kDepthStatePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_create_depth_stencil_state)},
-        {"vertex_buffers", kSetVertexBuffersRva, "_GfxSetVertexBuffers",
-         static_cast<uint8_t>(sizeof kSetVertexBuffersPrologue), kSetVertexBuffersPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_vertex_buffers)},
-        {"shader", kSetShaderRva, "_GfxSetShader",
-         static_cast<uint8_t>(sizeof kSetShaderPrologue), kSetShaderPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_shader)},
-        {"set_textures", kSetTexturesRva, "_GfxSetTextures",
-         static_cast<uint8_t>(sizeof kSetTexturesPrologue), kSetTexturesPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_textures)},
-        {"draw", kDrawRva, "_GfxDraw",
-         static_cast<uint8_t>(sizeof kDrawPrologue), kDrawPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_draw)},
-        {"draw_indexed", kDrawIndexedRva, "_GfxDrawIndexed",
-         static_cast<uint8_t>(sizeof kDrawIndexedPrologue), kDrawIndexedPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_draw_indexed)},
-        {"present", kPresentRva, "_GfxPresent",
-         static_cast<uint8_t>(sizeof kPresentPrologue), kPresentPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_present)},
-        {"link_shader", kLinkShaderRva, "_GfxLinkShader",
-         static_cast<uint8_t>(sizeof kLinkShaderPrologue), kLinkShaderPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_link_shader)},
-        {"initialize_texture", kInitializeTextureRva, "_GfxInitializeTexture",
-         static_cast<uint8_t>(sizeof kInitializeTexturePrologue),
-         kInitializeTexturePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_initialize_texture)},
-        {"update_vertex_buffer", kUpdateVertexBufferRva, "_GfxUpdateVertexBuffer",
-         static_cast<uint8_t>(sizeof kUpdateVertexBufferPrologue),
-         kUpdateVertexBufferPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_update_vertex_buffer)},
-        {"create_index_buffer", kCreateIndexBufferRva, "_GfxCreateIndexBuffer",
-         static_cast<uint8_t>(sizeof kCreateIndexBufferPrologue),
-         kCreateIndexBufferPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_create_index_buffer)},
-        {"update_index_buffer", kUpdateIndexBufferRva, "_GfxUpdateIndexBuffer",
-         static_cast<uint8_t>(sizeof kUpdateIndexBufferPrologue),
-         kUpdateIndexBufferPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_update_index_buffer)},
-        {"destroy_shader", kDestroyShaderRva, "_GfxDestroyShader",
-         static_cast<uint8_t>(sizeof kDestroyShaderPrologue),
-         kDestroyShaderPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_destroy_shader)},
-        {"begin_scene", kBeginSceneRva, "_GfxBeginScene",
-         static_cast<uint8_t>(sizeof kBeginScenePrologue), kBeginScenePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_begin_scene)},
-        {"clear_texture", kClearTextureRva, "_GfxClearTexture",
-         static_cast<uint8_t>(sizeof kClearTexturePrologue),
-         kClearTexturePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_clear_texture)},
-        {"create_render_target_texture", kCreateRenderTargetTextureRva,
-         "_GfxCreateRenderTargetTexture",
-         static_cast<uint8_t>(sizeof kCreateRenderTargetTexturePrologue),
-         kCreateRenderTargetTexturePrologue,
-         reinterpret_cast<void (*)(void)>(
-             eu4_gl_live_create_render_target_texture)},
-        {"set_render_target", kSetRenderTargetRva, "_GfxSetRenderTarget",
-         static_cast<uint8_t>(sizeof kSetRenderTargetPrologue),
-         kSetRenderTargetPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_render_target)},
-        {"clear", kClearRva, "_GfxClear", 6, kClearPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_clear)},
-        {"set_rasterizer_state", kSetRasterizerStateRva,
-         "_GfxSetRasterizerState", 6, kSetRasterizerStatePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_rasterizer_state)},
-        {"update_texture", kUpdateTextureRva, "_GfxUpdateTexture", 9,
-         kUpdateTexturePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_update_texture)},
-        {"set_index_buffer", kSetIndexBufferRva, "_GfxSetIndexBuffer", 6,
-         kSetIndexBufferPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_index_buffer)},
-        {"resolve", kResolveRva, "_GfxResolve",
-         static_cast<uint8_t>(sizeof kResolvePrologue), kResolvePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_resolve)},
-        {"set_blend_state", kSetBlendStateRva, "_GfxSetBlendState",
-         static_cast<uint8_t>(sizeof kSetBlendStatePrologue),
-         kSetBlendStatePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_blend_state)},
-        {"set_depth_state", kSetDepthStateRva, "_GfxSetDepthStencilState",
-         static_cast<uint8_t>(sizeof kSetDepthStatePrologue), kSetDepthStatePrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_depth_state)},
-        {"blend_state", kCreateBlendStateRva, "_GfxCreateBlendState",
-         static_cast<uint8_t>(sizeof kCreateBlendPrologue), kCreateBlendPrologue,
-         reinterpret_cast<void (*)(void)>(eu4_gl_live_create_blend_state)},
+        EU4_GL_LIVE_SITES(EU4_GL_SITE_ROW)
     };
+#undef EU4_GL_SITE_ROW
     const char *selection = std::getenv("EU4_GL_LIVE_SITE");
     if (selection == nullptr) selection = "depth_state";
     const bool all = std::strcmp(selection, "all") == 0;

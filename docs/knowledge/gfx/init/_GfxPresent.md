@@ -165,7 +165,7 @@ uncommitted round-6 edits; all source-to-binary associations remain
 `unverified` and the worktree is dirty.
 
 - G: `renderer/live/eu4_gl_live.cpp` adds `eu4_gl_live_present` (selector
-  `present`, `kPresentRva = 0x15ea6cb`) requiring a readable master through
+  `present`, RVA `0x15ea6cb`) requiring a readable master through
   `+0x178 + sizeof(void *)`, loading the window pointer at `+0x178`, resolving
   `SDL_GL_SwapWindow` via `dlsym(RTLD_DEFAULT, ...)`, calling it with that
   pointer, and returning 1 while preserving the master. The comparator
