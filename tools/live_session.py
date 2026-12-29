@@ -335,16 +335,21 @@ def find_display(probe: Path, attempts: list[dict], *, cancelled, deadline) -> d
             reason, _, detail = str(error).partition(": ")
             attempt.update(reason=reason, detail=detail)
             transient = isinstance(error, _DisplayUnavailable)
-            if transient and number == 1:
-                if not cancelled() and deadline - time.monotonic() >= 15:
-                    attempt["retry"] = "started"
-                    continue
-                attempt["retry"] = "skipped because of cancellation or remaining time"
+            if transient and number == 1 and not cancelled() and deadline - time.monotonic() >= 15:
+                attempt["retry"] = "started"
+                continue
+            if reason == "display_probe_cancelled":
+                attempt["retry"] = "cancelled"
+                action = "The observation needs a new admitted run."
             else:
-                attempt["retry"] = "exhausted" if number == 2 else "ineligible"
-            action = ("Verify the qualified display before starting a new admitted run."
-                      if transient or reason in ("display_unavailable", "display_unqualified")
-                      else "Inspect the bound display probe before starting a new admitted run.")
+                if transient and number == 1:
+                    attempt["retry"] = "skipped because of cancellation or remaining time"
+                else:
+                    attempt["retry"] = "exhausted" if number == 2 else "ineligible"
+                target = "the bound display probe" if attempt.get("requested_id") else "BetterDisplay and its CLI"
+                if transient or reason == "display_unqualified":
+                    target = "the qualified display"
+                action = f"Check {target} before starting a new admitted run."
             raise SessionError(
                 f"Display preflight: {error}. Retry {attempt['retry']}. "
                 f"Observed {attempt.get('observed', {})}. EU4 did not start and settings were untouched. "

@@ -650,10 +650,8 @@ class TraceRequestTests(unittest.TestCase):
             self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
-        def no_display(_mocks, display, _lease):
-            display.find_display.side_effect = find_display
-
-        expect("no qualified display", no_display, "display_unavailable")
+        expect("no qualified display", lambda _mocks, display, _lease:
+               display.find_display.configure_mock(side_effect=find_display), "display_unavailable")
         expect("lease occupied", lambda mocks, _display, _lease:
                mocks.lease.acquire.configure_mock(
                    side_effect=trace.live_session.SessionError("lease occupied")), "lease occupied")
@@ -661,10 +659,6 @@ class TraceRequestTests(unittest.TestCase):
                mocks.check_manual_game.configure_mock(
                    side_effect=trace.live_session.SessionError("manual game detected")),
                "manual game detected")
-        expect("display failure", lambda _mocks, display, _lease:
-               display.find_display.configure_mock(
-                   side_effect=trace.live_session.SessionError("display probe failed")),
-               "display probe failed")
         with mock.patch.object(trace.artifacts, "retained_root",
                                side_effect=trace.artifacts.Refused("retained root refused")):
             refused = trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],

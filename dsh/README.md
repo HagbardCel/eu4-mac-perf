@@ -572,8 +572,10 @@ checks. It rediscovers and fully qualifies the display under the same lease and
 deadline. A successful retry adds a one-line tool notice and records both
 observations in the display restoration receipt. A terminal display refusal
 returns the reason, retry disposition, and launch record path. The launch
-record retains the observations even when no acquisition starts. Agents stop
-on terminal failure and do not replay the live call.
+record retains the observations even when no acquisition starts. A later
+operational failure also retains any recovered preflight observations in the
+launch record, including failures before the restoration receipt exists.
+Agents stop on terminal failure and do not replay the live call.
 
 Direct disposable diagnostic outputs belong under ignored `.build/diagnostics/`
 or `.build/experiments/`; durable acquisitions stay under the evidence root.

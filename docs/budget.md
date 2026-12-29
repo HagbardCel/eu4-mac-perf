@@ -11,10 +11,9 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
 **Harness limits.** The Window 17 display preflight change has operator approval
-for up to **115 net harness LOC** in that scope. It uses **102 LOC**, for a
-working census of **71,976 harness LOC**. The unused allowance is specific to
-this change. The Window 16 ceiling is reconciled to the final corrected
-census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
+for up to **115 net harness LOC** in that scope. It uses **115 LOC**, for a
+working census of **71,989 harness LOC**. The Window 16 ceiling is reconciled to
+the final corrected census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
 **+327** over PR #384's `71,547 LOC` at `4f7bacdd`, comprising **+114**
 enabling and **+213** tests). The reviewed head `7942008d` measured **71,705
 LOC** (**+158**: **+60** enabling, **+98** tests); the PR #385 review
@@ -53,19 +52,22 @@ retention, terminal tool output, and continued stop on unsettled operation.
 
 | Role / Responsibility | Added from `53adc9ba` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — Shared display preflight, capture, and trace | 80 | 28 | +52 |
+| Harness — Shared display preflight, capture, and trace | 85 | 28 | +57 |
 | Harness — Operational tool response and launch record | 3 | 1 | +2 |
-| Harness — Existing Python and DSH controls | 79 | 31 | +48 |
-| **Total Harness (ΔH)** | **162** | **60** | **+102** |
+| Harness — Existing Python and DSH controls | 93 | 37 | +56 |
+| **Total Harness (ΔH)** | **181** | **66** | **+115** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,976 LOC** (**+17,586** from B0), migration **14,356 LOC**,
-total **86,332 LOC**. Temporary overlap is zero.
+Harness **71,989 LOC** (**+17,599** from B0), migration **14,356 LOC**,
+total **86,345 LOC**. Temporary overlap is zero. The review follow-up added
+five enabling and eight test lines net.
 
-Both architecture builds are current. DSH passed 35/35 checks, and the focused
-Python set passed 58 with three host process-state skips. The broader capture
-controls reproduced the same 19 native fixture failures on `53adc9ba` and on
-the working tree with the same binaries. No live EU4 session was run.
+Both architecture builds are current. DSH passed 35/35 checks, and focused
+Python checks passed 58 with three host process-state skips. Verification was
+local.
+
+The separate baseline comparison reproduced the same 19 native fixture failures
+on `53adc9ba` and the PR checkout with the same binaries.
 
 ### Window 16 harness, progression & ergonomics remediation (`redevelopment`, 2026-12-29)
 
