@@ -4882,12 +4882,10 @@ class DestroyVertexBufferContractTests(unittest.TestCase):
             rejected = {}
             self.assertEqual(fc.progress_proof(plan(reviewed, stale), rejected), ["release"])
             self.assertIn("negative control no longer satisfies", rejected["stale-control"])
-            self.assertEqual(fc.progress_proof(plan(reviewed, live_control)),
-                             ["release", "live-control"])
+            self.assertEqual(fc.progress_proof(plan(reviewed, live_control)), ["release", "live-control"])
             live_candidate["invocation"] = states["live-gl-live"]["observation"]["invocation"] = 2
             shifted = provisional("shifted-control", live_reference, live_candidate)
-            self.assertEqual(fc.progress_proof(plan(reviewed, shifted)),
-                             ["release", "shifted-control"])
+            self.assertEqual(fc.progress_proof(plan(reviewed, shifted)), ["release", "shifted-control"])
             witness = states["release-gl-live"]["observation"].pop("vertex_buffer_lifetime")
             rejected = {}
             self.assertEqual(fc.progress_proof(release_plan, rejected), [])

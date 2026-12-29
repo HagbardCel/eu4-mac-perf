@@ -3482,7 +3482,8 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
         admitted = [trace.admit_acquisition(item["acquisition"], selected=item["invocation"]) for item in items]
         if any(got["record"][k] != item[k] for got, item in zip(admitted, items)
                for k in ("mode", "request_sha256", "observation_sha256")) or any(
-               got["request"]["rva"] != target or item["entry"] != target
+               got["request"]["rva"] != target or item["entry"] != target or
+               got["observation"].get("invocation") != item.get("invocation")
                for got, item in zip(admitted, items)):
             return None
         return admitted
