@@ -10,12 +10,12 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 ### Immediate tools
 
-- Batch reads/searches (≤400 lines, 24 KiB) via `read`/`grep`/`glob`; avoid `bash` `ls`/`grep`/`sed`/Python on workspace or `eu4-science/research` (`eu4_inspect`). Under Seatbelt use `.build/<dir>` or `mktemp -d "$TMPDIR/..."`.
+- Batch reads/searches (≤400 lines, 24 KiB) via native `read`/`grep`/`glob`—not `bash` `ls`/`grep`/`sed`/`cat`/`tail` or Python on workspace/`eu4-science/research` (`eu4_inspect`). Under Seatbelt use `.build/<dir>` or `mktemp -d "$TMPDIR/..."`.
 - [Build both Release archs](README.md#build); run both `eu4-live-host` controls and focused tests (`tests.test_trace`). Retry x86-64 once after Rosetta/CA SIGSEGV if arm64 passes.
 - GL `eu4_replay` >16 draws needs `observations`. Omit `max_bytes: 2147483648` unless `byte_limit` requires it. Prefer numeric `eu4_compare` over `read_image` loops.
-- Authentic O (`b3d38876…`) is immutable: **reuse retained O** instead of re-running `mode="gl"`. Skip re-tracing settled CPU scopes unless changed. M-only refactors check affected effects plus `eu4-live-host`.
+- Preserve historical evidence. Authentic O (`b3d38876…`) is immutable: **reuse O** and original traces with required witness; refresh only candidate traces/comparisons needed to restore applicable proof. M-only refactors check affected effects + `eu4-live-host`.
 - Use `eu4_inspect` (`kind`/`mode`/`function`/`caller_rva`; captures include `direct_*`/bounded `workload`); pair O/G/M with `present_indices` and independent O runs ([examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability)). Passing `evidence:` for both sides in `eu4_compare` runs `--reviewed-frames`.
-- Resolve interior callsites before decompiling; omit `out` for routine research/reviewed compares. `eu4_progress status` is compact (bounded active/settlement/deferred + `applicable`/`rejection_reasons`).
+- Resolve interior callsites before decompiling; omit `out` for routine research/compares. `eu4_progress status` reconciles when idle (`applicable`/`applicable_reason`/`rejection_reasons`).
 
 ## Investigate, choose the boundary, continue
 
@@ -61,7 +61,7 @@ Name each effect's validation level.
 
 A claim about rendered output requires direct resource/frame observation. Keep exact resolve argument/header results while destination contents remain open via a supplemental effect/controls. Masked agreement applies to reported pixels. Advance cumulative rendering alongside local reconstruction.
 
-Exercise cumulative G after material rendering changes, coherent sequences, divergence fixes and newly reproducible situations: check O/O stability, compare pixels/effects, trace earliest divergence, fix G and re-verify. Incidental CPU-only edits need no new frame.
+Exercise cumulative G (`eu4_capture` `mode:"gl-live"`, `site:"all"`) after batches of new G sites, rendering changes, divergence fixes and new situations: check O/O stability, compare pixels/effects, fix earliest divergence and re-verify.
 
 Consecutive sessions may focus on G; carry open questions/M obligations in dossiers. Advance, settle and defer only when scientific conditions hold. Earlier exploratory M needs a concrete question unsuited to normal order: record why, mark experimental, return to missing G work. Frontier reach never proves correctness.
 

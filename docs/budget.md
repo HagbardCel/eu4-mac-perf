@@ -10,9 +10,12 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The vertex-buffer lifetime change has operator approval
-for up to **400 net harness LOC** in that scope and uses **399 LOC**, for a
-working census of **72,388 harness LOC**. The Window 17 display preflight change has operator approval
+**Harness limits.** The Window 18 remediation change (stacked on PR #387) has
+operator approval for up to **165 net harness LOC** in that scope (**72,553 LOC**
+working ceiling) and uses **74 LOC**, reconciled to **72,462 harness LOC**
+(**91 below** the working ceiling). The vertex-buffer lifetime change has
+operator approval for up to **400 net harness LOC** in that scope and uses
+**399 LOC**, for a working census of **72,388 harness LOC**. The Window 17 display preflight change has operator approval
 for up to **115 net harness LOC** in that scope. It uses **115 LOC**, for a
 working census of **71,989 harness LOC**. The Window 16 ceiling is reconciled to
 the final corrected census: **71,874 LOC** (measured **71,874 LOC**, **0 below** the ceiling;
@@ -42,6 +45,51 @@ approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 18 harness remediation & PR #387–#388 review fixes (stacked on PR #387)
+
+Addresses the Window 18 remediation and PR #387–#388 review corrections against
+the restacked PR #387 head `0fc3ce03` (**+74 net harness LOC**, **91 below**
+the 165 allowance and compliant working ceiling; **0** migration LOC; **0**
+temporary overlap; **0** `TRUSTED_ABI` edits). The Mach-O snapshot preflight,
+selector/wrapper/RVA index, and their tests are deferred as a separately
+approved change:
+
+- **Status reconciliation & cancellation (`dsh/plugin/{progress,session,tools}.js`):**
+  Shares one `reconcileSettlement` path, surfaces compact `applicable_reason`,
+  and passes the status call's composed signal so an aborted proof is neither
+  published nor cached and does not fail the session.
+- **Exit-3 diagnostic, Seatbelt skip & migration brief (`tools/trace.py`, `tests/test_function.py`, `AGENTS.migration.md`, `dsh/README.md`):**
+  Reports an unexpected post-launch `gl-live` exit 3 without `gl_refusal` as an
+  operational startup/install failure, skips protected frozen corpus permission
+  failures cleanly, and documents preserving historical evidence, reusing
+  original traces with the required witness, and refreshing only candidate
+  traces or comparisons needed for an applicable proof.
+- **Parameterized controls (`dsh/plugin/tests/integration.test.js`, `tests/test_{trace,function}.py`):**
+  Covers status reconciliation after `edit`/`bash`, abort while proof is
+  pending, `applicable_reason` states, and post-launch `gl-live` exit-3
+  diagnostics.
+
+| Role / Responsibility | Added from `0fc3ce03` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Status reconciliation, `applicable_reason` & cancellation (`dsh/plugin/{progress,session,tools}.js`) | 39 | 22 | +17 |
+| Harness — Exit-3 diagnostic, DSH/Seatbelt controls (`tools/trace.py`, `dsh/plugin/tests/integration.test.js`, `tests/test_{function,trace}.py`) | 73 | 16 | +57 |
+| **Total Harness (ΔH)** | **112** | **38** | **+74** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **72,462 LOC** (**+18,072** from B0), migration **14,356 LOC**,
+total **86,818 LOC**. Temporary overlap is zero.
+
+Verification (integration checkout, restacked on PR #387 `0fc3ce03`):
+- **Builds:** both Release architectures build from the shared PR #387 base.
+- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js`
+  passed **35/35** including the 12 KiB rendered `AGENTS.migration.md` check
+  (`11,961` raw bytes, `12,275` rendered).
+- **Focused Python:** `python3.14 -m unittest tests.test_trace tests.test_function`
+  passed **143/143**; `python3.14 -m unittest tests.test_capture` passed
+  **52/52**.
+- **Native self-tests:** not rerun here because this environment has no
+  available Metal device; authentic EU4 execution remains unverified.
 
 ### Vertex-buffer lifetime evidence
 

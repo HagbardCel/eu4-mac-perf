@@ -2099,7 +2099,7 @@ test('pinned DSH instruction loader renders only AGENTS.migration.md without tru
 })
 
 test('settlement reconciliation selects exact records, runs on transitions only, and fails operationally', async t => {
-  let validA = true, failProof = false, proofPayload = null, proofCalls = 0
+  let validA = true, failProof = false, proofPayload = null, proofCalls = 0, proofGate = null
   const settledA = () => ({ version: 2, questions: [], settlement: {
     id: 'q-a', question: 'Settle A', scope: resolveScope, stage: 'metal', effects: resolveQuestion.effects,
     results: [['r-og', 'gl/gl-live', ['o', 'g']], ['r-gm', 'gl-live/metal-live', ['g', 'm']],
@@ -2114,10 +2114,12 @@ test('settlement reconciliation selects exact records, runs on transitions only,
     if (failProof) return settledWorker({}, { exitCode: 1, signal: 'SIGKILL' })()
     if (proofPayload !== null) return settledWorker(proofPayload, { exitCode: 0, signal: null })()
     const plan = JSON.parse(spec.argv[idx + 1])
-    return settledWorker({ disposition: 'exact',
+    const worker = settledWorker({ disposition: 'exact',
       applicable: plan.records.filter(r => r.question === 'q-a' && validA).map(r => r.id),
       rejected: validA ? {} : Object.fromEntries(plan.records.map(r => [r.id, 'comparator changed'])) },
     { exitCode: 0, signal: null })()
+    return proofGate ? { ...worker,
+      done: proofGate.promise.then(() => Promise.resolve({ exitCode: 0, signal: null })) } : worker
   }
   const start = (extra = {}) => {
     const h = sessionHarness(t, { integrationCommit: COMMIT, science: settledA(),
@@ -2154,13 +2156,18 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   assert.deepEqual([proofCalls, s1.h.launch().science.settlement.id], [1, 'q-a'])
   const s1Status = () => exec('eu4_progress', { action: 'status' })
   assert.equal((await s1Status()).settlement.applicable, true)
-  // R04: mutating tool invalidates cached settlementKey -> goal completion refused before next pre-step.
+  // R04: mutating tool invalidates cached settlementKey -> goal completion refused before next pre-step,
+  // while eu4_progress status reconciles cleanly without requiring an extra pre-step.
   assert.equal(guard(s1, 'edit', { file_path: 'renderer/a.c' }), undefined)
   assert.match(guard(s1, 'update_goal', { action: 'complete' }), /Reconcile/)
-  assert.equal((await s1Status()).settlement.applicable, null)
-  assert.equal(proofCalls, 1)
+  const s1AfterEdit = (await s1Status()).settlement
+  assert.deepEqual([s1AfterEdit.applicable, s1AfterEdit.applicable_reason, proofCalls], [true, undefined, 2])
   assert.equal((await s1.flow.admit(1)).kind, 'enter')
   assert.deepEqual([proofCalls, (await s1Status()).settlement.applicable], [2, true])
+  // Same-step bash also triggers clean reconciliation on status with no duplicate proofCheck.
+  assert.equal(guard(s1, 'bash', { command: 'date -u' }), undefined)
+  assert.deepEqual([(await s1Status()).settlement.applicable, proofCalls], [true, 3])
+  assert.deepEqual([(await s1Status()).settlement.applicable, proofCalls], [true, 3])
   for (const [payload, ok] of [[{ diagnostic: true, evidence_root: '/e', inspector_source: { head: COMMIT } }, true],
       [{ diagnostic: true, input: '/w', sha256: 'a', source: { head: COMMIT } }, true],
       [{ diagnostic: true, evidence_root: '/e' }, false]]) {
@@ -2201,8 +2208,8 @@ test('settlement reconciliation selects exact records, runs on transitions only,
     [null, false, ['comparator changed']])
   assert.equal(guard(s2, 'edit', { file_path: 'renderer/a.c' }), undefined)
   const staleStatus = await s2Exec('eu4_progress', { action: 'status' })
-  assert.deepEqual([staleStatus.settlement.applicable, staleStatus.settlement.rejection_reasons],
-    [null, ['comparator changed']])
+  assert.deepEqual([staleStatus.settlement.applicable, staleStatus.settlement.applicable_reason,
+    staleStatus.settlement.rejection_reasons], [false, undefined, ['comparator changed']])
   assert.equal((await s2Exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0x123' } })).ok, true)
   // 5) R09: background job blocks cached reconciliation and goal completion until finished and re-verified.
   validA = true; proofCalls = 0
@@ -2211,7 +2218,9 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   const bgExec = (name, args) => bg.h.mounted.get(name).execute(args, { agent: bg.flow.agent })
   assert.equal((await bgExec('eu4_progress', { action: 'status' })).settlement.applicable, true)
   bg.h.jobs.push({ id: 'bg-1' })
-  assert.equal((await bgExec('eu4_progress', { action: 'status' })).settlement.applicable, null)
+  const bgRunning = (await bgExec('eu4_progress', { action: 'status' })).settlement
+  assert.deepEqual([bgRunning.applicable, bgRunning.applicable_reason, proofCalls],
+    [null, 'active_background_jobs', 1])
   assert.equal(guard(bg, 'bash', { command: 'true', run_in_background: true }), undefined)
   assert.deepEqual([(await bg.flow.admit(1)).kind, proofCalls], ['enter', 1])
   assert.equal((await bgExec('eu4_progress', { action: 'status' })).settlement.applicable, null)
@@ -2219,7 +2228,9 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   validA = false
   bg.h.jobs[0].finishedAt = Date.now()
   assert.match(guard(bg, 'update_goal', { action: 'complete' }), /Reconcile/)
-  assert.equal((await bgExec('eu4_progress', { action: 'status' })).settlement.applicable, null)
+  const bgDone = (await bgExec('eu4_progress', { action: 'status' })).settlement
+  assert.deepEqual([bgDone.applicable, bgDone.rejection_reasons, proofCalls],
+    [false, ['comparator changed'], 2])
   assert.equal((await bg.flow.admit(1)).kind, 'enter')
   assert.deepEqual([proofCalls, bg.h.launch().science.questions.length, bg.h.launch().science.settlement.rejection_reasons,
     (await bgExec('eu4_progress', { action: 'status' })).settlement.applicable],
@@ -2234,7 +2245,9 @@ test('settlement reconciliation selects exact records, runs on transitions only,
   const openedAfter = await activeExec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0x321' } })
   assert.equal(openedAfter.ok, true)
   assert.equal(guard(active, 'edit', { file_path: 'renderer/a.c' }), undefined)
-  assert.equal((await activeExec('eu4_progress', { action: 'status' })).settlement.applicable, null)
+  const activeStatus = (await activeExec('eu4_progress', { action: 'status' })).settlement
+  assert.deepEqual([activeStatus.applicable, activeStatus.applicable_reason, proofCalls],
+    [null, 'active_investigation', 1])
   assert.equal((await active.flow.admit(1)).kind, 'enter')
   assert.equal(proofCalls, 1)
   assert.equal((await activeExec('eu4_progress', { action: 'status' })).settlement.applicable, null)
@@ -2256,6 +2269,27 @@ test('settlement reconciliation selects exact records, runs on transitions only,
       bad.h.launch().science.settlement.id], ['reject', 'operational-error', 'q-a'])
   }
   failProof = false; proofPayload = null
+  // 7) Canceling status while settlement proof is pending neither publishes nor fails it.
+  validA = true; proofCalls = 0
+  const canceled = start()
+  const canceledExec = (name, args, signal) =>
+    canceled.h.mounted.get(name).execute(args, { agent: canceled.flow.agent, signal })
+  assert.equal((await canceled.flow.admit(1)).kind, 'enter')
+  assert.equal(guard(canceled, 'edit', { file_path: 'renderer/a.c' }), undefined)
+  const gate = deferred()
+  proofGate = gate
+  const controller = new AbortController()
+  const pendingStatus = canceledExec('eu4_progress', { action: 'status' }, controller.signal)
+  await tick()
+  controller.abort(new Error('status-canceled'))
+  gate.resolve()
+  await assert.rejects(pendingStatus, /status-canceled/)
+  proofGate = null
+  assert.equal(proofCalls, 2)
+  assert.match(guard(canceled, 'update_goal', { action: 'complete' }), /Reconcile/)
+  const recovered = await canceledExec('eu4_progress', { action: 'status' })
+  assert.equal(recovered.settlement.applicable, true)
+  assert.equal(proofCalls, 3)
 })
 
 test('eu4_progress status, og_only settlement, nested dependency obligations, and scope-matched Metal admission', async t => {
@@ -2405,7 +2439,8 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
   assert.deepEqual([settledOg.ok, settledOg.settlement.correspondence, settledOg.settlement.metal_correspondence], [true, 'og', 'unestablished'])
   proofCalls = 0
   const st = await exec('eu4_progress', { action: 'status' })
-  assert.deepEqual([st.ok, st.active, st.settlement.correspondence, st.settlement.metal_correspondence, proofCalls], [true, null, 'og', 'unestablished', 0])
+  assert.deepEqual([st.ok, st.active, st.settlement.correspondence, st.settlement.metal_correspondence, st.settlement.applicable, proofCalls],
+    [true, null, 'og', 'unestablished', true, 1])
   assert.match(guard('update_goal', { action: 'complete' }), /O\/G correspondence only/)
   // Normal round checkpoint & continuation proceed cleanly on og_only settlement.
   const baseHead = git(h.workspace, 'rev-parse', 'HEAD')

@@ -823,15 +823,22 @@ reports `invalid_provenance`). The sandbox prepends the operator-controlled Pyth
 
 Use `eu4_progress` `{"action":"status"}` to inspect a compact, bounded view of
 the active investigation (count plus recent results), latest settlement
-(`correspondence`: `"og"` or `"ogm"`, tri-state `applicable`, bounded
-`invalidated` and granular `rejection_reasons`), and deferred summary
-(`deferred_count` plus up to 5 recent entries) read-only with no mutation or
-proof-worker invocation. `applicable: true` means current applicability was
-established by reconciliation, `false` means it was checked and rejected, and
-`null` means it is not yet established for the current state (for example after
-a mutation, pending background job, or while another investigation prevents
-reconciliation). Historical rejection reasons remain visible. Status summarizes
-complete entries with counts (including omitted counts for dependencies, recent
+(`correspondence`: `"og"` or `"ogm"`, tri-state `applicable`, optional
+`applicable_reason` when `null`, bounded `invalidated` and granular
+`rejection_reasons`), and deferred summary (`deferred_count` plus up to 5 recent
+entries). When no investigation is active and no background jobs are running,
+`status` performs the same read-only settlement reconciliation as `agent/pre-step`
+if needed (so a same-step `bash` call does not leave a stale `applicable: null`),
+without mutating scientific state except reconciliation transitions. Canceling a
+pending `status` call leaves the previous reconciliation unchanged and does not
+fail the session. `applicable: true` means current applicability was established,
+`false` means it was checked and rejected, and `null` means it is not yet
+established (`applicable_reason`: `"proof_unavailable"`,
+`"active_background_jobs"`, `"active_investigation"`, or
+`"pending_reconciliation"`). Historical rejection reasons remain visible. An
+unexpected post-launch `gl-live` exit 3 without `gl_refusal` still fails
+operationally with a startup/install diagnostic. Status summarizes complete
+entries with counts (including omitted counts for dependencies, recent
 results, deferred investigations and effect lists) and shortens only descriptive
 question prose; question and comparison IDs, entry and caller RVAs, effect names
 and dossier paths are always returned exactly. Oversized responses rely on the
