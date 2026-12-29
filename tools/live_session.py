@@ -859,7 +859,7 @@ def restore_continuation(record: dict) -> dict:
                                         with suppress(OSError):
                                             temporary.unlink()
                                         result.update(restored=False, reason="conflict",
-                                                      conflict=True,
+                                                      conflict=True, save_kept=True,
                                                       save_conflict="the staged save was replaced or changed during cleanup")
                                     else:
                                         try:
@@ -869,8 +869,16 @@ def restore_continuation(record: dict) -> dict:
                                                 temporary.unlink()
                                             raise
                                         result["save_backup"] = record["save_backup"]
-                                if not _staged_save_unchanged(working, opened, digest):
-                                    result.update(restored=False, reason="conflict", conflict=True,
+                                        if not _staged_save_unchanged(working, opened, digest):
+                                            result.update(restored=False, reason="conflict",
+                                                          conflict=True, save_kept=True,
+                                                          save_conflict="the staged save was replaced or changed during cleanup")
+                                        else:
+                                            working.unlink()
+                                            result["save_removed"] = True
+                                elif not _staged_save_unchanged(working, opened, digest):
+                                    result.update(restored=False, reason="conflict",
+                                                  conflict=True, save_kept=True,
                                                   save_conflict="the staged save was replaced or changed during cleanup")
                                 else:
                                     working.unlink()

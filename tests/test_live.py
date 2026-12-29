@@ -1288,6 +1288,29 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 for entry in entries:
                     entry.unlink()
 
+    def test_cleanup_keeps_changed_save_when_backup_check_fails(self):
+        root = support.scratch(self, prefix="scenario-backup-fail-").resolve()
+        user = root / "Europa Universalis IV"
+        (user / "save games").mkdir(parents=True)
+        save = root / "pinned.eu4"
+        with zipfile.ZipFile(save, "w") as archive:
+            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+        digest = sha256_file(save)
+        (user / "continue_game.json").write_bytes(b'{"filename": "save games/other.eu4"}\n')
+        record = live_session.prepare_continuation(
+            user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
+        working = Path(record["save_path"])
+        working.write_bytes(b"game wrote a save")
+        with mock.patch.object(live_session, "_staged_save_unchanged",
+                               side_effect=[True, False, True]):
+            restored = live_session.restore_continuation(record)
+        self.assertFalse(restored["restored"])
+        self.assertTrue(restored["conflict"])
+        self.assertTrue(restored["save_kept"])
+        self.assertEqual(working.read_bytes(), b"game wrote a save")
+        self.assertFalse(Path(record["save_backup"]).exists())
+        working.unlink()
+
     def test_atomic_write_uses_fresh_exclusive_temp(self):
         root = support.scratch(self, prefix="atomic-temp-").resolve()
         path = root / "continue_game.json"
