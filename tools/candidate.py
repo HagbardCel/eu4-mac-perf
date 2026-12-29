@@ -137,6 +137,17 @@ def gl_refusal(record: dict, site: str | None) -> int:
     return entries[refusing_site]
 
 
+def _tool(name: str) -> str:
+    """The resolved toolchain tool, avoiding the sandboxed /usr/bin xcrun shim."""
+    return shutil.which(name) or f"/usr/bin/{name}"
+
+
+def _inspection_failure(completed, label: str) -> str:
+    detail = " ".join((completed.stderr or completed.stdout or "").split())
+    return (f"the candidate {label} inspection failed: {detail[:512]}"
+            if detail else f"the candidate {label} inspection failed")
+
+
 def _run_inspection(command: list[str], *, cancelled=None, deadline=None, label: str):
     """Run one bounded inspection command with the session cancellation and deadline."""
     timeout = 10.0 if deadline is None else min(10.0, deadline - time.monotonic())
@@ -156,10 +167,10 @@ def _run_inspection(command: list[str], *, cancelled=None, deadline=None, label:
 def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadline=None) -> None:
     """Confirm ``symbol`` is a defined external export of the admitted candidate."""
     completed = _run_inspection(
-        ["/usr/bin/nm", "-gU", "-arch", "x86_64", str(library)],
+        [_tool("nm"), "-gU", "-arch", "x86_64", str(library)],
         cancelled=cancelled, deadline=deadline, label="symbol")
     if completed.returncode != 0:
-        raise Refused("the candidate symbol inspection failed")
+        raise Refused(_inspection_failure(completed, "symbol"))
     exported = {parts[-1] for line in completed.stdout.splitlines()
                 if len(parts := line.split()) >= 2}
     if f"_{symbol}" not in exported:
@@ -169,10 +180,10 @@ def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadli
 def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, tuple[str, int]] | None:
     """Read the embedded ``__TEXT,__eu4_gl_sites`` selector, wrapper and RVA index."""
     completed = _run_inspection(
-        ["/usr/bin/otool", "-arch", "x86_64", "-s", "__TEXT", "__eu4_gl_sites", str(library)],
+        [_tool("otool"), "-arch", "x86_64", "-s", "__TEXT", "__eu4_gl_sites", str(library)],
         cancelled=cancelled, deadline=deadline, label="site index")
     if completed.returncode != 0:
-        raise Refused("the candidate site-index inspection failed")
+        raise Refused(_inspection_failure(completed, "site-index"))
     lines = completed.stdout.splitlines()
     marker = "Contents of (__TEXT,__eu4_gl_sites) section"
     try:
@@ -252,10 +263,10 @@ def verify_dependencies(snapshot: Path, *, cancelled=None) -> None:
     """Admit the x86-64 slice's declared Mach-O dependency closure."""
     def otool(flag: str) -> list[str]:
         completed = _run_inspection(
-            ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
+            [_tool("otool"), "-arch", "x86_64", flag, str(snapshot)],
             cancelled=cancelled, label="dependency closure")
         if completed.returncode != 0 or not completed.stdout.strip():
-            raise Refused("the candidate dependency closure is unavailable")
+            raise Refused(_inspection_failure(completed, "dependency-closure"))
         return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
 
     install, listing = otool("-D"), otool("-L")

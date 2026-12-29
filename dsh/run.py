@@ -98,11 +98,17 @@ SOURCE_POLICY = ("harness-development source budget applies cumulatively to harn
 
 GOAL = (f"/goal Drive the autonomous native Metal migration of authentic EU4 defined in "
         f"{MIGRATION_INSTRUCTIONS} within the authorized session envelope (deadline {{utc}}). "
-        "Resume from the current repository state. Continue autonomously until the envelope is "
+        "Resume from the current repository state. Prioritize the first reproducible in-game GPU "
+        "difference in the approved scenario. Establish original-run stability, evaluate original "
+        "versus cumulative reconstructed GL, then compare exclusive Metal at the same boundary. "
+        "Refresh local function proofs only when they gate this experiment. If live inputs cannot "
+        "be matched, switch to the retained two-frame replay and investigate the terrain discrepancy "
+        "at op 20. Checkpoint the earliest measured difference, the evidence that attributes it, and "
+        "any change verified against the same inputs. Continue autonomously until the envelope is "
         "exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
-from tools import candidate as artifacts, evidence as evidence_store, live_session, process as bounded_run, replay as replay_tool, research  # noqa: E402
+from tools import candidate as artifacts, evidence as evidence_store, live_session, original_process, process as bounded_run, replay as replay_tool, research  # noqa: E402
 from tools.evidence import sha256_file  # noqa: E402
 from validation import function_compare as fc  # noqa: E402
 
@@ -255,7 +261,7 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
         "/Library/Preferences/com.apple.dt.Xcode.plist",
         "/private/var/db/oah", "/opt/homebrew/bin", "/opt/homebrew/Cellar",
         "/opt/homebrew/opt", "/opt/homebrew/lib", "/opt/homebrew/include", "/opt/homebrew/share",
-        "/opt/homebrew/Library/Homebrew",
+        "/opt/homebrew/etc", "/opt/homebrew/Library/Homebrew",
     )]
     toolchain += [Path(p).resolve() for p in (*site.getsitepackages(), sys.prefix, sys.base_prefix)]
     emulation = trusted.get("emulation")
@@ -758,6 +764,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="candidate-relative authorized Metal output for evolving artifacts")
     parser.add_argument("--live-candidate-gl", type=Path,
                         help="candidate-relative authorized reconstructed-GL output")
+    parser.add_argument("--live-game-argument", action="append", default=[],
+                        help="argument passed to the pinned executable (repeatable; "
+                             "use --live-game-argument=--flag for leading-dash values)")
+    parser.add_argument("--live-continue-save",
+                        help="operator-pinned EU4 save loaded with --continuelastsave")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= MAX_MINUTES or not 0 <= args.port <= 65535:
         raise SystemExit(f"run: --minutes must be 1..{MAX_MINUTES} and --port 0..65535")
@@ -765,7 +776,8 @@ def main(argv: list[str] | None = None) -> int:
                      "--live-window-probe", "--live-capture-lib")
     live_requested = (any(getattr(args, flag[2:].replace("-", "_")) for flag in live_required)
                       or args.live_capture_mode is not None or args.live_timeout is not None
-                      or args.live_candidate_metal is not None or args.live_candidate_gl is not None)
+                      or args.live_candidate_metal is not None or args.live_candidate_gl is not None
+                      or bool(args.live_game_argument) or args.live_continue_save is not None)
     if args.offline and live_requested:
         raise SystemExit("run: --offline cannot be combined with --live-* bindings")
     if not args.offline and not live_requested:
@@ -839,10 +851,22 @@ def main(argv: list[str] | None = None) -> int:
                  for key, value in dict(exe=executable, library=args.live_capture_lib,
                      placement=args.live_placement_lib, isolate=args.live_isolate_lib,
                      window_probe=args.live_window_probe).items()}
+        game_arguments = original_process.launch_arguments(args.live_game_argument)
+        continue_save = None
+        if args.live_continue_save is not None:
+            save = protect(Path(args.live_continue_save), paths["candidate"],
+                           writable_roots(), overlap=False)
+            if not save.is_file():
+                raise SystemExit("run: --live-continue-save is not a file")
+            continue_save = {"path": str(save), "sha256": sha256_file(save)}
+            if "--continuelastsave" not in game_arguments:
+                game_arguments.append("--continuelastsave")
         capture = dict(deadline=deadline, limit=live_timeout,
                        workspace=str(paths["candidate"]),
                        files={key: [str(path), sha256_file(path)] for key, path in bound.items()},
-                       mode=live_capture_mode)
+                       mode=live_capture_mode,
+                       **({"gameArguments": game_arguments} if game_arguments else {}),
+                       **({"continueSave": continue_save} if continue_save is not None else {}))
         if args.live_candidate_metal is not None:
             capture.pop("mode")
             capture.update(modes=["gl", "metal-live"],

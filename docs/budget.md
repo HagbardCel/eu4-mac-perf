@@ -49,6 +49,33 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
+
+The operator requested the in-game route, in-profile capture-tool diagnosis and
+next-window steering as one harness PR. Because it changes launch and sandbox
+policy, this is the documented prior approval for that scope: bind one pinned
+save and bounded game arguments into the isolated live envelope
+(`tools/live_session.py`, `tools/original_process.py`,
+`tools/trace/function_trace.py`, `dsh/run.py`); resolve `nm`/`otool` through
+the admitted toolchain and expose their refusal detail instead of treating a
+tool failure as a request error, while admitting Homebrew configuration reads
+for Node under Seatbelt (`tools/candidate.py`, `dsh/run.py`); and record the
+one-scene/one-fallback priority in the migration brief and standing goal
+(`AGENTS.migration.md`, `dsh/run.py`). The restore owner keeps the previous
+continuation file and removes the scenario copy; settings, display, focus
+guard and cleanup owners are unchanged. Estimated and actual growth is **+363
+net harness LOC** (+245 enabling, +118 tests), bringing the working census to
+**73,059 harness LOC**, with **14,282 migration LOC** (informational) and
+**87,341 total LOC**. The enabling growth exceeds 200 LOC because the route
+must preserve the existing launch envelope and restore user data; no
+alternative smaller integration existed without weakening those safeguards.
+Temporary overlap is zero. Verification: focused Python suites
+(`tests.test_live`, `tests.test_launcher`, the affected `tests.test_capture`
+and `tests.test_trace` methods), `node --test dsh/plugin/tests/`, and
+`git diff --check`; two original GL launches remain the operator preflight
+before the autonomous window.
+
+
 ### Window 18 harness remediation & PR #387–#388 review fixes (stacked on PR #387)
 
 Addresses the Window 18 remediation and PR #387–#388 review corrections against

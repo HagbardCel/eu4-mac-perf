@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import unittest
+import zipfile
 from unittest import mock
 
 from tests import support
@@ -1148,6 +1149,66 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             f"{role}_sha256": records["lib"]["sha256"] for role in
             ("placement_library", "isolation_library", "window_probe")}}
         return root, operator, primary, mocks, prepared
+
+    def test_pinned_save_route_forwards_arguments_and_restores_user_data(self):
+        root, operator, primary, mocks, prepared = self._bounded_fixture("scenario-")
+        user = primary.parent
+        (user / "save games").mkdir(parents=True, exist_ok=True)
+        save = root / "pinned.eu4"
+        with zipfile.ZipFile(save, "w") as archive:
+            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
+        digest = sha256_file(save)
+        original_continue = b'{"filename": "save games/other.eu4"}\n'
+        (user / "continue_game.json").write_bytes(original_continue)
+        operator.update(gameArguments=["--start_tag=VEN"],
+                        continueSave={"path": str(save), "sha256": digest})
+        with (support.patch_live(mocks),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
+              mock.patch.object(original_process, "prepare", return_value=prepared) as prepare,
+              live_session.bounded(operator, root=root / "run") as session):
+            self.assertEqual(prepare.call_args.kwargs["arguments"], ["--start_tag=VEN"])
+            with live_session.settings(session):
+                working = user / "save games" / f"EU4Scenario_{digest[:16]}.eu4"
+                self.assertEqual(sha256_file(working), digest)
+                continuation = json.loads((user / "continue_game.json").read_text())
+                self.assertEqual(continuation["filename"], f"save games/{working.name}")
+                self.assertEqual(continuation["title"], "Venice 1444.11.11")
+                (user / "continue_game.json").write_text('{"filename": "changed"}')
+                working.write_bytes(b"game wrote a save")
+                session["launch_state"] = "terminated"
+        self.assertEqual((user / "continue_game.json").read_bytes(), original_continue)
+        self.assertFalse(working.exists())
+        receipt = json.loads((root / "run/display-restoration.json").read_text())
+        self.assertTrue(receipt["restored"], receipt)
+        self.assertTrue(receipt["continuation"]["save_changed"], receipt)
+        self.assertTrue(Path(receipt["continuation"]["save_backup"]).is_file())
+        self.assertEqual(original_process.launch_arguments(["--continuelastsave"]),
+                         ["--continuelastsave"])
+        for bad in ("--continuelastsave", [""], ["a\0b"], ["x"] * 17, [1]):
+            with self.subTest(bad=bad), self.assertRaises(original_process.LaunchError):
+                original_process.launch_arguments(bad)
+
+    def test_direct_launch_forwards_game_arguments(self):
+        root = support.scratch(self, prefix="launch-args-").resolve()
+        exe, lib, place, iso, target, out, _settings, prepared, request = (
+            support.mock_process_fixture(root, library_name="lib.dylib"))
+        request["arguments"] = ["--continuelastsave", "--start_tag=VEN"]
+        seen = {}
+        def spawn(command, **kwargs):
+            seen["command"] = command
+            raise OSError("captured")
+        with (mock.patch.object(original_process, "TARGET", target),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", root / "settings.txt"),
+              mock.patch.object(original_process.subprocess, "Popen", side_effect=spawn),
+              mock.patch.object(original_process, "_library_uuid", return_value="qualified")):
+            original_process._run_monitored(
+                prepared, request, out, executable=exe, library=lib, duration=30,
+                lease_fds=(1,), cancelled=None, protocol="capture",
+                env_var=("EU4_TEST", "1"), receipt_extra={},
+                require_placement_for_lsof=True, complete_fn=lambda *_: False,
+                finalize=lambda _receipt: None)
+        self.assertEqual(seen["command"],
+                         [str(exe.resolve()), "--continuelastsave", "--start_tag=VEN"])
 
     def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
         real_write = live_session._atomic_write

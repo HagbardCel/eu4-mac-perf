@@ -141,6 +141,21 @@ game-normalized `borderless` value are handled without losing the original
 controlled values. Restoration conflicts keep the file and report an
 unsettled operational failure.
 
+### Pinned in-game scenario
+
+The launcher accepts `--live-continue-save <path>` to bind one operator-pinned
+EU4 save. The launch envelope copies it into the GOG user-data save directory,
+writes `continue_game.json` for that copy (backing up the previous continuation
+file), and appends `--continuelastsave` unless the operator already supplied it.
+It restores the continuation file and removes the working copy on settlement;
+a changed game save is retained under the acquisition's `display/` directory.
+The scenario remains subject to the same settings, display, focus-guard and
+cleanup owners. `--live-game-argument <arg>` is repeatable and passes additional
+bounded arguments to the pinned executable for both direct GL/Metal launches
+and LLDB function traces; use `--live-game-argument=--flag` for leading-dash
+values. Preflight the pinned scenario with two original GL
+launches before relying on it in an autonomous window.
+
 The launcher imports `tools.evidence.root()` directly, composes the profile
 overlay from the tracked `dsh/profile/cordis.patch.yml` plus the
 `preset-standard` instruction override derived from `--dump-default-config`,
@@ -511,10 +526,12 @@ so spilled tool output remains inspectable without widening host reads. Use the 
 evidence. The macOS runner used for shell jobs and candidate science admits
 read access to the candidate (excluding those harness-development docs), its isolated Git store, the static corpus,
 selected diagnostic data and the required platform tools (prepending the
-launcher-resolved compiler and `git` directories to `PATH` so `git`, `llvm-objdump` and
-candidate source provenance bypass the `/usr/bin` `xcrun` shim, isolating
-`HOME`/`TMPDIR` under `.build/.sandbox-{home,tmp}` so sibling `.build/` test
-evidence roots are not rejected as temporary storage, and exposing the optional
+launcher-resolved compiler and `git` directories to `PATH` so `git`,
+`llvm-objdump`, the resolved `nm`/`otool` toolchain and candidate source
+provenance bypass the `/usr/bin` `xcrun` shim; admitting Homebrew configuration
+reads for Node; isolating `HOME`/`TMPDIR` under `.build/.sandbox-{home,tmp}` so
+sibling `.build/` test evidence roots are not rejected as temporary storage, and
+exposing the optional
 read-only universal (`arm64`/`x86_64`) static `glslang`+`SPIRV-Cross` prefix
 via `EU4_SHADER_DEPS_PREFIX`, defaulting to `~/.local/share/eu4-shader-deps`
 when present). Candidate
@@ -837,11 +854,13 @@ established (`applicable_reason`: `"proof_unavailable"`,
 `"active_background_jobs"`, `"active_investigation"`, or
 `"pending_reconciliation"`). Historical rejection reasons remain visible. Before
 settings changes or launch, `tools/candidate.py` validates the digest-verified
-candidate snapshot with `/usr/bin/nm` and `/usr/bin/otool`, using the session
-cancellation and remaining deadline. It checks exported replacement symbols and
-the selected `__TEXT,__eu4_gl_sites` selector, wrapper and RVA (including
-default `depth_state` and `all`) so a typo returns a correctable request refusal while
-inspection failure or cancellation is operational. Selector and RVA validation
+candidate snapshot with the resolved `nm` and `otool` toolchain (bypassing the
+`/usr/bin` `xcrun` shim), using the session cancellation and remaining deadline.
+It checks exported replacement symbols and the selected
+`__TEXT,__eu4_gl_sites` selector, wrapper and RVA (including default
+`depth_state` and `all`) so a typo returns a correctable request refusal while
+inspection failure (with the tool's refusal detail) or cancellation is
+operational. Selector and RVA validation
 requires the embedded `__TEXT,__eu4_gl_sites` index; an older GL library without
 it is refused with a rebuild message when that check is needed. An unexpected post-launch
 `gl-live` exit 3 without `gl_refusal` still fails operationally with a

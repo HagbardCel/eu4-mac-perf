@@ -22,9 +22,10 @@ import shutil
 import signal
 import sys
 import time
+import zipfile
 
 from tools import original_process, process
-from tools.evidence import sha256_bytes
+from tools.evidence import sha256_bytes, sha256_file
 
 DEFAULT_LEASE_DIR = Path("/tmp") / f"eu4-mac-perf-launch-lease-{os.getuid()}"
 DEFAULT_DISPLAY = "EU4 Test"
@@ -584,6 +585,151 @@ def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
     return record
 
 
+def _save_metadata(path: Path) -> tuple[str, str]:
+    """The date and display title recorded in one EU4 save's metadata."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            text = archive.read("meta").decode("utf-8", errors="replace")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        text = path.read_bytes()[:8192].decode("utf-8", errors="replace")
+    def field(name: str) -> str:
+        match = re.search(rf'(?m)^{name}="?([^"\n]*)"?', text)
+        return match.group(1).strip() if match else ""
+    date = field("date")
+    country = field("displayed_country_name") or field("player")
+    return date, f"{country} {date}".strip()
+
+
+def prepare_continuation(user_data: Path | str, binding: object, *,
+                         run_dir: Path | str, state: dict | None = None) -> dict:
+    """Install one pinned save and its continuation file, recording restoration."""
+    try:
+        path = Path(binding["path"]).expanduser()
+        digest = binding["sha256"]
+    except (KeyError, TypeError) as error:
+        raise SessionError(f"scenario_save_malformed: {error}") from error
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise SessionError("scenario_save_malformed: the pinned save digest is invalid")
+    if path.is_symlink() or not path.is_file():
+        raise SessionError(f"scenario_save_missing: {path}")
+    path = path.resolve()
+    if sha256_file(path) != digest:
+        raise SessionError("scenario_save_changed: the pinned save differs from its digest")
+    user_data = Path(user_data)
+    save_dir = user_data / "save games"
+    save_dir.mkdir(parents=True, exist_ok=True)
+    working = save_dir / f"EU4Scenario_{digest[:16]}.eu4"
+    created = not working.exists()
+    if working.is_symlink() or (working.exists() and not working.is_file()):
+        raise SessionError(f"scenario_save_conflict: {working}")
+    if not created and sha256_file(working) != digest:
+        raise SessionError(f"scenario_save_conflict: {working}")
+    if created:
+        temporary = working.with_name(f".{working.name}.harness-tmp")
+        try:
+            shutil.copyfile(path, temporary)
+            if sha256_file(temporary) != digest:
+                raise SessionError("scenario_save_copy_failed: digest mismatch")
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, working)
+        finally:
+            with suppress(OSError):
+                temporary.unlink()
+    continue_path = user_data / "continue_game.json"
+    backup = Path(run_dir) / "display" / "continue_game.json.original"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    if continue_path.is_symlink():
+        raise SessionError(f"scenario_continuation_symlink: {continue_path}")
+    try:
+        original = continue_path.read_bytes()
+    except FileNotFoundError:
+        original = None
+    except OSError as error:
+        raise SessionError(f"scenario_continuation_unreadable: {error}") from error
+    try:
+        if original is not None:
+            _atomic_write(backup, original)
+        date, title = _save_metadata(path)
+        prepared = json.dumps({
+            "title": title or path.stem,
+            "desc": "Pinned migration scenario",
+            "date": date,
+            "filename": f"save games/{working.name}",
+        }, indent=2).encode("utf-8") + b"\n"
+        record = {"path": str(continue_path), "backup": str(backup),
+                  "original_sha256": None if original is None else sha256_bytes(original),
+                  "existed": original is not None, "prepared": prepared,
+                  "save_path": str(working), "save_sha256": digest,
+                  "save_created": created,
+                  "save_backup": str(Path(run_dir) / "display" / "scenario-working-save.changed.eu4")}
+        if state is not None:
+            state["continuation"] = record
+        if original != prepared:
+            try:
+                _atomic_write(continue_path, prepared, expected=original)
+            except _SettingsChanged as error:
+                raise SessionError(f"scenario_changed: {continue_path}") from error
+    except BaseException:
+        if created:
+            with suppress(OSError):
+                working.unlink()
+        raise
+    return record
+
+
+def restore_continuation(record: dict, *, game_normalized: bool = False) -> dict:
+    """Restore the continuation file and remove the launcher's working save."""
+    path, backup = Path(record["path"]), Path(record["backup"])
+    if record.get("existed") is True:
+        if not backup.is_file():
+            raise SessionError(f"scenario_backup_missing: cannot restore {path}")
+        original = backup.read_bytes()
+        if sha256_bytes(original) != record.get("original_sha256"):
+            raise SessionError(f"scenario_backup_corrupt: backup digest mismatch for {path}")
+    else:
+        original = None
+    try:
+        current = path.read_bytes()
+    except FileNotFoundError:
+        current = None
+    except OSError as error:
+        raise SessionError(f"scenario_unreadable: {error}") from error
+    base = {"path": str(path), "backup": str(backup),
+            "save_path": record["save_path"]}
+    prepared = record.get("prepared")
+    result = {"restored": False, "reason": "termination unestablished"}
+    if current == original:
+        result.update(restored=True, reason="already_original")
+    elif current == prepared or game_normalized:
+        try:
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                _atomic_write(path, original, expected=current)
+        except (OSError, SessionError) as error:
+            result.update(reason="restore_unverified", error=str(error))
+        else:
+            actual = path.read_bytes() if path.exists() else None
+            verified = actual == original
+            result.update(restored=verified,
+                          reason="restored" if verified else "restore_unverified",
+                          game_changed=current != prepared)
+    else:
+        result.update(reason="conflict", conflict=True)
+    working = Path(record["save_path"])
+    if record.get("save_created") is True and working.is_file() and not working.is_symlink():
+        try:
+            if sha256_file(working) != record.get("save_sha256"):
+                shutil.copyfile(working, record["save_backup"])
+                result["save_changed"] = True
+                result["save_backup"] = record["save_backup"]
+            working.unlink()
+            result["save_removed"] = True
+        except OSError as error:
+            result.update(restored=False, save_error=str(error))
+    return {**base, **result}
+
+
 def restore_settings(record: dict, *, game_normalized: bool = False) -> dict:
     """Restore controlled values; borderless tolerance only after verified termination."""
     path, backup = Path(record["path"]), Path(record["backup"])
@@ -682,6 +828,7 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             main_display_id=str(screen["main_display_id"]),
             pixel_width=int(screen["pixel_width"]),
             pixel_height=int(screen["pixel_height"]),
+            arguments=binding.get("gameArguments"),
             handle_sigterm=False, cancelled=cancelled, deadline=helper_deadline)
         if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
                for key, role in (("placement_library", "placement"),
@@ -691,6 +838,8 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
         if cancelled() or close_to(deadline, limit, 15):
             raise SessionError("the bounded session closed before settings preparation")
         session.update(lease_fds=(lease_fd, live_fd), launch_request=launch_request)
+        if binding.get("continueSave") is not None:
+            session["continue_save"] = binding["continueSave"]
         yield session
 
 
@@ -709,6 +858,10 @@ def settings(session: dict, *, cancelled=lambda: False,
     session["launch_state"] = "not_started"
     try:
         record = prepare_windowed_settings(user_data, run_dir=root, state=session)
+        continuation = None
+        if session.get("continue_save") is not None:
+            continuation = prepare_continuation(
+                user_data, session["continue_save"], run_dir=root, state=session)
         if cancelled():
             raise SessionError("the bounded session was cancelled before launch")
         try:
@@ -716,9 +869,20 @@ def settings(session: dict, *, cancelled=lambda: False,
                 if Path(record["path"]).read_bytes() != record.get("prepared") else {}
         except OSError as error:
             conflict = {"primary": f"settings_unreadable: {error}"}
+        if continuation is not None:
+            try:
+                current = Path(continuation["path"]).read_bytes()
+            except OSError as error:
+                conflict["continuation"] = f"scenario_unreadable: {error}"
+            else:
+                if current != continuation["prepared"]:
+                    conflict["continuation"] = "scenario continuation changed before launch"
         if conflict:
             record["conflict"] = {**(record.get("conflict") or {}), **conflict}
-            raise SessionError("settings_changed: shared settings changed before launch")
+            raise SessionError(
+                "scenario_changed: shared scenario state changed before launch"
+                if "continuation" in conflict else
+                "settings_changed: shared settings changed before launch")
         yield session
     finally:
         record = session.get("settings")
@@ -738,8 +902,24 @@ def settings(session: dict, *, cancelled=lambda: False,
                 except (OSError, SessionError) as error:
                     primary = {"restored": False, "error": str(error)}
             primary.update(path=record["path"], backup=record["backup"])
-            restored = bool(primary.get("restored") is True and not conflict)
+            continuation = session.get("continuation")
+            continuation_result = None
+            if continuation:
+                try:
+                    continuation_result = restore_continuation(
+                        continuation, game_normalized=launch_state == "terminated")
+                except (OSError, SessionError) as error:
+                    continuation_result = {
+                        "restored": False, "error": str(error),
+                        "path": continuation.get("path"),
+                        "backup": continuation.get("backup"),
+                        "save_path": continuation.get("save_path")}
+            restored = bool(primary.get("restored") is True and not conflict and
+                            (continuation_result is None
+                             or continuation_result.get("restored") is True))
             receipt = dict(restored=restored, primary=primary, cancelled=bool(cancelled()))
+            if continuation_result is not None:
+                receipt["continuation"] = continuation_result
             if len(session.get("display_preflight", [])) == 2:
                 receipt["display_preflight"] = session["display_preflight"]
             (destination / "display-restoration.json").write_text(json.dumps(receipt))

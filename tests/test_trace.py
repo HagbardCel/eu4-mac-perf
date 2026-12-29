@@ -996,6 +996,10 @@ class ProducerVerifierTests(unittest.TestCase):
             artifacts.verify_exported_symbol(gl_lib, "eu4_gl_live_missing_symbol")
         with self.assertRaisesRegex(ValueError, "unknown gl-live site"):
             artifacts.verify_gl_live_site(gl_lib, "nonexistent_site")
+        with mock.patch.object(artifacts.bounded_run, "run", return_value=subprocess.CompletedProcess(
+                [], 1, "", "nm: error: xcrun_db Operation not permitted")):
+            with self.assertRaisesRegex(artifacts.Refused, "xcrun_db Operation not permitted"):
+                artifacts.verify_exported_symbol(gl_lib, "eu4_gl_live_present")
         for sym, site, needle in (
             ("eu4_gl_live_create_depth_stencil_state", "nonexistent_site", "unknown gl-live site"),
             ("eu4_gl_live_create_depth_stencil_state", "present", "does not match gl-live site"),
@@ -5418,6 +5422,39 @@ class SetterTrustedPathTests(unittest.TestCase):
             [(1, "GfxInit", "0x15ea4dd"), (2, "Setup2d", "0x149aa10")])
         self.assertEqual((multi["scientific"]["breakpoint_hit_count"],
                           multi["scientific"]["caller_match_count"]), (12, 2))
+
+    def test_function_trace_forwards_launch_arguments(self):
+        import importlib.util
+        captured = {}
+        fake_lldb = mock.MagicMock(debugger=None)
+        def launch_info(argv):
+            captured["argv"] = argv
+            return mock.MagicMock()
+        fake_lldb.SBLaunchInfo.side_effect = launch_info
+        error = mock.MagicMock()
+        error.Success.return_value = False
+        fake_lldb.SBError.return_value = error
+        debugger = mock.MagicMock()
+        target = mock.MagicMock()
+        debugger.CreateTarget.return_value = target
+        target.BreakpointCreateByName.return_value.GetNumLocations.return_value = 0
+        out = support.scratch(self) / "trace-args"
+        out.mkdir()
+        exe = support.scratch(self) / "eu4"
+        exe.write_bytes(b"exe")
+        spec_doc = {"exe": str(exe), "out": str(out / "observation.json"),
+                    "environment": {}, "arguments": ["--continuelastsave"]}
+        spec_path = out / "spec.json"
+        spec_path.write_text(json.dumps(spec_doc))
+        with mock.patch.dict(sys.modules, {"lldb": fake_lldb}), \
+                mock.patch.dict(os.environ, {"EU4_TRACE_SPEC": str(spec_path)}):
+            spec = importlib.util.spec_from_file_location("eu4_function_trace_args", trace.SCRIPT)
+            ft = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ft)
+            ft.main(debugger)
+        self.assertEqual(captured["argv"], [str(exe), "--continuelastsave"])
+        self.assertEqual(json.loads((out / "observation.json").read_text())["status"],
+                         "launch-failed")
 
     def test_direct_callsite_decoder_and_fallback(self):
         """T1: _direct_callsite recognizes direct E8 rel32 calls and falls back otherwise."""

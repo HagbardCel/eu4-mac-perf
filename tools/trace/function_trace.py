@@ -530,13 +530,21 @@ def main(debugger):
             "environment": spec.get("environment", {}),
         },
     }
+    arguments = spec.get("arguments", [])
+    if not isinstance(arguments, list) or any(
+            not isinstance(item, str) or not item or "\0" in item
+            for item in arguments):
+        observation["status"] = "launch-failed"
+        observation["detail"] = "the trace launch arguments are malformed"
+        _write(spec, observation)
+        return
     target = debugger.CreateTarget(spec["exe"])
     if target is None:
         observation["status"] = "launch-failed"
         observation["detail"] = "LLDB could not create the target"
         _write(spec, observation)
         return
-    launch = lldb.SBLaunchInfo([])
+    launch = lldb.SBLaunchInfo([spec["exe"], *arguments])
     listener = debugger.GetListener()
     launch.SetEnvironmentEntries([f"{key}={value}"
                                   for key, value in spec.get("environment", {}).items()],

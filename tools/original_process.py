@@ -36,6 +36,23 @@ class PrelaunchRefusal(LaunchError):
     """A direct owner refused before any child process could be created."""
 
 
+def launch_arguments(value: object) -> list[str]:
+    """Bounded, NUL-free arguments passed to the pinned executable."""
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)) or len(value) > 16:
+        raise LaunchError("game arguments must be a list of at most 16 strings")
+    arguments = []
+    for item in value:
+        if (not isinstance(item, str) or not item or "\0" in item
+                or len(item) > 512):
+            raise LaunchError("a game argument is malformed")
+        arguments.append(item)
+    if sum(len(item) for item in arguments) > 4096:
+        raise LaunchError("game arguments exceed the bounded length")
+    return list(arguments)
+
+
 def _library_uuid(path: Path, *, handle_sigterm: bool = True,
                   cancelled=None, deadline: float | None = None) -> str | None:
     """The Mach-O UUID of one supplied library for the executing x86-64 slice.
@@ -76,7 +93,8 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             window_probe: Path | None, handle_sigterm: bool = True,
             cancelled=None, deadline: float | None = None,
             main_display_id: str | None = None,
-            pixel_width: int | None = None, pixel_height: int | None = None) -> dict:
+            pixel_width: int | None = None, pixel_height: int | None = None,
+            arguments: object = None) -> dict:
     """Admit the identities and build the shared launch request."""
     exe = Path(exe).expanduser().resolve()
     if not exe.is_file():
@@ -107,11 +125,13 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
         "EU4_DISPLAY_WINDOW_SIZE": window_size,
         "EU4_DISPLAY_MARGIN": margin,
     }
+    game_arguments = launch_arguments(arguments)
     return {
         "schema": "native-function-request/v1",
         "executable": str(exe),
         "executable_sha256": digest,
         "environment": environment,
+        **({"arguments": game_arguments} if game_arguments else {}),
         "display": {
             "name": display_name, "id": display_id, "window_pos": window_pos,
             "window_size": window_size, "margin": margin,
@@ -672,9 +692,11 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                 (directory / "game.stderr").open("xb") as stderr:
             if stopped() or deadline - time.monotonic() <= 12:
                 raise LaunchError(f"{protocol} cancelled or expired before launch")
-            game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
-                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                                    pass_fds=lease_fds, start_new_session=True)
+            game = subprocess.Popen(
+                [str(executable), *launch_arguments(request.get("arguments"))],
+                cwd=executable.parent, env=env,
+                stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                pass_fds=lease_fds, start_new_session=True)
         receipt["pid"] = game.pid
         done, receipt["stopping_reason"] = _probe_loop(
             game, command, receipt, deadline, stopped,
