@@ -1184,7 +1184,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         receipt = json.loads((root / "run/display-restoration.json").read_text())
         self.assertTrue(receipt["restored"], receipt)
         self.assertTrue(receipt["continuation"]["save_changed"], receipt)
-        self.assertTrue(Path(receipt["continuation"]["save_backup"]).is_file())
+        self.assertEqual(Path(receipt["continuation"]["save_backup"]).read_bytes(),
+                         b"game wrote a save")
 
     def test_launch_handoff_rechecks_staged_save(self):
         save = support.scratch(self, prefix="pinned-save-").resolve() / "pinned.eu4"
@@ -1287,6 +1288,19 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 for entry in entries:
                     entry.unlink()
 
+    def test_atomic_write_uses_fresh_exclusive_temp(self):
+        root = support.scratch(self, prefix="atomic-temp-").resolve()
+        path = root / "continue_game.json"
+        path.write_bytes(b"old")
+        victim = root / "victim"
+        victim.write_bytes(b"sentinel")
+        predictable = root / "continue_game.json.harness-tmp"
+        predictable.symlink_to(victim)
+        live_session._atomic_write(path, b"new", expected=b"old")
+        self.assertEqual(path.read_bytes(), b"new")
+        self.assertEqual(victim.read_bytes(), b"sentinel")
+        self.assertTrue(predictable.is_symlink())
+
     def test_cleanup_treats_replaced_or_rewritten_staged_save_as_conflict(self):
         for name, action in (
                 ("replaced", lambda path: (path.unlink(), path.write_bytes(b"replacement"))),
@@ -1305,13 +1319,15 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                     user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
                 working = Path(record["save_path"])
                 working.write_bytes(b"game wrote a save")
-                real_read = live_session._read_regular
-                def replace(path, label):
-                    data, info = real_read(path, label)
-                    if label == "scenario_staged_save":
-                        action(Path(path))
-                    return data, info
-                with mock.patch.object(live_session, "_read_regular", side_effect=replace):
+                real_digest = live_session._digest_descriptor
+                mutated = [False]
+                def digest(descriptor):
+                    value = real_digest(descriptor)
+                    if not mutated[0]:
+                        mutated[0] = True
+                        action(working)
+                    return value
+                with mock.patch.object(live_session, "_digest_descriptor", side_effect=digest):
                     restored = live_session.restore_continuation(record)
                 self.assertFalse(restored["restored"])
                 self.assertTrue(restored["conflict"])

@@ -13,6 +13,7 @@ from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ import shutil
 import signal
 import stat
 import sys
+import tempfile
 import time
 import uuid
 import zipfile
@@ -378,9 +380,10 @@ _UNCHECKED = object()
 
 def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED,
                   reader=None) -> None:
-    temporary = path.with_name(path.name + ".harness-tmp")
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(name)
     try:
-        with temporary.open("wb") as handle:
+        with os.fdopen(descriptor, "wb") as handle:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
@@ -670,8 +673,8 @@ def prepare_continuation(user_data: Path | str, binding: object, *,
     return record
 
 
-def _read_regular(path: Path, label: str) -> tuple[bytes, os.stat_result]:
-    """Read one regular, non-symlink file without following or blocking."""
+def _open_regular(path: Path, label: str) -> tuple[int, os.stat_result]:
+    """Open one regular, non-symlink file without following or blocking."""
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -690,6 +693,15 @@ def _read_regular(path: Path, label: str) -> tuple[bytes, os.stat_result]:
         if not stat.S_ISREG(opened.st_mode) or \
                 (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
             raise SessionError(f"{label}_unsafe: the file is not a regular file")
+        return descriptor, opened
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _read_regular(path: Path, label: str) -> tuple[bytes, os.stat_result]:
+    descriptor, opened = _open_regular(path, label)
+    try:
         data = bytearray()
         while chunk := os.read(descriptor, 1 << 20):
             data.extend(chunk)
@@ -698,6 +710,47 @@ def _read_regular(path: Path, label: str) -> tuple[bytes, os.stat_result]:
         raise SessionError(f"{label}_unreadable: {error}") from error
     finally:
         os.close(descriptor)
+
+
+def _digest_descriptor(descriptor: int) -> str:
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    digest = hashlib.sha256()
+    while chunk := os.read(descriptor, 1 << 20):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _copy_descriptor_temp(descriptor: int, destination: Path) -> Path:
+    """Copy a verified descriptor into a fresh file in the destination directory."""
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    output, name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(output, "wb") as target:
+            while chunk := os.read(descriptor, 1 << 20):
+                target.write(chunk)
+            target.flush()
+            os.fsync(target.fileno())
+        return temporary
+    except BaseException:
+        with suppress(OSError):
+            temporary.unlink()
+        raise
+
+
+def _staged_save_unchanged(path: Path, opened: os.stat_result, digest: str) -> bool:
+    try:
+        current, current_info = _open_regular(path, "scenario_staged_save")
+    except (OSError, SessionError):
+        return False
+    try:
+        current_digest = _digest_descriptor(current)
+    except OSError:
+        return False
+    finally:
+        os.close(current)
+    return ((current_info.st_dev, current_info.st_ino) == (opened.st_dev, opened.st_ino)
+            and current_digest == digest)
 
 
 def _read_continuation(path: Path) -> bytes | None:
@@ -709,10 +762,15 @@ def _read_continuation(path: Path) -> bytes | None:
 
 def _staged_save_digest(path: Path) -> str:
     try:
-        data, _ = _read_regular(path, "scenario_staged_save")
+        descriptor, _ = _open_regular(path, "scenario_staged_save")
     except FileNotFoundError as error:
         raise SessionError(f"scenario_staged_save_unavailable: {error}") from error
-    return sha256_bytes(data)
+    try:
+        return _digest_descriptor(descriptor)
+    except OSError as error:
+        raise SessionError(f"scenario_staged_save_unreadable: {error}") from error
+    finally:
+        os.close(descriptor)
 
 
 def restore_continuation(record: dict) -> dict:
@@ -778,42 +836,54 @@ def restore_continuation(record: dict) -> dict:
                           save_conflict="the staged save is not a regular file")
         elif info is not None:
             try:
-                data, opened = _read_regular(working, "scenario_staged_save")
-            except SessionError as error:
+                descriptor, opened = _open_regular(working, "scenario_staged_save")
+            except (OSError, SessionError) as error:
                 result.update(restored=False, reason="conflict", conflict=True,
                               save_conflict=str(error))
             else:
-                def unchanged_entry() -> bool:
-                    try:
-                        current_data, current_opened = _read_regular(
-                            working, "scenario_staged_save")
-                    except (OSError, SessionError):
-                        return False
-                    return ((current_opened.st_dev, current_opened.st_ino)
-                            == (opened.st_dev, opened.st_ino)
-                            and current_data == data)
-                if not unchanged_entry():
-                    result.update(restored=False, reason="conflict", conflict=True,
-                                  save_conflict="the staged save was replaced or changed during cleanup")
-                else:
-                    try:
-                        changed = sha256_bytes(data) != record.get("save_sha256")
-                        if changed:
-                            result["save_changed"] = True
-                        if result.get("restored") is True:
+                try:
+                    digest = _digest_descriptor(descriptor)
+                    if not _staged_save_unchanged(working, opened, digest):
+                        result.update(restored=False, reason="conflict", conflict=True,
+                                      save_conflict="the staged save was replaced or changed during cleanup")
+                    else:
+                        try:
+                            changed = digest != record.get("save_sha256")
                             if changed:
-                                _atomic_write(Path(record["save_backup"]), data)
-                                result["save_backup"] = record["save_backup"]
-                            if not unchanged_entry():
-                                result.update(restored=False, reason="conflict", conflict=True,
-                                              save_conflict="the staged save was replaced or changed during cleanup")
+                                result["save_changed"] = True
+                            if result.get("restored") is True:
+                                if changed:
+                                    temporary = _copy_descriptor_temp(
+                                        descriptor, Path(record["save_backup"]))
+                                    if not _staged_save_unchanged(working, opened, digest):
+                                        with suppress(OSError):
+                                            temporary.unlink()
+                                        result.update(restored=False, reason="conflict",
+                                                      conflict=True,
+                                                      save_conflict="the staged save was replaced or changed during cleanup")
+                                    else:
+                                        try:
+                                            os.replace(temporary, record["save_backup"])
+                                        except OSError:
+                                            with suppress(OSError):
+                                                temporary.unlink()
+                                            raise
+                                        result["save_backup"] = record["save_backup"]
+                                if not _staged_save_unchanged(working, opened, digest):
+                                    result.update(restored=False, reason="conflict", conflict=True,
+                                                  save_conflict="the staged save was replaced or changed during cleanup")
+                                else:
+                                    working.unlink()
+                                    result["save_removed"] = True
                             else:
-                                working.unlink()
-                                result["save_removed"] = True
-                        else:
-                            result["save_kept"] = True
-                    except OSError as error:
-                        result.update(restored=False, save_error=str(error), save_kept=True)
+                                result["save_kept"] = True
+                        except OSError as error:
+                            result.update(restored=False, save_error=str(error), save_kept=True)
+                except OSError as error:
+                    result.update(restored=False, reason="conflict", conflict=True,
+                                  save_conflict=str(error))
+                finally:
+                    os.close(descriptor)
     return {**base, **result}
 
 
