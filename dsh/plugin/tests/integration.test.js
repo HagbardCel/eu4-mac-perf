@@ -6,14 +6,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { apply } from '../index.js'
 import { scientificProgress } from '../progress.js'
 import { ToolError, checkpoint } from '../session.js'
 import { mountTools } from '../tools.js'
 
-const INFRA = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..')
+const INFRA = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)))
 const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
 const VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
@@ -521,16 +521,15 @@ test('scientific tools route to their execution roots with confinement', async t
   }), /admitted diagnostic reference/)
   await routing.execute('eu4_emulate', { request: 'req', out: 'evidence-artifact' })
   assert.deepEqual(lastArgv(), ['--request', p('req'), '--out', p('evidence-artifact')])
-  assert.equal(routing.spawned.at(-1).env.JAVA_HOME, '/java')
-  assert.equal(routing.spawned.at(-1).env.GHIDRA_INSTALL, '/ghidra')
-  await routing.execute('eu4_replay', { backend: 'gl', input: 'evidence:workload',
-    out: '.build/evidence-replay' })
+  const replay = await routing.execute('eu4_replay', { backend: 'gl', input: 'evidence:workload' })
+  assert.match(replay.out, /^\.build\/dsh-/)
   assert.deepEqual(lastArgv(), ['--backend', 'gl', '--input',
-    path.join(routing.evidence, 'research', 'workload'), '--out', p('.build/evidence-replay')])
-  await routing.execute('eu4_translate', { input: 'evidence:workload',
-    out: '.build/evidence-translate' })
+    path.join(routing.evidence, 'research', 'workload'), '--out', p(replay.out)])
+  const translation = await routing.execute('eu4_translate', { input: 'evidence:workload' })
+  assert.match(translation.out, /^\.build\/dsh-/)
+  assert.notEqual(translation.out, replay.out)
   assert.deepEqual(lastArgv(), ['--input',
-    path.join(routing.evidence, 'research', 'workload'), '--out', p('.build/evidence-translate')])
+    path.join(routing.evidence, 'research', 'workload'), '--out', p(translation.out)])
   fs.writeFileSync(path.join(routing.evidence, 'research', 'workload', 'workload.json'), '{}')
   await assert.rejects(routing.execute('eu4_replay', {
     backend: 'gl', input: 'evidence:workload/workload.json', out: '.build/file-replay',

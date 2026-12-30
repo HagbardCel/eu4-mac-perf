@@ -166,7 +166,11 @@ settings, display, focus-guard and cleanup owners. `--live-game-argument <arg>` 
 bounded arguments to the pinned executable for both direct GL/Metal launches
 and LLDB function traces; use `--live-game-argument=--flag` for leading-dash
 values. Preflight the pinned scenario with two original GL
-launches before relying on it in an autonomous window.
+launches before relying on it in an autonomous window. Confirm both reach the
+same gameplay boundary and settle with restoration. Keep the two original
+receipts for reuse when the save, game, observer and selected boundary match.
+The launcher prints and records the bound save SHA-256 (or its absence), then
+prints a goal that uses gameplay only when pinned original GL is available.
 
 The launcher imports `tools.evidence.root()` directly, composes the profile
 overlay from the tracked `dsh/profile/cordis.patch.yml` plus the
@@ -268,6 +272,7 @@ python3.14 dsh/run.py \
     --live-isolate-lib <approved-isolation.dylib> \
     --live-window-probe <approved-window-probe> \
     --live-capture-lib <pinned-original-gl-observer.dylib> \
+    --live-continue-save <operator-pinned-save.eu4> \
     --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
     --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
     --live-timeout 120
@@ -425,7 +430,9 @@ records the handoff, scoped observations and remaining discrepancies.
 Use the smallest request that answers the question. Follow a known trace
 reference directly. To discover evidence, start with a small page and advance
 only as needed. `evidence:<path>` resolves under `$EU4_EVIDENCE_ROOT/research/`.
-Use a fresh candidate-relative output directory for each retained result.
+Omit `out` for replay and translation to get a fresh directory under `.build`.
+The result names the candidate-relative directory as `out`. Replay keeps long
+observation streams in that directory and returns their path and a short preview.
 
 For `eu4_trace`, send register and memory selectors as arrays. A normal
 selector captures both phases. Use `@exit` for newly returned objects.

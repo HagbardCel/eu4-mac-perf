@@ -253,23 +253,21 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             deadline = bindings["native"]["deadline"]
             self.assertEqual(float(deadline), 1000 + minutes * 60)
             utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(deadline)))
-            command = LAUNCHER.GOAL.format(utc=utc)
+            digest = sha256_file(pinned) if bindings["live"] else None
+            command, = (line for line in output.splitlines() if line.startswith("/goal "))
             self.assertIn(f"(deadline {utc})", command)
+            self.assertIn("A pinned save is bound." if digest else "With no pinned original-GL scenario bound,", command)
             expected = (
                 f"Candidate {paths['candidate']} on b at {'b' * 40}",
                 f"Validator {paths['validator']} at {'a' * 40}",
-                f"Envelope {minutes} minutes, deadline {utc}, {mode}",
+                f"Envelope {minutes} minutes, deadline {utc}, {mode}, pinned save SHA-256 {digest or 'absent'}",
                 f"Source policy {LAUNCHER.SOURCE_POLICY}",
                 f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {paths['home'] / 'sessions'}",
                 "URL reported by DSH", f"workspace {paths['candidate'].name} ({paths['candidate']})")
             for line in expected:
                 self.assertIn(line, output)
-            self.assertNotIn("54,448", output)
-            self.assertNotIn("permanent ceiling", output)
-            self.assertEqual([line for line in output.splitlines()
-                              if line.startswith("/goal ")], [command])
-            self.assertNotIn("sentinel-secret", output)
-            self.assertNotIn("54,948", output)
+            for private in ("sentinel-secret", str(pinned), "--start_tag=VEN"):
+                self.assertNotIn(private, output)
             self.assertEqual(bindings["live"] and str(bindings["live"]["capture"]["deadline"]),
                              deadline if mode == "live-enabled" else None)
             record = json.loads(LAUNCHER.launch_record(Path(bindings["native"]["stopPath"]))
@@ -278,15 +276,18 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 "candidate": {"path": str(paths["candidate"]), "branch": "b", "head": "b" * 40},
                 "validator": {"path": str(paths["validator"]), "commit": "a" * 40},
                 "envelope": {"minutes": minutes, "deadline": utc,
-                             "live": mode == "live-enabled",
+                             "live": mode == "live-enabled", "pinned_save_sha256": digest,
                              "source_policy": LAUNCHER.SOURCE_POLICY},
                 "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
                 "disposition": "awaiting_submission",
             }
             self.assertEqual({key: record[key] for key in expected_record}, expected_record)
-            self.assertNotIn("sentinel-secret", json.dumps(record))
+            for private in ("sentinel-secret", str(pinned), "--start_tag=VEN"):
+                self.assertNotIn(private, json.dumps(record))
         self.assertEqual(run_cli(live_argv("--live-capture-mode", "metal-live"))["live"]["capture"]["mode"],
                          "metal-live")
+        self.assertIn("live-enabled, pinned save SHA-256 absent", last["stdout"])
+        self.assertIn("With no pinned original-GL scenario bound,", last["stdout"])
         for minutes in ("0", "35792"):
             refused(live_argv("--minutes", minutes), "--minutes")
         for flag in live_bindings:

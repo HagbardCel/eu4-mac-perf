@@ -4,7 +4,7 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 ## Current priority
 
-Reach gameplay first, then investigate one scene/frame or target and one fallback on matched inputs. Preflight two original GL launches via the pinned save route; otherwise use replay of `evidence:dsh-capture-wmqm7sic/acquisition` (op 1/op 20), scoped to replay.
+With a pinned save, verify two corresponding O runs or reuse their receipts, then compare cumulative G and exclusive M at that boundary. Otherwise use `evidence:dsh-capture-wmqm7sic/acquisition` for one unresolved replay effect. Read `_GfxPresent` for prior terrain, resolve and water controls.
 
 ## Start with the reached execution path
 
@@ -16,7 +16,7 @@ Reach gameplay first, then investigate one scene/frame or target and one fallbac
 
 - Batch reads/searches (≤400 lines, 24 KiB) with native `read`/`grep`/`glob`, not `bash` `ls`/`grep`/`sed`/`cat`/`tail` or Python on workspace/research (`eu4_inspect`). Under Seatbelt use `.build/<dir>` or `mktemp -d "$TMPDIR/..."`.
 - Build both Release archs; run both `eu4-live-host` controls and `tests.test_trace`. Retry x86-64 once after Rosetta/CA SIGSEGV if arm64 passes.
-- GL `eu4_replay` >16 draws needs `observations`; omit `max_bytes: 2147483648` unless `byte_limit` needs it; prefer numeric `eu4_compare` over `read_image` loops.
+- Batch `observations` in one replay (>16 GL draws needs them), reuse applicable GL references, and pass the replay manifests to `eu4_compare`. Omit `out` on replay and translation for a fresh candidate-relative directory.
 - Preserve historical evidence. Authentic O (`b3d38876…`) is immutable: **reuse O** and original traces with required witness; refresh only candidate traces/comparisons needed to restore applicable proof. M-only refactors check affected effects + `eu4-live-host`.
 - Pair O/G/M with `present_indices` and independent O runs; use `eu4_inspect` (`kind`/`mode`/`function`/`caller_rva`; captures include `direct_*` and bounded `workload`); `evidence:` on both `eu4_compare` sides runs `--reviewed-frames` ([examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability)).
 - Resolve interior callsites before decompiling; omit `out` for routine research/compares. `eu4_progress status` reconciles when idle (`applicable`/`applicable_reason`/`rejection_reasons`).
@@ -50,9 +50,7 @@ CPU uses `invocations`; GPU effects use `effect_occurrences`
 (`invocation_kind:"effect"`). Frames: `0x15ea6cb`/`presented-frame-pixels`;
 resolve: `0x15ece13`/`resolve-destination-pixels`; clear: `0x15ea552`/
 `clear-target-pixels` (admits 1×/4× full-color clears; establishes resolved color-pixel correspondence, not per-sample or depth/stencil contents). Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
-Exact O/G permits `advance`; exact G/M and O/M are required before `settle`.
-`incomparable`/`unsupported` are diagnostic; use
-`reason`/`supersedes`.
+`incomparable` and `unsupported` are diagnostic. Use `reason` and `supersedes`.
 
 Name each effect's validation level.
 
@@ -76,7 +74,7 @@ Consecutive sessions may focus on G; carry open M obligations in dossiers. Advan
 - Preserve provenance, order and build/dirty/checkpoint distinctions; reacquire after consequential edits.
 - Follow [architecture](docs/architecture.md#owners): live/replay share one GL and one Metal backend; canonical typed workloads without live serialization round trips; separate resource identity from pending GPU updates; never substitute captured intermediates. Metal owns GPU storage, lifetime, pipelines, submission, sync, passes and live shader compilation.
 - Choose the smallest maintainable solution: extend existing owners, consolidate, remove superseded code, fix constants/offsets in `renderer/engine/*.hpp`, organize by functionality, never dispatch by case/caller/scene/expected output, resolve in-scope debt. **Migration LOC are informational only**; no budget checks or LOC pauses.
-- Read before editing; check diffs; preserve exit status (`&&`, `pipefail`); collect jobs; build both archs before controls/suites; run proportionate positive/negative checks; never weaken tests; write only to admitted outputs/scratch.
+- Read before editing and check diffs. Use focused tests while iterating, then build both architectures for host controls and affected suites. Preserve exit status (`&&`, `pipefail`), collect jobs, and write only to admitted outputs or scratch.
 - Only an approved clean validator can [qualify](docs/architecture.md#qualification) an immutable candidate (`eu4_qualify` vs. pinned `TRUSTED_ABI`; respect `validatorDrift`, never revert reconciled headers to chase a stale validator). Name revision/corpus; missing mandatory results prevent pass.
 
 ## Authority and live safety
@@ -93,4 +91,4 @@ Operator approval is required for new enabling subsystems, substantial dependenc
 - Work through scientific difficulties (`input_differences`, unverified branches, O/M state, clean builds); no filler rounds or blind qualification. DSH owns continuation/checkpoints—never stage, commit, pull, switch branches, merge or edit auto-loaded instructions.
 - Fix malformed requests and candidate Python errors. Continue through scientific mismatches and authenticated G refusals (`operational.ok: true`). The trusted display guard may retry preflight once. **Stop on terminal operational failure**, including unsettled restoration. Report tool, request, failure, state and evidence. No live-tool retries or shell or offline fallback.
 - End normally only on expiry, cancellation, mission-wide blocker or completion. Reconnects never reset the deadline; DSH stops new rounds at `<10m` left. With `>=10m`, never emit empty "stopping" rounds; at `<10m`, checkpoint for [native settlement](dsh/README.md#deadline-cancellation-checkpoints). Never poll or mark complete to stop.
-- Report registered G sites, O/G comparisons, cumulative sites, exact O/G scope, discrepancies, M reach/correctness, retained/replaced work, checks/qualification, gaps, informational LOC deltas, decisions, termination reason, confirmed checkpoints vs. pending edits, and operational vs. scientific failures.
+- Report registered and cumulative G sites, exact O/G scope, M reach and correctness, retained/replaced work, checks and qualification, gaps, LOC deltas, decisions, stops, checkpoints and pending edits. Distinguish operational and scientific failures.

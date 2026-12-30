@@ -96,16 +96,15 @@ SOURCE_POLICY = ("harness-development source budget applies cumulatively to harn
                  "growth is informational")
 
 
-GOAL = (f"/goal Drive the autonomous native Metal migration of authentic EU4 defined in "
-        f"{MIGRATION_INSTRUCTIONS} within the authorized session envelope (deadline {{utc}}). "
-        "Resume from the current repository state. Prioritize the first reproducible in-game GPU "
-        "difference in the approved scenario. Establish original-run stability, evaluate original "
-        "versus cumulative reconstructed GL, then compare exclusive Metal at the same boundary. "
-        "Refresh local function proofs only when they gate this experiment. If live inputs cannot "
-        "be matched, switch to the retained two-frame replay and investigate the terrain discrepancy "
-        "at op 20. Checkpoint the earliest measured difference, the evidence that attributes it, and "
-        "any change verified against the same inputs. Continue autonomously until the envelope is "
-        "exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.")
+GOAL = (f"/goal Resume the autonomous native Metal migration defined in {MIGRATION_INSTRUCTIONS} "
+        "within the authorized session envelope (deadline {utc}). {priority} "
+        "Checkpoint the measured boundary, its evidence, and verified changes. Continue until the "
+        "envelope ends, authorized work is blocked, or the mission is achieved.")
+GAMEPLAY_PRIORITY = ("A pinned save is bound. Establish original stability with two corresponding GL runs "
+                     "or their applicable receipts, then compare cumulative reconstructed GL and exclusive Metal "
+                     "at that gameplay boundary as admitted. Refresh only gating function proofs. If live inputs cannot be matched, ")
+REPLAY_PRIORITY = ("use retained two-frame replay to test one unresolved GPU effect on matched inputs. "
+                   "Reuse prior controls, record the result or missing prerequisite, and move on once decided.")
 
 sys.path.insert(0, str(ROOT))
 from tools import candidate as artifacts, evidence as evidence_store, live_session, original_process, process as bounded_run, replay as replay_tool, research  # noqa: E402
@@ -841,7 +840,7 @@ def main(argv: list[str] | None = None) -> int:
              cwd=paths["candidate"], timeout=30)
     deadline = time.time() + args.minutes * 60
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
-    live = None
+    live = continue_save = None
     if live_requested:
         missing = [flag for flag in live_required
                    if not getattr(args, flag[2:].replace("-", "_"))]
@@ -871,7 +870,6 @@ def main(argv: list[str] | None = None) -> int:
                      placement=args.live_placement_lib, isolate=args.live_isolate_lib,
                      window_probe=args.live_window_probe).items()}
         game_arguments = launch_arguments(args.live_game_argument)
-        continue_save = None
         if args.live_continue_save is not None:
             save = protect(Path(args.live_continue_save), paths["candidate"],
                            writable_roots(), overlap=False)
@@ -948,6 +946,7 @@ def main(argv: list[str] | None = None) -> int:
         "candidate": {"path": workspace, **{k: v for k, v in identity.items() if k != "validator_drift"}},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
         "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None,
+                     "pinned_save_sha256": continue_save["sha256"] if continue_save else None,
                      "source_policy": SOURCE_POLICY},
         "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
         "disposition": "expired" if expired else "awaiting_submission",
@@ -955,21 +954,21 @@ def main(argv: list[str] | None = None) -> int:
     if science is not None:
         record["science"] = science
     write_json(launch_record(stop), {"id": stop.name.removeprefix("stopped-"), **record})
-    mode_summary = ("live-enabled" if record["envelope"]["live"]
-                    else "offline-only (static research, implementation, and offline diagnostics only; no live EU4 execution or live correspondence)")
     summary = (
         f"Candidate {record['candidate']['path']} on {record['candidate']['branch']} at {record['candidate']['head']}\n"
         f"Validator {record['validator']['path']} at {record['validator']['commit']}\n"
         f"Envelope {record['envelope']['minutes']} minutes, deadline {record['envelope']['deadline']}, "
-        f"{mode_summary}\n"
+        f"{'live-enabled' if live else 'offline-only'}, pinned save SHA-256 {record['envelope']['pinned_save_sha256'] or 'absent'}\n"
         f"Source policy {record['envelope']['source_policy']}\n"
         f"Locations evidence {record['locations']['evidence']}, DSH_HOME {record['locations']['home']}, sessions {record['locations']['sessions']}")
     if expired:
         print(f"{summary}\nWindow expired before launch; no fresh goal is offered.", flush=True)
         raise SystemExit("run: the authorized session window has expired")
+    priority = (GAMEPLAY_PRIORITY if continue_save and live_capture_mode == "gl"
+                else "With no pinned original-GL scenario bound, ") + REPLAY_PRIORITY
     print(f"{summary}\nOperator open the URL reported by DSH, start a fresh session in "
           f"workspace {paths['candidate'].name} ({paths['candidate']}), and submit once:"
-          f"\n{GOAL.format(utc=utc)}", flush=True)
+          f"\n{GOAL.format(utc=utc, priority=priority)}", flush=True)
     os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", PROFILE,
                                   "--port", str(args.port)], environment)
     return 0

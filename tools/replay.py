@@ -30,7 +30,7 @@ class ReplayUnavailable(EvidenceError): pass
 _OBSERVATION = re.compile(r"([0-9]+):(?:([0-9]+)|texture:([0-9]+):([0-9]+)|(destination))")
 _EXECUTION_EXIT_CODES = {"completed": 0, "invalid_input": 2, "unsupported": 3, "failed": 4}
 _MAX_UNSCHEDULED_GL_DRAWS = 16
-_MAX_INLINE_STDOUT_BYTES = 128_000
+_MAX_INLINE_STDOUT_BYTES = 2_048
 _MAX_INLINE_STDERR_BYTES = 16_000
 _PREVIEW_CHARS = 340  # <= 4,082 JSON-serialized bytes even for astral Unicode
 _UINT32_MAX = 2**32 - 1
