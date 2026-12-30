@@ -238,7 +238,8 @@ class RenderingTests(unittest.TestCase):
             "operations": [{"kind": "draw", "target": "t0"} for _ in range(17)],
         }))
         out_big = support.scratch(self, prefix="replay-big-")
-        non_ascii_stdout = json.dumps({"phase": "post", "note": "\U0001f600" * 25000}, ensure_ascii=False) + "\n"
+        # JSON escaping crosses the inline limit while raw UTF-8 stays below it.
+        non_ascii_stdout = json.dumps({"phase": "post", "note": "\U0001f600" * 180}, ensure_ascii=False) + "\n"
         big_stderr = "E" * 20000
 
         def fake_run(command, *, timeout, exit_code=0, execution="completed", reason="",

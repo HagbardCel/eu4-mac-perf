@@ -206,14 +206,12 @@ the resolved candidate and validator, authorized minutes and UTC deadline,
 live-enabled or offline-only authority, the role-separated cumulative source
 policy (harness-development growth is accounted from the agreed baseline
 `bd719b90`; autonomous migration growth is a separate informational account),
-the evidence root, dedicated home and native
-`sessions/` directory, and the command below. It does not parse or repeat the URL reported
-by DSH. Open that URL, start a fresh session in the configured candidate
-workspace and submit once:
-
-```text
-/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope (deadline <UTC-deadline>). Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
-```
+the evidence root, dedicated home and native `sessions/` directory, the pinned
+save digest or its absence, and the scenario-aware `/goal` command with the
+deadline. Open the URL reported by DSH, start a fresh session in the configured
+candidate workspace, and submit the launcher’s printed command once. The
+launcher selects gameplay when a pinned save and original GL are bound, with
+retained replay as the fallback. Other bindings start with retained replay.
 
 The operator sets the envelope; the agent chooses investigations and continues
 across individual successes, failed experiments, guards, reconstructions,

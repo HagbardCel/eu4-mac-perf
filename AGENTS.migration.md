@@ -38,8 +38,8 @@ Mixed functions cover replaced portions; related functions can share a capabilit
 
 1. Recover semantics, ABI, state, resources and GL effects via O and static research.
 2. Implement faithful G without delegating claimed effects (**never call original EU4 RVAs via `g_image_base + rva`**). CPU effects need no artificial draw.
-3. **Evaluate O/G and `eu4_progress advance` before normal M work.** Add one `LiveContract` in `validation/function_compare.py` with a material negative control (`control: true`, passed in `controls`), using the [negative-control recipe](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
-4. For G-only work, settle with `og_only: true` (`correspondence: "og"`). Historical correspondence, proof applicability and pending obligations are distinct: stale settlements do **not** reopen or block new G work; log pending M or revalidation obligations in dossiers/`docs/status.md` (single slot; valid latest ≠ mission complete). For O/G/M, verify M dispatch (`live-seams.md`), compare G/M and O/M, and `settle` with `dossier`. Never hardcode MSL by digest.
+3. **Require exact O/G and `eu4_progress advance` before normal M.** Add one `LiveContract` in `validation/function_compare.py` with a material negative control (`control: true`, passed in `controls`), using the [negative-control recipe](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
+4. For G-only work, settle with `og_only: true` (`correspondence: "og"`). Historical correspondence, proof applicability and pending obligations are distinct: stale settlements do **not** reopen or block new G work; log pending M or revalidation obligations in dossiers/`docs/status.md` (single slot; valid latest ≠ mission complete). For O/G/M, verify M dispatch (`live-seams.md`), require exact G/M and O/M, and `settle` with `dossier`. Never hardcode MSL by digest.
 5. After consequential edits, call `advance` with `changed`+`reason`, re-compare, then `advance` with ID alone.
 
 Normal Metal acquisitions use direct `mode` and must match active `stage: "metal"` scope; `explore` is for existing-Metal or prepared-Metal diagnostics only—never bypass O/G prerequisites or settlement.
@@ -74,7 +74,7 @@ Consecutive sessions may focus on G; carry open M obligations in dossiers. Advan
 - Preserve provenance, order and build/dirty/checkpoint distinctions; reacquire after consequential edits.
 - Follow [architecture](docs/architecture.md#owners): live/replay share one GL and one Metal backend; canonical typed workloads without live serialization round trips; separate resource identity from pending GPU updates; never substitute captured intermediates. Metal owns GPU storage, lifetime, pipelines, submission, sync, passes and live shader compilation.
 - Choose the smallest maintainable solution: extend existing owners, consolidate, remove superseded code, fix constants/offsets in `renderer/engine/*.hpp`, organize by functionality, never dispatch by case/caller/scene/expected output, resolve in-scope debt. **Migration LOC are informational only**; no budget checks or LOC pauses.
-- Read before editing and check diffs. Use focused tests while iterating, then build both architectures for host controls and affected suites. Preserve exit status (`&&`, `pipefail`), collect jobs, and write only to admitted outputs or scratch.
+- Read before editing and check diffs. Never weaken tests. Run focused tests during iteration, then build both architectures for host controls and affected suites. Preserve exit status (`&&`, `pipefail`), collect jobs, and write only to admitted outputs or scratch.
 - Only an approved clean validator can [qualify](docs/architecture.md#qualification) an immutable candidate (`eu4_qualify` vs. pinned `TRUSTED_ABI`; respect `validatorDrift`, never revert reconciled headers to chase a stale validator). Name revision/corpus; missing mandatory results prevent pass.
 
 ## Authority and live safety
