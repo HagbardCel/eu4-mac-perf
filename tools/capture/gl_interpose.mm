@@ -1123,12 +1123,26 @@ struct TransferArgs {
     uint32_t mask, filter;
 };
 
+static void prepare_observation(Eu4GlObservation &observation, Transaction &tx) {
+    observation.scope = EU4_GL_SCOPE_CAPTURE;
+    observation.known_attachment = eu4_gl_known_attachment;
+    observation.target_texture = eu4_gl_target_texture;
+    observation.reuse_texture = eu4_gl_reuse_texture;
+    observation.attachment_owner = &tx.acquisition;
+    observation.uniform_probe = g_config.uniform_probe;
+    observation.skip_post_image = g_config.frames || tx.submissions.count + 1 != g_config.submissions;
+    collect_surface_witness(nil, &observation.surface);
+}
+
 template <class Forward>
 static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *draw,
                                GLbitfield mask, const TransferArgs *transfer,
                                void *caller, NSString *kind, Forward forward,
                                NSString *unsupported = nil,
-                               NSDictionary *(^describe)(void) = nil) {
+                               NSDictionary *(^describe)(void) = nil,
+                               Eu4GlObservation *immediate = nullptr,
+                               NSUInteger immediate_sequence = 0,
+                               bool fatal = false) {
     if (g_recursing) {
         forward();
         return;
@@ -1219,18 +1233,17 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             tx.failure = @"operation_limit";
         }
         if (tx.failure == nil && unsupported && !g_config.transfer) {
-            tx.status = @"unsupported";
+            tx.status = fatal ? @"failed" : @"unsupported";
             tx.failure = unsupported;
         }
-        Eu4GlObservation observation = {};
-        observation.scope = EU4_GL_SCOPE_CAPTURE;
-        observation.known_attachment = eu4_gl_known_attachment;
-        observation.target_texture = eu4_gl_target_texture;
-        observation.reuse_texture = eu4_gl_reuse_texture;
-        observation.attachment_owner = &tx.acquisition;
-        observation.uniform_probe = g_config.uniform_probe;
-        observation.skip_post_image = g_config.frames || tx.submissions.count + 1 != g_config.submissions;
-        collect_surface_witness(nil, &observation.surface);
+        if (immediate && !tx.failure && (immediate->attachment_owner != &tx.acquisition ||
+                                        immediate_sequence != tx.submissions.count)) {
+            tx.status = @"unsupported";
+            tx.failure = @"immediate_line_continuity_unestablished";
+        }
+        Eu4GlObservation local = {};
+        Eu4GlObservation &observation = immediate ? *immediate : local;
+        if (!immediate) prepare_observation(observation, tx);
         NSMutableDictionary *event = [@{@"sequence": @(tx.submissions.count),
             @"kind": kind,
             @"thread": @(thread), @"first_operation": @(tx.acquisition.operations.count)}
@@ -1302,7 +1315,9 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         }
         if (!destination && tx.failure == nil) {
             Eu4Status result = EU4_UNSUPPORTED;
-            if (cap_kind == CAP_DRAW) {
+            if (immediate) {
+                result = EU4_OK;
+            } else if (cap_kind == CAP_DRAW) {
                 result = eu4_gl_observe_before(&observation, draw, reason, sizeof(reason));
             } else if (cap_kind == CAP_CLEAR) {
                 result = eu4_gl_observe_clear(&observation, mask, reason, sizeof(reason));
@@ -1472,9 +1487,111 @@ static void capture_elements(GLenum mode, GLsizei count, GLenum type,
                  offset > UINT32_MAX ? @"index_offset_unsupported" : nil);
 }
 
+struct ImmediateLines {
+    Transaction *owner;
+    NSUInteger sequence;
+    Eu4GlObservation before;
+    GLfloat color[4];
+    size_t count;
+    bool unrepresented;
+    Eu4Status status;
+    Eu4GlLineVertex vertices[EU4_GL_MAX_LINE_VERTICES];
+    char reason[512];
+};
+static thread_local ImmediateLines g_lines;
+
+static void capture_begin(GLenum mode) {
+    if (!g_recursing && mode == GL_LINES && g_acquisition.load()) {
+        pthread_mutex_lock(&g_transaction_lock);
+        @autoreleasepool {
+            Transaction *tx = g_acquisition.load();
+            uint64_t thread = 0;
+            pthread_threadid_np(NULL, &thread);
+            if (tx && !tx->failure && !tx->unrepresented && !g_lines.owner &&
+                tx->thread == thread && tx->context == CGLGetCurrentContext()) {
+                g_recursing = 1;
+                g_lines.owner = tx;
+                g_lines.sequence = tx->submissions.count;
+                g_lines.count = 0;
+                g_lines.unrepresented = false;
+                g_lines.reason[0] = 0;
+                prepare_observation(g_lines.before, *tx);
+                glGetFloatv(GL_CURRENT_COLOR, g_lines.color);
+                g_lines.status = eu4_gl_observe_line_begin(
+                    &g_lines.before, g_lines.reason, sizeof(g_lines.reason));
+                g_recursing = 0;
+            }
+        }
+        pthread_mutex_unlock(&g_transaction_lock);
+    }
+    glBegin(mode);
+}
+
+static void capture_vertex2f(GLfloat x, GLfloat y) {
+    if (g_lines.owner && g_lines.count <= EU4_GL_MAX_LINE_VERTICES) {
+        if (g_lines.count < EU4_GL_MAX_LINE_VERTICES) {
+            Eu4GlLineVertex &vertex = g_lines.vertices[g_lines.count];
+            vertex.position[0] = x;
+            vertex.position[1] = y;
+            memcpy(vertex.color, g_lines.color, sizeof(vertex.color));
+        }
+        g_lines.count++;
+    }
+    glVertex2f(x, y);
+}
+
+static void capture_color4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
+    if (g_lines.owner) {
+        g_lines.color[0] = r;
+        g_lines.color[1] = g;
+        g_lines.color[2] = b;
+        g_lines.color[3] = a;
+    }
+    glColor4f(r, g, b, a);
+}
+
+// Other linked legacy entry points can emit a vertex or change its primary
+// color. Keep forwarding them and refuse an incomplete immediate span.
+namespace {
+template <auto Function> struct UnrepresentedImmediate;
+template <typename... Args, void (*Function)(Args...)>
+struct UnrepresentedImmediate<Function> {
+    static void call(Args... args) {
+        if (g_lines.owner) g_lines.unrepresented = true;
+        Function(args...);
+    }
+};
+}
+
 static void capture_end() {
-    capture_submission(CAP_UNSUPPORTED, nullptr, 0, nullptr, __builtin_return_address(0), @"glEnd",
-                       [] { glEnd(); }, @"immediate_mode_unrepresented");
+    @autoreleasepool {
+        NSString *failure = @"immediate_mode_unrepresented";
+        Transaction *owner = g_lines.owner;
+        Eu4Status status = g_lines.status;
+        g_lines.owner = nullptr;
+        bool fatal = false;
+        if (owner && owner == g_acquisition.load()) {
+            fatal = status != EU4_OK && status != EU4_UNSUPPORTED;
+            if (g_lines.reason[0]) {
+                failure = text(g_lines.reason);
+            } else if (status == EU4_OK && !g_lines.unrepresented &&
+                       g_lines.before.context == CGLGetCurrentContext() &&
+                       eu4_gl_observe_line_vertices(&g_lines.before, g_lines.vertices, g_lines.count)) {
+                // glEnd closes the span before the common post-draw GL observation.
+                glEnd();
+                capture_submission(CAP_DRAW, &g_lines.before.draw, 0, nullptr,
+                    __builtin_return_address(0), @"glEnd", [] {}, nil, nil,
+                    &g_lines.before, g_lines.sequence);
+                eu4_gl_observation_release(&g_lines.before);
+                return;
+            } else if (status == EU4_OK) {
+                failure = @"unsupported_immediate_line_vertices";
+            }
+        }
+        eu4_gl_observation_release(&g_lines.before);
+        capture_submission(CAP_UNSUPPORTED, nullptr, 0, nullptr, __builtin_return_address(0), @"glEnd",
+                           [] { glEnd(); }, failure, nil, nullptr, 0, fatal);
+    }
 }
 
 static void capture_clear(GLbitfield mask) {
@@ -1840,6 +1957,30 @@ static void *capture_lookup(void *handle, const char *name) {
     [[clang::musttail]] return dlsym(handle, name);
 }
 
+#define EU4_REFUSE_IMMEDIATE(fn) \
+    {(const void *)UnrepresentedImmediate<fn>::call, (const void *)fn}
+#define EU4_REFUSE_IMMEDIATE_PAIR(fn) EU4_REFUSE_IMMEDIATE(fn), EU4_REFUSE_IMMEDIATE(fn##v)
+#define EU4_REFUSE_IMMEDIATE_VERTEX(prefix) \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##d), EU4_REFUSE_IMMEDIATE_PAIR(prefix##f), \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##i), EU4_REFUSE_IMMEDIATE_PAIR(prefix##s)
+#define EU4_REFUSE_IMMEDIATE_COLOR(prefix) \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##b), EU4_REFUSE_IMMEDIATE_PAIR(prefix##d), \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##i), EU4_REFUSE_IMMEDIATE_PAIR(prefix##s), \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##ub), EU4_REFUSE_IMMEDIATE_PAIR(prefix##ui), \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##us)
+#define EU4_REFUSE_IMMEDIATE_ATTRIB123(prefix) \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##d), EU4_REFUSE_IMMEDIATE_PAIR(prefix##f), \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##s)
+#define EU4_REFUSE_IMMEDIATE_ATTRIB4() \
+    EU4_REFUSE_IMMEDIATE_PAIR(glVertexAttrib4d), EU4_REFUSE_IMMEDIATE_PAIR(glVertexAttrib4f), \
+    EU4_REFUSE_IMMEDIATE_PAIR(glVertexAttrib4s), EU4_REFUSE_IMMEDIATE(glVertexAttrib4iv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4bv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4ubv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4uiv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4usv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nbv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Niv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nsv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nub), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nubv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nuiv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nusv)
+
 __attribute__((used)) static const struct {
     const void *replacement;
     const void *replacee;
@@ -1847,7 +1988,24 @@ __attribute__((used)) static const struct {
     {(const void *)capture_arrays, (const void *)glDrawArrays},
     {(const void *)capture_elements, (const void *)glDrawElements},
     {(const void *)capture_clear, (const void *)glClear},
+    {(const void *)capture_begin, (const void *)glBegin},
+    {(const void *)capture_vertex2f, (const void *)glVertex2f},
+    {(const void *)capture_color4f, (const void *)glColor4f},
     {(const void *)capture_end, (const void *)glEnd},
+    EU4_REFUSE_IMMEDIATE_ATTRIB123(glVertexAttrib1),
+    EU4_REFUSE_IMMEDIATE_ATTRIB123(glVertexAttrib2),
+    EU4_REFUSE_IMMEDIATE_ATTRIB123(glVertexAttrib3),
+    EU4_REFUSE_IMMEDIATE_ATTRIB4(),
+    EU4_REFUSE_IMMEDIATE(glVertex2fv), EU4_REFUSE_IMMEDIATE_PAIR(glVertex2d),
+    EU4_REFUSE_IMMEDIATE_PAIR(glVertex2i), EU4_REFUSE_IMMEDIATE_PAIR(glVertex2s),
+    EU4_REFUSE_IMMEDIATE_VERTEX(glVertex3), EU4_REFUSE_IMMEDIATE_VERTEX(glVertex4),
+    EU4_REFUSE_IMMEDIATE_COLOR(glColor3), EU4_REFUSE_IMMEDIATE_PAIR(glColor3f),
+    EU4_REFUSE_IMMEDIATE_COLOR(glColor4), EU4_REFUSE_IMMEDIATE(glColor4fv),
+    EU4_REFUSE_IMMEDIATE(glArrayElement),
+    EU4_REFUSE_IMMEDIATE(glCallList), EU4_REFUSE_IMMEDIATE(glCallLists),
+    EU4_REFUSE_IMMEDIATE_PAIR(glEvalCoord1d), EU4_REFUSE_IMMEDIATE_PAIR(glEvalCoord1f),
+    EU4_REFUSE_IMMEDIATE_PAIR(glEvalCoord2d), EU4_REFUSE_IMMEDIATE_PAIR(glEvalCoord2f),
+    EU4_REFUSE_IMMEDIATE(glEvalPoint1), EU4_REFUSE_IMMEDIATE(glEvalPoint2),
     {(const void *)capture_copy, (const void *)glCopyTexSubImage2D},
     {(const void *)capture_copy_image, (const void *)glCopyTexImage2D},
     {(const void *)capture_blit<glBlitFramebufferEXT, nullptr>, (const void *)glBlitFramebufferEXT},
@@ -1870,3 +2028,10 @@ __attribute__((used)) static const struct {
     {(const void *)capture_delete_rbs<glDeleteRenderbuffers, nullptr>, (const void *)glDeleteRenderbuffers},
     {(const void *)capture_delete_rbs<glDeleteRenderbuffersEXT, nullptr>, (const void *)glDeleteRenderbuffersEXT},
 };
+
+#undef EU4_REFUSE_IMMEDIATE_ATTRIB4
+#undef EU4_REFUSE_IMMEDIATE_ATTRIB123
+#undef EU4_REFUSE_IMMEDIATE_COLOR
+#undef EU4_REFUSE_IMMEDIATE_VERTEX
+#undef EU4_REFUSE_IMMEDIATE_PAIR
+#undef EU4_REFUSE_IMMEDIATE

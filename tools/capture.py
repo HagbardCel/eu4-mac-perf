@@ -1757,6 +1757,42 @@ def _admit_clear_boundary(boundary, kind, seen):
     seen[caller] = boundary["invocation"]
 
 
+def _admit_immediate_lines(event: dict, op: dict, program: dict, resources: dict) -> str:
+    witness = event.get("immediate_lines")
+    draw = op["draw"]
+    count = draw["count"]
+    buffers = event.get("buffers")
+    uniforms = op["uniforms"]
+    if (not isinstance(witness, dict) or not _integer(count) or not 0 < count <= 4096 or
+            count % 2 or draw["mode"] != 1 or draw["indexed"] is not False or draw["first"] != 0 or
+            draw["base_vertex"] != 0 or draw["instance_count"] != 1 or
+            event["operation_end"] != event["first_operation"] + 1 or event["updates"] or
+            event["native_program"] != 0 or not isinstance(buffers, list) or len(buffers) != 1 or
+            event["native_buffers"] or event["native_textures"] or event["textures"] or
+            op["texture_bindings"] or op["samplers"] or len(uniforms) != 1):
+        raise EvidenceError("the immediate-line witness disagrees with the draw")
+    common = dict(buffer=buffers[0], enabled=True, gl_type=0x1406, stride=24,
+                  normalized=False, integer=False, divisor=0)
+    if op["attributes"] != [
+            dict(common, name="LinePosition", location=0, components=2, offset=0),
+            dict(common, name="LineColor", location=1, components=4, offset=8)]:
+        raise EvidenceError("the immediate-line vertex layout disagrees with the witness")
+    uniform = uniforms[0]
+    if uniform != dict(name="LineProjection[0]", type="float", rows=4, columns=1,
+                       elements=4, buffer=uniform["buffer"]):
+        raise EvidenceError("the immediate-line projection layout disagrees with the witness")
+    vertices = resources[buffers[0]]
+    projection = resources[uniform["buffer"]]
+    if not _integer(witness.get("count")) or vertices["bytes"] != count * 24 or \
+            projection["bytes"] != 64 or witness != dict(
+                count=count, vertices_sha256=vertices["sha256"],
+                projection_sha256=projection["sha256"],
+                vertex_sha256=resources[program["vertex"]["source"]]["sha256"],
+                fragment_sha256=resources[program["fragment"]["source"]]["sha256"]):
+        raise EvidenceError("the immediate-line data disagrees with the witness")
+    return buffers[0]
+
+
 def _verify_workload(directory: Path, request: dict, observation: dict,
                      problems: list[str], *, prefix: bool = False,
                      frame: dict | None = None) -> None:
@@ -1777,7 +1813,10 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     drawable = None
     needs_clear = False
     relations = _relations(workload)
-    digests = {row["id"]: row["sha256"] for row in workload["resources"]}
+    resources = {row["id"]: row for row in workload["resources"]}
+    mutated_buffers = {identity for identity, mutations in relations["writes"].items()
+                       if any(row["kind"].startswith("buffer_") for row in mutations)}
+    immediate_buffers = set()
     programs = {row["id"]: row for row in workload["programs"]}
     selected_operations = {image.get("operation") for image in images
                            if isinstance(image, dict)}
@@ -1786,7 +1825,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 for stage in ("vertex", "fragment"))
     used.update(t["initial_color"]["blob"] for t in workload["targets"]
                 if "initial_color" in t)
-    if used != digests.keys():
+    if used != resources.keys():
         problems.append("acquired resource declarations differ from consumed resources")
 
     events = observation.get("submissions")
@@ -2058,7 +2097,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             offset = end
             continue
         if modern and event_kind not in ("glClear", "glDrawArrays", "glDrawElements",
-                                         "glDrawElementsBaseVertex"):
+                                         "glDrawElementsBaseVertex", "glEnd"):
             raise EvidenceError(f"unsupported native submission {event_kind!r}")
         target_index, target = targets[op["target"]]
         kind = "clear" if event_kind == "glClear" else "draw"
@@ -2082,6 +2121,17 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         if kind == "clear":
             if modern and op["mask"] != event["mask"]:
                 raise EvidenceError("clear mask disagrees with the native submission")
+            continue
+        if event_kind == "glEnd":
+            identity = _admit_immediate_lines(
+                event, op, programs[op["program"]], resources)
+            if identity in immediate_buffers:
+                raise EvidenceError("an immediate-line buffer is shared across submissions")
+            if identity in mutated_buffers or any(
+                    name == identity for _, name in allocations):
+                raise EvidenceError(
+                    "an immediate-line buffer aliases a native or modified buffer")
+            immediate_buffers.add(identity)
             continue
         if modern:
             updated = {u.get("buffer", u.get("texture")) for u in event["updates"]}
@@ -2124,7 +2174,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             program = programs[op["program"]]
             if not _integer(interface["native_program"]) or interface["native_program"] <= 0 or \
                     interface["native_program"] != event["native_program"] or any(
-                        interface[f"{stage}_sha256"] != digests[program[stage]["source"]]
+                        interface[f"{stage}_sha256"] != resources[program[stage]["source"]]["sha256"]
                         for stage in ("vertex", "fragment")):
                 problems.append("the shader identities disagree with the native interface")
             float_types = (0x1406, 0x8B50, 0x8B51, 0x8B52)
@@ -2144,6 +2194,8 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         for field in ("mode", "first", "count"):
             if field in start_selection and op["draw"][field] != start_selection[field]:
                 problems.append(f"the observed {field} does not satisfy the request")
+    if any(name in immediate_buffers for _, name in allocations):
+        raise EvidenceError("an immediate-line buffer aliases a native buffer")
     if offset != len(ops):
         problems.append("the workload has operations outside the witnessed sequence")
     if not prefix and frame_request:
