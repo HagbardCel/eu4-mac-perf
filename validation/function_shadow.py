@@ -291,8 +291,10 @@ def _run_draw(row, invoke, prefix, draw_root, resolve_draw, native_output, skip_
             type(call["attribute"]) is not int or call["attribute"] < -1 or
             row.keys() != {"input", "before", "after", "boundary"} or not isinstance(boundary, dict) or
             any(previous[key] != boundary.get(key) for key in ("thread", "owner", "presentation")) or
-            not isinstance(boundary.get("allocation"), str)):
-        raise EvidenceError("draw does not follow the compared upload on the same graphics owner")
+            not isinstance(boundary.get("allocation"), str) or
+            previous.get("allocation") != boundary["allocation"]):
+        return {"status": "incomparable", "sequence": len(prefix),
+                "reason": "draw does not read the compared upload on the same graphics owner"}, None
     resolve_draw(draw_root, row)
     if row["before"]["bytes"] != row["after"]["bytes"]:
         raise EvidenceError("original render target extent changed during the draw")

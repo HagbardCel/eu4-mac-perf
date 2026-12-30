@@ -210,6 +210,7 @@ class FunctionShadowTests(unittest.TestCase):
 
     def test_draw_reads_live_upload_and_replay_stops_on_omission(self):
         upload = self.upload_rows()
+        upload[-1]["boundary"] = {**upload[-1]["boundary"], "allocation": "buffer/1/1"}
         manifest = self.seed / "workload.json"
         baseline = json.loads(manifest.read_bytes())
         before, after = self.seed / "before.bgra", self.seed / "after.bgra"
@@ -262,3 +263,9 @@ class FunctionShadowTests(unittest.TestCase):
                 (out / "draw/before.bgra").write_bytes(bytes(64))
                 with self.assertRaisesRegex(EvidenceError, "declared sha256"):
                     shadow.replay(out / "case.json", host=self.host)
+
+        row["boundary"]["allocation"] = "buffer/1/2"
+        out = self.root / "draw-wrong-generation"
+        result = shadow.compare(None, rows(), out, host=self.host, draw_source=self.seed)
+        self.assertEqual(result["status"], "incomparable", result)
+        self.assertFalse((out / "draw-observed").exists())

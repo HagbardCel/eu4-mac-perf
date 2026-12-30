@@ -1060,11 +1060,11 @@ static uint64_t observed_upload(void **handle, const void *vertex, const void *d
         }
         uint64_t caller = 0;
         eu4_caller_identity(__builtin_return_address(0), g_config.caller_base, &caller);
-        NSDictionary *boundary = @{@"thread": @(tx.thread), @"owner": @"original-gl",
+        NSMutableDictionary *boundary = [@{@"thread": @(tx.thread), @"owner": @"original-gl",
                                    @"presentation": @(g_shadow_presentations),
                                    @"engine_presentation": @(g_shadow_engine_presents),
                                    @"entry_rva": @"0x15ebd81",
-                                   @"caller_rva": [NSString stringWithFormat:@"0x%llx", caller]};
+                                   @"caller_rva": [NSString stringWithFormat:@"0x%llx", caller]} mutableCopy];
         NSMutableArray *hashes = [NSMutableArray array];
         NSDictionary *update = @{@"sequence": @1, @"call": @"_GfxUpdateVertexBuffer",
                                  @"count": @(count), @"offset": @(offset), @"mode": @(mode),
@@ -1073,6 +1073,13 @@ static uint64_t observed_upload(void **handle, const void *vertex, const void *d
                                         nil, before, boundary, hashes);
         const uint64_t returned = original();
         NSDictionary *after = [ack isEqual:@"continue"] ? view.observe() : nil;
+        if (after && active) {
+            pthread_mutex_lock(&g_transaction_lock);
+            NSString *key = [NSString stringWithFormat:@"buffer/%u", view.buffer];
+            boundary[@"allocation"] = [NSString stringWithFormat:@"%@/%@", key,
+                tx.acquisition.generations[key] ?: @0];
+            pthread_mutex_unlock(&g_transaction_lock);
+        }
         if (after) ack = shadow_exchange(update, before, after, boundary, hashes);
         else ack = nil;
         if (active) {
