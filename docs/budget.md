@@ -103,6 +103,10 @@ build; focused `tests.test_capture` 57/57; full Python suite 393 tests passed
 
 ### Native GL shadow replay pilot (2026-12-30, approved)
 
+The operator approved another 1,500 harness LOC for PR #394's upload-to-draw
+extension. The working ceiling is **78,274**. The pre-extension census is
+75,752 harness, 14,282 migration, and 90,034 total.
+
 The operator approved up to 2,600 additional harness lines for the first
 live O/G shadow replay PR, bringing the working ceiling to **76,774** from
 the **74,174** harness lines at `f8a2dc54`. The

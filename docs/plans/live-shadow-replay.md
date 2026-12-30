@@ -152,3 +152,24 @@ it offline through the same G entry and observation path. The shared input
 and engine witnesses remain applicable to a later Metal adapter. GL names,
 bindings and attribute enables are observations specific to the G comparison
 contract.
+
+### Upload-to-draw extension
+
+Extend the existing observation and replay owners to trace the first draw
+reading an observed upload. Track the native buffer allocation and its writes
+on the selected context, then bind the corresponding canonical resource to
+G's live upload buffer. Reuse the canonical workload for the target's ordered
+initialization and draw state. Compare resolved color before the draw to
+establish correspondence, then compare the draw's result byte for byte.
+Retain the workload and both original observations through a stop. A cold
+replay uses the same worker and can repeat a skipped-draw control. A resolved
+image cannot stand in for the contents of a multisample attachment.
+
+The verified 80-byte Venice upload leads to `glDrawArrays`. The draw contract
+uses the native buffer dependency and the canonical draw description, covering
+both indexed and array draws. A frame capture alone loses the live G buffer.
+A second debugger or standalone render runner would duplicate existing process
+and replay ownership. The extension adds no backend or dependencies. The
+estimate is +1,400–2,150 harness LOC including tests, with no anticipated
+migration LOC changes or retired interfaces. Verify the focused native and
+capture suites and exercise unmodified and skipped-draw Venice acquisitions.

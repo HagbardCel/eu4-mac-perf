@@ -19,8 +19,11 @@ from pathlib import Path, PurePosixPath
 import select
 import socket
 import sys
+import tempfile
 import threading
 import time
+
+import numpy as np
 
 from tools import candidate, live_session, original_process, process
 from tools.evidence import EvidenceError, admit_output, sha256_bytes, sha256_file, verified_file
@@ -30,6 +33,7 @@ HOST = ROOT / ".build/x86_64/eu4-live-host"
 SCHEMA = "eu4-function-shadow/v1"
 MAX_ROW = 4 * 1024 * 1024
 MAX_CASE = 64 * 1024 * 1024
+MAX_DRAW_PREFIX = 256 * 1024 * 1024
 MAX_CALLS = 256
 FIELDS = {
     "engine": {"master", "shader", "vertex", "attribute"},
@@ -123,7 +127,7 @@ def worker(
             stopped.set()
 
 
-def _seed_files(seed: Path):
+def _seed_files(seed: Path, limit=MAX_CASE):
     data = _bounded_file(seed / "workload.json", MAX_ROW)
     document = _json(data, MAX_ROW)
     resources = document.get("resources")
@@ -143,20 +147,45 @@ def _seed_files(seed: Path):
             raise EvidenceError("shadow seed has an invalid or duplicate resource")
         seen.add(name)
         total += size
-        if total > MAX_CASE:
+        if total > limit:
             raise EvidenceError("shadow seed exceeds its byte limit")
         yield name, verified_file(seed, name, size, digest)
 
 
-def _retain_seed(seed: Path, destination: Path) -> dict[str, str]:
+def _retain_files(files, destination: Path) -> dict[str, str]:
     members = {}
-    for name, contents in _seed_files(seed):
+    for name, contents in files:
         path = destination / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as file:
             file.write(contents)
         members[name] = sha256_bytes(contents)
     return members
+
+
+def _draw_files(root: Path, row: dict):
+    artifacts = [row["boundary"].get("workload"), row["before"], row["after"]]
+    names = set()
+    total = 0
+    for i, artifact in enumerate(artifacts):
+        if not isinstance(artifact, dict):
+            raise EvidenceError("missing original workload or target witness")
+        name, size, digest = (artifact.get(key) for key in ("path", "bytes", "sha256"))
+        if (not isinstance(name, str) or name in names or Path(name).name != name or
+                (name != "workload.json" if i == 0 else not name.endswith(".bgra")) or
+                type(size) is not int or size <= 0 or not isinstance(digest, str)):
+            raise EvidenceError("invalid original workload or target witness")
+        names.add(name)
+        total += size
+        if total > MAX_DRAW_PREFIX:
+            raise EvidenceError("draw witnesses exceed the byte limit")
+        data = verified_file(root, name, size, digest)
+        if i:
+            yield name, data
+    for name, data in _seed_files(root, MAX_DRAW_PREFIX - total + artifacts[0]["bytes"]):
+        if name == "workload.json" and sha256_bytes(data) != artifacts[0]["sha256"]:
+            raise EvidenceError("draw workload changed during retention")
+        yield name, data
 
 
 def _observation(value: object) -> dict:
@@ -234,7 +263,63 @@ def _record(row: dict, sequence: int) -> tuple[dict, dict, dict | None, dict]:
     return call, _observation(row["after"]), before, boundary
 
 
-def _run(rows, invoke, deadline: float, acknowledge=None, *, perturb_upload=False) -> tuple[dict, list, dict | None]:
+def _draw_effect(draw_root, native_output, row, actual):
+    original = []
+    shadow = []
+    for phase in ("before", "after"):
+        expected = row[phase]
+        original.append(np.frombuffer(verified_file(draw_root, expected["path"],
+                                                     expected["bytes"], expected["sha256"]), dtype="<u4"))
+        shadow.append(np.frombuffer(verified_file(native_output, f"{phase}.bgra",
+                                                   actual["bytes"], actual[phase]), dtype="<u4"))
+    changes_o = original[0] != original[1]
+    changes_g = shadow[0] != shadow[1]
+    differing = (changes_o | changes_g) & ((original[0] != shadow[0]) | (original[1] != shadow[1]))
+    return {"original_changed_pixels": int(changes_o.sum()),
+            "shadow_changed_pixels": int(changes_g.sum()),
+            "unpaired_changed_pixels": int(differing.sum())}
+
+
+def _run_draw(row, invoke, prefix, draw_root, resolve_draw, native_output, skip_draw):
+    call = row["input"]
+    boundary = row.get("boundary")
+    previous = prefix[-1]["boundary"] if prefix else {}
+    if (len(prefix) != 2 or prefix[-1]["input"]["call"] != "_GfxUpdateVertexBuffer" or
+            draw_root is None or call.keys() != {"call", "sequence", "operation", "attribute"} or
+            type(call["sequence"]) is not int or call["sequence"] != len(prefix) or
+            type(call["operation"]) is not int or call["operation"] < 0 or
+            type(call["attribute"]) is not int or call["attribute"] < -1 or
+            row.keys() != {"input", "before", "after", "boundary"} or not isinstance(boundary, dict) or
+            any(previous[key] != boundary.get(key) for key in ("thread", "owner", "presentation")) or
+            not isinstance(boundary.get("allocation"), str)):
+        raise EvidenceError("draw does not follow the compared upload on the same graphics owner")
+    resolve_draw(draw_root, row)
+    if row["before"]["bytes"] != row["after"]["bytes"]:
+        raise EvidenceError("original render target extent changed during the draw")
+    native_output.mkdir()
+    reply = invoke({**call, "prefix": str(draw_root), "output": str(native_output), "skip": skip_draw})
+    status = reply.get("status")
+    if status in ("unsupported", "incomparable"):
+        return {"status": status, "sequence": 2, "reason": reply.get("reason")}, None
+    actual = reply.get("observation")
+    if (status != "observed" or reply.get("sequence") != 2 or not isinstance(actual, dict) or
+            actual.keys() != {"before", "after", "bytes"} or actual["bytes"] != row["before"]["bytes"] or
+            actual["bytes"] % 4):
+        raise EvidenceError("native worker returned an unpaired render target")
+    effect = _draw_effect(draw_root, native_output, row, actual)
+    prefix.append(row)
+    for phase in ("before", "after"):
+        if row[phase]["sha256"] != actual[phase]:
+            return {"status": "mismatch", "sequence": 2, "boundary": boundary, "call": "draw",
+                    "draw_effect": effect,
+                    "difference": {"region": "render_target", "phase": phase,
+                                   "expected_sha256": row[phase]["sha256"],
+                                   "actual_sha256": actual[phase]}}, actual
+    return {"status": "compared", "calls": 2, "draw": actual, "draw_effect": effect}, actual
+
+
+def _run(rows, invoke, deadline: float, acknowledge=None, *, perturb_upload=False,
+         draw_root=None, resolve_draw=None, native_output=None, skip_draw=False) -> tuple[dict, list, dict | None]:
     last = None
     prefix = []
     size = 0
@@ -243,6 +328,12 @@ def _run(rows, invoke, deadline: float, acknowledge=None, *, perturb_upload=Fals
         size += len(_encoded(row))
         if sequence >= MAX_CALLS or size > MAX_CASE:
             raise EvidenceError("shadow stream exceeds its call or byte limit")
+        call = row.get("input") if isinstance(row, dict) else None
+        if isinstance(call, dict) and call.get("call") == "draw":
+            result, actual = _run_draw(row, invoke, prefix, draw_root, resolve_draw, native_output, skip_draw)
+            if acknowledge is not None and result["status"] == "compared":
+                acknowledge({"status": "continue", "sequence": sequence})
+            return result, prefix, actual
         try:
             call, expected, before, boundary = _record(row, sequence)
         except EvidenceError as error:
@@ -283,6 +374,8 @@ def _run(rows, invoke, deadline: float, acknowledge=None, *, perturb_upload=Fals
             acknowledge({"status": "continue", "sequence": sequence})
     if len(prefix) < 2:
         return {"status": "incomparable", "reason": "source provided no comparable function call"}, prefix, None
+    if draw_root is not None:
+        return {"status": "incomparable", "reason": "source provided no comparable upload consumer"}, prefix, None
     return {"status": "compared", "calls": len(prefix) - 1}, prefix, None
 
 
@@ -291,19 +384,27 @@ def _provenance(host: Path) -> dict:
 
 
 def compare(seed: Path | None, rows, out: Path, *, host: Path = HOST, timeout: float = 30,
-            acknowledge=None, perturb_upload=False) -> dict:
+            acknowledge=None, perturb_upload=False, draw_source=None, skip_draw=False) -> dict:
     """Compare one live source stream, retaining the inputs through its first mismatch."""
     deadline = _deadline(timeout)
     out = admit_output(out)
     out.mkdir(parents=True, exist_ok=True)
     provenance = _provenance(host)
     retained = out / "seed" if seed is not None else None
-    members = _retain_seed(seed, retained) if retained is not None else {}
+    members = _retain_files(_seed_files(seed), retained) if retained is not None else {}
+    draw_root = out / "draw" if draw_source is not None else None
+    draw_members = {}
+
+    def retain_draw(destination, row):
+        draw_members.update(_retain_files(_draw_files(draw_source, row), destination))
+
     result = {}
     try:
         with worker(host, retained, deadline) as invoke:
             result, prefix, actual = _run(rows, invoke, deadline, acknowledge,
-                                          perturb_upload=perturb_upload)
+                                          perturb_upload=perturb_upload, draw_root=draw_root,
+                                          resolve_draw=retain_draw, native_output=out / "draw-observed",
+                                          skip_draw=skip_draw)
     except (EvidenceError, OSError, TimeoutError) as error:
         if result.get("status") == "mismatch":
             result = {**result, "worker_error": str(error)}
@@ -314,7 +415,8 @@ def compare(seed: Path | None, rows, out: Path, *, host: Path = HOST, timeout: f
     if result["status"] == "mismatch":
         case = {"format": SCHEMA, "provenance": provenance, "seed_members": members,
                 "calls": prefix, "mismatch": {k: v for k, v in result.items() if k != "worker_error"},
-                "shadow_observation": actual, "perturb_upload": perturb_upload}
+                "shadow_observation": actual, "perturb_upload": perturb_upload,
+                "draw_members": draw_members, "skip_draw": skip_draw}
         temporary = out / "case.pending"
         with temporary.open("xb") as file:
             file.write(_encoded(case))
@@ -353,9 +455,21 @@ def replay(case_path: Path, *, host: Path = HOST, timeout: float = 30) -> dict:
     members = {name: sha256_bytes(data) for name, data in _seed_files(seed)} if seed else {}
     if members != case.get("seed_members"):
         raise EvidenceError("retained shadow seed differs")
-    with worker(host, seed, deadline) as invoke:
+    if not case["calls"] or not isinstance(case["calls"][-1], dict):
+        raise EvidenceError("retained shadow case has no final call")
+    draw_root = case_path.parent / "draw" if case.get("draw_members") else None
+
+    def verify_draw(root, row):
+        digests = {name: sha256_bytes(data) for name, data in _draw_files(root, row)}
+        if digests != case["draw_members"]:
+            raise EvidenceError("retained draw inputs differ")
+
+    with tempfile.TemporaryDirectory(prefix="eu4-shadow-replay-") as scratch, worker(host, seed, deadline) as invoke:
         result, _, actual = _run(case["calls"], invoke, deadline,
-                                 perturb_upload=case.get("perturb_upload") is True)
+                                 perturb_upload=case.get("perturb_upload") is True,
+                                 draw_root=draw_root, resolve_draw=verify_draw,
+                                 native_output=Path(scratch) / "draw-observed",
+                                 skip_draw=case.get("skip_draw") is True)
     if case["provenance"]["host_sha256"] != sha256_file(host):
         raise EvidenceError("shadow worker binary changed during replay")
     return {**result, "reproduced": (result == case["mismatch"] and
@@ -387,13 +501,15 @@ def _source(fd: int, deadline: float, hashes=None):
 
 
 def acquire_upload(operator: dict, presentation: int, out: Path, *,
-                   host: Path = HOST, perturb_upload=False) -> dict:
-    """Observe one reachable original upload inside the existing display lease."""
+                   host: Path = HOST, perturb_upload=False, consumer=False, skip_draw=False) -> dict:
+    """Observe a reachable upload and optionally its draw inside the existing display lease."""
     if type(presentation) is not int or not 1 <= presentation <= 100000:
         raise EvidenceError("the presentation selector is outside the bounded range")
     if (not isinstance(operator.get("continueSave"), dict) or
             "--continuelastsave" not in original_process.launch_arguments(operator.get("gameArguments"))):
         raise EvidenceError("the gameplay shadow acquisition requires a pinned save and --continuelastsave")
+    if skip_draw and not consumer:
+        raise EvidenceError("the skipped-draw control requires consumer acquisition")
     out = admit_output(out)
     root = candidate.retained_root("dsh-shadow-", operator["workspace"])
     raw = root / "acquisition"
@@ -405,6 +521,8 @@ def acquire_upload(operator: dict, presentation: int, out: Path, *,
         "executable": {"path": executable, "sha256": exe_sha},
         "library": {"path": library, "sha256": lib_sha},
     }
+    if consumer:
+        request["selection"]["shadow_consumer"] = 1
     request_bytes = live_session.json_bytes(request)
     (raw / "request.json").write_bytes(request_bytes)
     session = {}
@@ -423,6 +541,7 @@ def acquire_upload(operator: dict, presentation: int, out: Path, *,
                     job = pool.submit(
                         compare, None, _source(source.fileno(), deadline, hashes), out, host=host,
                         timeout=duration, acknowledge=acknowledge, perturb_upload=perturb_upload,
+                        draw_source=raw if consumer else None, skip_draw=skip_draw,
                     )
                     session["launch_state"] = "uncertain"
                     try:
@@ -451,16 +570,18 @@ def acquire_upload(operator: dict, presentation: int, out: Path, *,
                 "reason": receipt.get("failure") or receipt.get("stopping_reason")}
     source_bytes = _bounded_file(raw / "observation.json", MAX_ROW)
     witness = _json(source_bytes, MAX_ROW)
+    draw_reached = consumer and not (result["status"] == "mismatch" and result.get("sequence", 0) < 2)
     if (witness.get("status") != "complete" or witness.get("pid") != receipt.get("pid")
             or witness.get("request_sha256") != sha256_bytes(request_bytes)
-            or witness.get("shadow_rows_sha256") != hashes or len(hashes) != 2
+            or witness.get("shadow_rows_sha256") != hashes or len(hashes) != 2 + int(draw_reached)
             or receipt.get("observation_sha256") != sha256_bytes(source_bytes)
             or witness.get("shadow_boundary", {}).get("presentation") != presentation
             or result["status"] not in ("compared", "mismatch")
             or witness.get("shadow_ack") != ("stop" if result["status"] == "mismatch" else "continue")
             or receipt.get("scenario", {}).get("save_sha256") != operator["continueSave"]["sha256"]):
         return {"status": "incomparable", "acquisition": str(raw), "comparison": result,
-                "reason": "original invocation and launch receipts do not bind the compared stream"}
+                "reason": witness.get("reason") or
+                          "original invocation and launch receipts do not bind the compared stream"}
     frames = [a for a in witness.get("artifacts", []) if a.get("path") == "shadow-anchor.bgra"]
     if len(frames) != 1:
         return {"status": "incomparable", "acquisition": str(raw), "comparison": result,
@@ -473,7 +594,7 @@ def acquire_upload(operator: dict, presentation: int, out: Path, *,
                     "scenario": receipt.get("scenario"), "anchor": frame, "restored": True}
     with (out / "original-receipt.json").open("xb") as file:
         file.write(_encoded(authenticity))
-    return {**result, **authenticity}
+    return {**authenticity, **result}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -491,6 +612,8 @@ def main(argv: list[str] | None = None) -> int:
     authentic.add_argument("--presentation", required=True, type=int)
     authentic.add_argument("--out", required=True, type=Path)
     authentic.add_argument("--perturb-upload", action="store_true", help="flip one candidate upload byte")
+    authentic.add_argument("--consumer", action="store_true", help="follow the upload to its first draw")
+    authentic.add_argument("--skip-draw", action="store_true", help="omit G's draw as a negative control")
     authentic.add_argument("--host", type=Path, default=HOST)
     for command in (live, retained):
         command.add_argument("--host", type=Path, default=HOST)
@@ -515,7 +638,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = acquire_upload(_json(_bounded_file(args.operator, MAX_ROW), MAX_ROW),
                                     args.presentation, args.out, host=args.host,
-                                    perturb_upload=args.perturb_upload)
+                                    perturb_upload=args.perturb_upload, consumer=args.consumer,
+                                    skip_draw=args.skip_draw)
     except (EvidenceError, OSError, TimeoutError, ValueError, candidate.Refused) as error:
         result = {"status": "interrupted", "reason": str(error)}
     print(json.dumps(result, sort_keys=True))

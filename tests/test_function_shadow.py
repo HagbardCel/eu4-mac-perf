@@ -11,7 +11,7 @@ import unittest
 
 from tests import support
 from tools import process
-from tools.evidence import EvidenceError
+from tools.evidence import EvidenceError, sha256_file
 from validation import function_shadow as shadow
 
 
@@ -67,6 +67,17 @@ def _calls():
         {"sequence": 4, "call": "_GfxDrawIndexed", "count": 0, "base_vertex": 3},
         {"sequence": 5, "call": "_GfxPresent"},
     ]
+
+
+def _upload_scope(record):
+    return {"engine": record["engine"], "resources": {"vertices": record["resources"]["vertices"]},
+            "state": {"array_buffer": int(record["state"]["array_buffer"]),
+                      "attribute_enabled": [record["state"]["attribute_enabled"]],
+                      "vertex_usage": record["state"]["vertex_usage"]}}
+
+
+def _artifact(path):
+    return {"path": path.name, "bytes": path.stat().st_size, "sha256": sha256_file(path)}
 
 
 class FunctionShadowTests(unittest.TestCase):
@@ -177,25 +188,77 @@ class FunctionShadowTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "mismatch")
 
-    def test_vertex_upload_uses_the_captured_buffer_seed(self):
+    def upload_rows(self):
         begin, update, *_ = _calls()
-        def upload_scope(record):
-            return {"engine": record["engine"], "resources": {"vertices": record["resources"]["vertices"]},
-                    "state": {"array_buffer": int(record["state"]["array_buffer"]),
-                              "attribute_enabled": [record["state"]["attribute_enabled"]],
-                              "vertex_usage": record["state"]["vertex_usage"]}}
-
         with shadow.worker(self.host, self.seed, time.monotonic() + 30, control=True) as original:
-            initial = upload_scope(original(begin)["observation"])
-            updated = upload_scope(original(update)["observation"])
+            initial = _upload_scope(original(begin)["observation"])
+            updated = _upload_scope(original(update)["observation"])
         boundary = {"thread": 1, "owner": "native-control", "presentation": 3001}
-        rows = [{"input": {"sequence": 0, "call": "begin", "upload": initial},
+        return [{"input": {"sequence": 0, "call": "begin", "upload": initial},
                  "before": None, "after": initial, "boundary": boundary},
                 {"input": update, "before": initial, "after": updated, "boundary": boundary}]
+
+    def test_vertex_upload_uses_the_captured_buffer_seed(self):
+        rows = self.upload_rows()
         result = shadow.compare(None, rows, self.root / "upload-scope", host=self.host)
         self.assertEqual(result, {"status": "compared", "calls": 1})
         control = shadow.compare(None, rows, self.root / "upload-control",
                                  host=self.host, perturb_upload=True)
         self.assertEqual(control["status"], "mismatch", control)
-        self.assertEqual(control["difference"]["offset"], update["offset"])
+        self.assertEqual(control["difference"]["offset"], rows[1]["input"]["offset"])
         self.assertTrue(shadow.replay(self.root / "upload-control/case.json", host=self.host)["reproduced"])
+
+    def test_draw_reads_live_upload_and_replay_stops_on_omission(self):
+        upload = self.upload_rows()
+        manifest = self.seed / "workload.json"
+        baseline = json.loads(manifest.read_bytes())
+        before, after = self.seed / "before.bgra", self.seed / "after.bgra"
+        before.write_bytes(bytes((255, 0, 0, 255)) * 16)
+        after.write_bytes(bytes((0, 0, 255, 255)) * 16)
+        for indexed in (True, False):
+            with self.subTest(indexed=indexed):
+                document = copy.deepcopy(baseline)
+                document["targets"][0]["samples"] = 4
+                draw = document["operations"][0]["draw"]
+                if not indexed:
+                    draw.update(indexed=False, first=3, base_vertex=0)
+                    for field in ("index_type", "index_buffer", "index_offset"):
+                        del draw[field]
+                document["operations"].insert(0, {"kind": "clear", "target": "out", "mask": 0x4000,
+                    "color": [0, 0, 1, 1], "depth": 1, "stencil": 0, "state": support.render_state()})
+                # The workload's zero-filled vertex seed would draw nothing.
+                # The known triangle comes from the live upload.
+                support.write_workload(self.seed, document)
+                row = {"input": {"sequence": 2, "call": "draw", "operation": 1, "attribute": 0},
+                       "before": _artifact(before), "after": _artifact(after),
+                       "boundary": {**upload[-1]["boundary"], "allocation": "buffer/1/1",
+                                    "workload": _artifact(manifest)}}
+
+                def rows():
+                    yield from upload
+                    yield row
+                    self.fail("source advanced after the selected draw")
+
+                result = shadow.compare(None, rows(), self.root / f"draw-match-{indexed}",
+                                        host=self.host, draw_source=self.seed)
+                self.assertEqual(result["status"], "compared", result)
+                self.assertEqual(result["draw_effect"], {"original_changed_pixels": 16,
+                    "shadow_changed_pixels": 16, "unpaired_changed_pixels": 0})
+
+                def acknowledge(message):
+                    if message["status"] == "stop":
+                        self.assertTrue((out / "case.json").is_file())
+                    acknowledgements.append(message)
+
+                out = self.root / f"draw-omitted-{indexed}"
+                acknowledgements = []
+                result = shadow.compare(None, rows(), out, host=self.host, draw_source=self.seed,
+                                        skip_draw=True, acknowledge=acknowledge)
+                self.assertEqual(result["status"], "mismatch", result)
+                self.assertEqual(result["difference"]["phase"], "after")
+                self.assertEqual(acknowledgements[-1], {"status": "stop", "sequence": 2})
+                replay = shadow.replay(out / "case.json", host=self.host)
+                self.assertTrue(replay["reproduced"], replay)
+                (out / "draw/before.bgra").write_bytes(bytes(64))
+                with self.assertRaisesRegex(EvidenceError, "declared sha256"):
+                    shadow.replay(out / "case.json", host=self.host)

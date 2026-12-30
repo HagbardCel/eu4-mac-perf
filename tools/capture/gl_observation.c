@@ -2134,6 +2134,17 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
     return final;
 }
 
+Eu4Status eu4_gl_read_before(Eu4GlObservation *observation, char *reason,
+                             size_t reason_size) {
+    if (!observation || !observation->state_present[0])
+        return invalid(reason, reason_size, "no_before_observation");
+    if (observation->image[0]) return EU4_OK;
+    const Eu4GlContinuity *witness = &observation->continuity[0];
+    return read_attachment_buffer(observation, 0, GL_DRAW_FRAMEBUFFER,
+        witness->draw_framebuffer, (GLenum)witness->draw_buffer, witness->width,
+        witness->height, witness->samples, reason, reason_size);
+}
+
 void eu4_gl_observation_release(Eu4GlObservation *observation) {
     if (observation == NULL) return;
     for (size_t i = 0; i < observation->allocation_count; i++) {

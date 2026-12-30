@@ -37,6 +37,12 @@ typedef struct Eu4GlResources Eu4GlResources;
 Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 
+/* Borrow a populated buffer from the current context as one read-only
+ * workload resource. Its lifetime remains with the caller. */
+Eu4Status gl_prepare_with_buffer(const Eu4Workload *workload, uint32_t index,
+                                 uint32_t name, Eu4GlResources **out,
+                                 char *reason, size_t reason_size);
+
 /* Prepare an incremental execution context: the seed declares programs,
  * targets and target-owned storage only. The mode is fixed here. */
 Eu4Status gl_prepare_incremental(const Eu4Workload *workload,

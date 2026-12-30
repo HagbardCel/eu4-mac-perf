@@ -110,6 +110,7 @@ struct Eu4GlResources {
     Eu4GlTarget *targets;
     GLuint *textures;            /* one GL texture per canonical texture resource */
     GLuint *buffers;             /* one GL buffer per workload buffer resource */
+    uint32_t borrowed_buffer;
     Eu4GlProgram *programs;      /* one linked program per used program entry */
     size_t next_operation;       /* the only operation admissible next */
     bool execution_failed;       /* a failed operation prevents any successor */
@@ -591,7 +592,7 @@ static Eu4Status allocate_buffer(GLuint *name, Eu4Bytes payload, char *reason,
     return EU4_OK;
 }
 
-static Eu4Status prepare_buffers(Eu4GlResources *resources, char *reason,
+static Eu4Status prepare_buffers(Eu4GlResources *resources, GLuint borrowed, char *reason,
                                  size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     if (workload->buffer_count > 0) {
@@ -601,6 +602,10 @@ static Eu4Status prepare_buffers(Eu4GlResources *resources, char *reason,
         }
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
+        if (i == resources->borrowed_buffer) {
+            resources->buffers[i] = borrowed;
+            continue;
+        }
         Eu4Status status = allocate_buffer(&resources->buffers[i],
                                            workload->buffers[i].bytes, reason,
                                            reason_size);
@@ -969,8 +974,8 @@ static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
                             reason_size);
 }
 
-Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
-                     char *reason, size_t reason_size) {
+static Eu4Status prepare(const Eu4Workload *workload, uint32_t index, GLuint borrowed,
+                         Eu4GlResources **out, char *reason, size_t reason_size) {
     if (workload == NULL || out == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no workload was supplied");
@@ -998,6 +1003,7 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     Eu4GlResources *resources = calloc(1, sizeof(Eu4GlResources));
     if (resources == NULL) return fail(reason, reason_size, "out of memory");
     resources->workload = workload;
+    resources->borrowed_buffer = index;
     resources->target_count = workload->target_count;
     resources->program_count = workload->program_count;
     resources->max_attributes = max_attributes;
@@ -1040,7 +1046,7 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
         resources->texture_alive[i] = true;
     }
     while (glGetError() != GL_NO_ERROR) {}
-    status = prepare_buffers(resources, reason, reason_size);
+    status = prepare_buffers(resources, borrowed, reason, reason_size);
     for (size_t i = 0; status == EU4_OK && i < workload->texture_count; i++) {
         status = prepare_texture(&workload->textures[i], i, resources, reason,
                                  reason_size);
@@ -1087,6 +1093,34 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     }
     *out = resources;
     return EU4_OK;
+}
+
+Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
+                     char *reason, size_t reason_size) {
+    return prepare(workload, EU4_NO_BUFFER, 0, out, reason, reason_size);
+}
+
+Eu4Status gl_prepare_with_buffer(const Eu4Workload *workload, uint32_t index,
+                                 uint32_t name, Eu4GlResources **out,
+                                 char *reason, size_t reason_size) {
+    if (out) *out = NULL;
+    if (!workload || index >= workload->buffer_count || !glIsBuffer(name))
+        return unsupported(reason, reason_size, "invalid borrowed buffer");
+    GLint previous = 0, size = 0;
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous);
+    glBindBuffer(GL_ARRAY_BUFFER, name);
+    glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &size);
+    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)previous);
+    if (size <= 0 || (size_t)size != workload->buffers[index].bytes.size)
+        return unsupported(reason, reason_size, "borrowed buffer size differs");
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *op = &workload->operations[i];
+        if ((op->kind == EU4_OP_BUFFER_UPDATE && op->value.buffer_update.buffer == index) ||
+            (op->kind == EU4_OP_BUFFER_DESTROY && op->value.buffer_destroy.buffer == index) ||
+            (op->kind == EU4_OP_BUFFER_RECREATE && op->value.buffer_recreate.buffer == index))
+            return unsupported(reason, reason_size, "borrowed buffer is modified in the workload");
+    }
+    return prepare(workload, index, name, out, reason, reason_size);
 }
 
 /* The state a clear is affected by. Draws apply it first and then add the
@@ -2033,7 +2067,8 @@ void gl_release(Eu4GlResources *resources) {
     }
     if (resources->buffers != NULL) {
         for (size_t i = 0; i < resources->buffer_capacity; i++) {
-            if (resources->buffers[i] != 0) glDeleteBuffers(1, &resources->buffers[i]);
+            if (resources->buffers[i] != 0 && i != resources->borrowed_buffer)
+                glDeleteBuffers(1, &resources->buffers[i]);
         }
         free(resources->buffers);
     }

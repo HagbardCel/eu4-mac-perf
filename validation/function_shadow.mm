@@ -1,5 +1,5 @@
-// Native function replay for a single indexed GL stream. The ordered workload
-// supplies the initial GL state, never the effects of the reconstructed calls.
+// Native function replay. The ordered workload supplies the surrounding GL
+// state. A paired consumer reads the buffer produced by the live G upload.
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -15,6 +15,7 @@
 #include <OpenGL/glext.h>
 
 #include "adapter.h"
+#include "adapter_io.h"
 #include "capture/gl_observation.h"
 #include "capture/gl_shadow_upload.h"
 #include "engine/gfx_set_vertex_buffers.hpp"
@@ -407,6 +408,66 @@ struct GlUploadReplay {
     }
 };
 
+NSDictionary *observe_draw(const GlUploadReplay &upload, NSDictionary *input,
+                           char *reason, size_t capacity) {
+    NSString *prefix = input[@"prefix"];
+    NSString *output = input[@"output"];
+    uint32_t index = 0;
+    int32_t attribute = -2;
+    bool skip = false;
+    if (![prefix isKindOfClass:NSString.class] || !prefix.UTF8String ||
+        ![output isKindOfClass:NSString.class] || !output.UTF8String ||
+        !eu4_io_field(input, @"operation", &index) ||
+        !eu4_io_field(input, @"attribute", &attribute) ||
+        !eu4_io_field(input, @"skip", &skip) || attribute < -1) return nil;
+    Eu4Workload workload = {};
+    if (eu4_workload_load(prefix.UTF8String, &workload, reason, capacity) != EU4_OK)
+        return nil;
+    auto release = std::unique_ptr<Eu4Workload, decltype(&eu4_workload_release)>(
+        &workload, eu4_workload_release);
+    if (index >= workload.operation_count || index + 1 != workload.operation_count ||
+        workload.operations[index].kind != EU4_OP_DRAW) return nil;
+    const Eu4DrawOperation &draw = workload.operations[index].value.draw;
+    if (draw.target != workload.output_target) return nil;
+    uint32_t buffer = EU4_NO_BUFFER;
+    if (attribute == -1 && draw.draw.indexed) buffer = draw.draw.index_buffer;
+    for (size_t i = 0; attribute >= 0 && i < draw.attribute_count; ++i) {
+        const Eu4Attribute &item = draw.attributes[i];
+        if (item.enabled && item.location == static_cast<uint32_t>(attribute)) {
+            buffer = item.buffer_index;
+            break;
+        }
+    }
+    if (buffer >= workload.buffer_count) return nil;
+    for (size_t i = 0; i < index; ++i)
+        if (workload.operations[i].kind == EU4_OP_FRAME) return nil;
+    // The slice has no swap. An equivalent offscreen attachment retains the
+    // captured sample count and storage formats inside the independent CGL context.
+    for (size_t i = 0; i < workload.target_count; ++i) workload.targets[i].drawable = false;
+    const Eu4Target &target = workload.targets[draw.target];
+    std::vector<uint8_t> pixels(size_t(target.height) * target.width * 4);
+    GLint max_attributes = 0;
+    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_attributes);
+    for (GLint i = 0; i < max_attributes; ++i) glDisableVertexAttribArray(i);
+    Eu4GlResources *prepared = nullptr;
+    if (gl_prepare_with_buffer(&workload, buffer, upload.view.buffer,
+                               &prepared, reason, capacity) != EU4_OK) return nil;
+    auto resources = std::unique_ptr<Eu4GlResources, decltype(&gl_release)>(prepared, gl_release);
+    for (size_t i = 0; i < index; ++i)
+        if (gl_execute_operation(prepared, i, reason, capacity) != EU4_OK) return nil;
+    char before[65], after[65];
+    if (gl_read_target(prepared, draw.target, pixels.data(), reason, capacity) != EU4_OK ||
+        !eu4_sha256_bytes(pixels.data(), pixels.size(), before) ||
+        write_named(output.UTF8String, "before.bgra", pixels.data(), pixels.size(),
+                    reason, capacity) != EU4_OK) return nil;
+    if ((!skip && gl_execute_operation(prepared, index, reason, capacity) != EU4_OK) ||
+        gl_read_target(prepared, draw.target, pixels.data(), reason, capacity) != EU4_OK ||
+        !eu4_sha256_bytes(pixels.data(), pixels.size(), after) ||
+        write_named(output.UTF8String, "after.bgra", pixels.data(), pixels.size(),
+                    reason, capacity) != EU4_OK) return nil;
+    return @{@"before": @(before), @"after": @(after), @"bytes": @(pixels.size())};
+}
+
 using Channel = std::unique_ptr<FILE, decltype(&fclose)>;
 
 bool send(FILE *out, NSDictionary *object) {
@@ -444,6 +505,17 @@ int eu4_function_shadow(int channel, const char *seed, bool reference) {
                     return send(out.get(), @{@"status": @"unsupported", @"reason": @"invalid call order"})
                         ? 3 : 4;
                 id call = input[@"call"];
+                if (upload_only && sequence == 2 && [call isEqual:@"draw"]) {
+                    NSDictionary *observed = observe_draw(upload, input, state.reason, sizeof state.reason);
+                    if (!observed)
+                        return send(out.get(), @{@"status": @"unsupported",
+                            @"reason": state.reason[0] ? @(state.reason) : @"draw outside the shadow domain"})
+                            ? 3 : 4;
+                    if (!send(out.get(), @{@"status": @"observed", @"sequence": @(sequence),
+                                           @"observation": observed})) return 4;
+                    ++sequence;
+                    continue;
+                }
                 bool ok = false;
                 if (upload_only) {
                     if (sequence == 0)

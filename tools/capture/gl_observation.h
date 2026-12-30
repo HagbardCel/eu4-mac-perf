@@ -206,6 +206,10 @@ Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,
 Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
                                     size_t reason_size);
 
+/* Read an already observed draw attachment without treating it as a seed. */
+Eu4Status eu4_gl_read_before(Eu4GlObservation *observation, char *reason,
+                             size_t reason_size);
+
 /* Acquisition scope for an already admitted workload. No GL queries. */
 Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason, size_t size);
 
