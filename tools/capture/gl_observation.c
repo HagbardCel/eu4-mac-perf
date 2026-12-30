@@ -10,6 +10,7 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -614,14 +615,43 @@ static bool capture_texture_levels(uint32_t filter, int32_t base, int32_t max) {
     return base == 0 && max >= 0;
 }
 
+/* Lower unlit, untextured, smooth unit-width fixed-function lines to an
+ * ordinary draw using the observed projection and per-vertex inputs. */
+static const char line_vertex[] =
+    "#version 120\n"
+    "attribute vec2 LinePosition;\n"
+    "attribute vec4 LineColor;\n"
+    "uniform vec4 LineProjection[4];\n"
+    "varying vec4 lineColor;\n"
+    "void main() {\n"
+    "    gl_Position = mat4(LineProjection[0], LineProjection[1],\n"
+    "                       LineProjection[2], LineProjection[3])\n"
+    "                  * vec4(LinePosition, 0.0, 1.0);\n"
+    "    lineColor = LineColor;\n"
+    "}\n";
+static const char line_fragment[] =
+    "#version 120\n"
+    "varying vec4 lineColor;\n"
+    "void main() { gl_FragColor = lineColor; }\n";
+
+static bool lowered_line_program(const Eu4Program *program) {
+    return program->vertex.size == sizeof(line_vertex) - 1 &&
+        program->fragment.size == sizeof(line_fragment) - 1 &&
+        memcmp(program->vertex.data, line_vertex, sizeof(line_vertex) - 1) == 0 &&
+        memcmp(program->fragment.data, line_fragment, sizeof(line_fragment) - 1) == 0;
+}
+
 static Eu4Status capture_draw_domain(const Eu4Workload *workload,
                                       const Eu4DrawOperation *draw, char *reason,
                                       size_t reason_size) {
     if (!draw->state.gl_captured || draw->state.cull_effect_unobserved)
         return unsupported(reason, reason_size, "incomplete_captured_gl_state");
     uint32_t mode = draw->draw.mode;
+    bool immediate_lines = mode == GL_LINES && !draw->draw.indexed &&
+        lowered_line_program(&workload->programs[draw->program]);
     if (draw->draw.instance_count != 1 ||
-        (mode != GL_TRIANGLES && mode != GL_TRIANGLE_STRIP && mode != GL_TRIANGLE_FAN)) {
+        (!immediate_lines && mode != GL_TRIANGLES && mode != GL_TRIANGLE_STRIP &&
+         mode != GL_TRIANGLE_FAN)) {
         return unsupported(reason, reason_size, "unsupported_draw_mode %u",
                            (unsigned)mode);
     }
@@ -1494,6 +1524,106 @@ static Eu4Status finish_phase(Eu4Status status, Eu4GlObservation *observation,
         observation->continuity_present[phase] = true;
     }
     return final;
+}
+
+static bool line_texture_units_disabled(void) {
+    const GLint previous = query_int(GL_ACTIVE_TEXTURE);
+    const GLint units = query_int(GL_MAX_TEXTURE_UNITS);
+    if (units < 1 || units > 32) return false;
+    bool disabled = true;
+    for (GLint i = 0; disabled && i < units; i++) {
+        glActiveTexture((GLenum)(GL_TEXTURE0 + i));
+        disabled = !query_enabled(GL_TEXTURE_1D) && !query_enabled(GL_TEXTURE_2D) &&
+            !query_enabled(GL_TEXTURE_3D) && !query_enabled(GL_TEXTURE_CUBE_MAP) &&
+            !query_enabled(GL_TEXTURE_RECTANGLE_ARB);
+    }
+    glActiveTexture((GLenum)previous);
+    return disabled;
+}
+
+Eu4Status eu4_gl_observe_line_begin(Eu4GlObservation *observation,
+                                    char *reason, size_t size) {
+    Eu4Status status = begin_phase(observation, 0, reason, size);
+    if (status != EU4_OK) return status;
+    float width = 0.0f, model_view[16];
+    glGetFloatv(GL_LINE_WIDTH, &width);
+    glGetFloatv(GL_MODELVIEW_MATRIX, model_view);
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (width != 1.0f || memcmp(model_view, identity, sizeof(identity)) != 0 ||
+        query_int(GL_CURRENT_PROGRAM) != 0 || query_int(GL_SHADE_MODEL) != GL_SMOOTH ||
+        query_int(GL_LIST_INDEX) != 0 ||
+        query_enabled(GL_LINE_SMOOTH) || query_enabled(GL_LINE_STIPPLE) ||
+        query_enabled(GL_LIGHTING) || query_enabled(GL_FOG) || query_enabled(GL_COLOR_SUM) ||
+        query_enabled(GL_VERTEX_PROGRAM_ARB) || query_enabled(GL_FRAGMENT_PROGRAM_ARB) ||
+        !line_texture_units_disabled()) {
+        status = unsupported(reason, size, "unsupported_immediate_line_state");
+        return finish_phase(status, observation, 0, reason, size);
+    }
+    status = admit_capture_raster(reason, size);
+    if (status == EU4_OK) status = admit_readback(observation, reason, size);
+    if (status == EU4_OK) status = collect_continuity(observation, 0, reason, size);
+    if (status == EU4_OK) status = fill_target(observation, &observation->target[0], 0, reason, size);
+    if (status != EU4_OK) return finish_phase(status, observation, 0, reason, size);
+
+    Eu4DrawOperation *draw = &observation->operation[0].value.draw;
+    status = collect_raster_state(&draw->state, reason, size);
+    if (status != EU4_OK) return finish_phase(status, observation, 0, reason, size);
+    Eu4Workload *workload = &observation->state[0];
+    float *projection = take(observation, 16 * sizeof(float));
+    draw->attributes = take(observation, 2 * sizeof(Eu4Attribute));
+    draw->uniforms = take(observation, sizeof(Eu4Uniform));
+    workload->buffers = take(observation, sizeof(Eu4Buffer));
+    if (!projection || !draw->attributes || !draw->uniforms || !workload->buffers) {
+        return finish_phase(execution(reason, size, "out_of_memory"),
+                            observation, 0, reason, size);
+    }
+    glGetFloatv(GL_PROJECTION_MATRIX, projection);
+    for (size_t i = 0; i < 16; i++) {
+        if (!isfinite(projection[i]))
+            return finish_phase(unsupported(reason, size, "unsupported_immediate_projection"),
+                                observation, 0, reason, size);
+    }
+    draw->attributes[0] = (Eu4Attribute){.name = "LinePosition", .location = 0,
+        .enabled = true, .components = 2, .gl_type = GL_FLOAT,
+        .stride = sizeof(Eu4GlLineVertex), .offset = offsetof(Eu4GlLineVertex, position)};
+    draw->attributes[1] = (Eu4Attribute){.name = "LineColor", .location = 1,
+        .enabled = true, .components = 4, .gl_type = GL_FLOAT,
+        .stride = sizeof(Eu4GlLineVertex), .offset = offsetof(Eu4GlLineVertex, color)};
+    draw->attribute_count = 2;
+    draw->uniforms[0] = (Eu4Uniform){.name = "LineProjection[0]", .scalar = EU4_UNIFORM_FLOAT,
+        .rows = 4, .columns = 1, .elements = 4,
+        .data = {(const uint8_t *)projection, 16 * sizeof(float)}};
+    draw->uniform_count = 1;
+    Eu4Program *program = &observation->program[0];
+    program->vertex = (Eu4Bytes){(const uint8_t *)line_vertex, sizeof(line_vertex) - 1};
+    program->fragment = (Eu4Bytes){(const uint8_t *)line_fragment, sizeof(line_fragment) - 1};
+    eu4_workload_set_shader_identities(program);
+    workload->targets = &observation->target[0];
+    workload->programs = program;
+    workload->operations = &observation->operation[0];
+    workload->target_count = workload->program_count = workload->operation_count =
+        workload->buffer_count = 1;
+    observation->immediate_lines = true;
+    return finish_phase(EU4_OK, observation, 0, reason, size);
+}
+
+bool eu4_gl_observe_line_vertices(Eu4GlObservation *observation,
+                                  const Eu4GlLineVertex *vertices, size_t count) {
+    if (!observation->state_present[0] || count == 0 || count % 2 != 0 ||
+        count > EU4_GL_MAX_LINE_VERTICES) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (!isfinite(vertices[i].position[0]) || !isfinite(vertices[i].position[1]))
+            return false;
+        for (size_t c = 0; c < 4; c++)
+            if (!(vertices[i].color[c] >= 0.0f && vertices[i].color[c] <= 1.0f))
+                return false;
+    }
+    observation->draw = (Eu4Draw){.mode = GL_LINES, .count = (uint32_t)count,
+        .index_buffer = EU4_NO_BUFFER, .instance_count = 1};
+    observation->operation[0].value.draw.draw = observation->draw;
+    observation->state[0].buffers[0].bytes = (Eu4Bytes){
+        (const uint8_t *)vertices, count * sizeof(*vertices)};
+    return true;
 }
 
 /* One complete effective-input observation, finalized at the boundary. */

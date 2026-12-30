@@ -476,6 +476,38 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(json.loads((failed / "workload.json").read_text()),
                          json.loads((baseline / "workload.json").read_text()))
 
+    def test_native_immediate_lines_and_unsupported_input_refusals(self):
+        def acquire(mode):
+            directory = self.prepare(frames=1, startup=1)
+            self.render(control="startup-msaa", environment={
+                **capture.runtime_environment(directory), "EU4_TEST_STARTUP_PROBE": mode})
+            return directory
+
+        directory = acquire("lines")
+        verdict = capture.verify(directory)
+        self.assertTrue(verdict["ok"], verdict)
+        event = self.report(directory)["submissions"][1]
+        self.assertEqual(event["kind"], "glEnd")
+        self.assertEqual(event["immediate_lines"]["count"], 2)
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        output, _, _ = support.replay_run(self, "gl", directory, observations=schedule)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
+        report = self.report(directory)
+        report["submissions"][1]["immediate_lines"]["vertices_sha256"] = "0" * 64
+        (directory / "observation.json").write_text(json.dumps(report))
+        self.assertIn("immediate-line data", " ".join(all_problems(capture.verify(directory))))
+
+        for mode, reason in (("lines-wide", "unsupported_immediate_line_state"),
+                             ("lines-mixed", "unsupported_immediate_line_vertices")):
+            with self.subTest(mode=mode):
+                refused = acquire(mode)
+                summary = capture.verify(refused)
+                self.assertFalse(summary["ok"], summary)
+                self.assertEqual(self.report(refused)["reason"], reason)
+
     def test_native_unselected_startup_swap_retains_both_requested_engine_frames(self):
         binary = support.direct(self, "x86_64")
         observer = support.capture_library(self)

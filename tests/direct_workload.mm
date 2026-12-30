@@ -558,6 +558,23 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
             glClearColor(0, 1, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
         }
+        if (probe_mode && std::strncmp(probe_mode, "lines", 5) == 0) {
+            glMatrixMode(GL_PROJECTION);
+            glLoadIdentity();
+            glOrtho(0, 4, 0, 4, -1, 1);
+            glMatrixMode(GL_MODELVIEW);
+            glLineWidth(std::strcmp(probe_mode, "lines-wide") == 0 ? 2.0f : 1.0f);
+            glBegin(GL_LINES);
+            glColor4f(1, 0, 0, 1);
+            glVertex2f(0, 1.5f);
+            glColor4f(0, 0, 1, 1);
+            glVertex2f(4, 1.5f);
+            if (std::strcmp(probe_mode, "lines-mixed") == 0) {
+                glVertex3f(0, 2.5f, 0);
+                glVertex3f(4, 2.5f, 0);
+            }
+            glEnd();
+        }
         [drawable flushBuffer];
         if (probe) {
             [probe makeCurrentContext];

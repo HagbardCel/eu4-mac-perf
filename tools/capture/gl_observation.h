@@ -91,12 +91,20 @@ typedef struct {
 } Eu4GlUniformWitness;
 
 typedef struct {
+    float position[2];
+    float color[4];
+} Eu4GlLineVertex;
+
+#define EU4_GL_MAX_LINE_VERTICES 4096u
+
+typedef struct {
     void **allocations;
     size_t allocation_count;
     size_t allocation_capacity;
 
     Eu4Draw draw;
     Eu4GlScope scope;
+    bool immediate_lines;
     bool skip_pre_image;
     bool skip_post_image;
     bool drawable_image, drawable_view_extent_used, surface_witness_used;
@@ -207,6 +215,12 @@ typedef struct {
     char destination_before_sha256[65];
     bool present;
 } Eu4GlTransferWitness;
+
+/* Observe the fixed-function inputs before glBegin, then attach the vertices
+ * collected by the interposer without issuing any GL queries inside the span. */
+Eu4Status eu4_gl_observe_line_begin(Eu4GlObservation *observation, char *reason, size_t size);
+bool eu4_gl_observe_line_vertices(Eu4GlObservation *observation,
+                                  const Eu4GlLineVertex *vertices, size_t count);
 
 /* Collect the source and pre-transfer destination witnesses for the selected
  * transfer. Must run after eu4_gl_observe_destination(phase 0) and before
