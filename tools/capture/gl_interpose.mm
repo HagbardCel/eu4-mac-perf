@@ -1141,7 +1141,8 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                                NSString *unsupported = nil,
                                NSDictionary *(^describe)(void) = nil,
                                Eu4GlObservation *immediate = nullptr,
-                               NSUInteger immediate_sequence = 0) {
+                               NSUInteger immediate_sequence = 0,
+                               bool fatal = false) {
     if (g_recursing) {
         forward();
         return;
@@ -1232,7 +1233,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             tx.failure = @"operation_limit";
         }
         if (tx.failure == nil && unsupported && !g_config.transfer) {
-            tx.status = @"unsupported";
+            tx.status = fatal ? @"failed" : @"unsupported";
             tx.failure = unsupported;
         }
         if (immediate && !tx.failure && (immediate->attachment_owner != &tx.acquisition ||
@@ -1493,6 +1494,7 @@ struct ImmediateLines {
     GLfloat color[4];
     size_t count;
     bool unrepresented;
+    Eu4Status status;
     Eu4GlLineVertex vertices[EU4_GL_MAX_LINE_VERTICES];
     char reason[512];
 };
@@ -1515,7 +1517,8 @@ static void capture_begin(GLenum mode) {
                 g_lines.reason[0] = 0;
                 prepare_observation(g_lines.before, *tx);
                 glGetFloatv(GL_CURRENT_COLOR, g_lines.color);
-                eu4_gl_observe_line_begin(&g_lines.before, g_lines.reason, sizeof(g_lines.reason));
+                g_lines.status = eu4_gl_observe_line_begin(
+                    &g_lines.before, g_lines.reason, sizeof(g_lines.reason));
                 g_recursing = 0;
             }
         }
@@ -1564,11 +1567,15 @@ static void capture_end() {
     @autoreleasepool {
         NSString *failure = @"immediate_mode_unrepresented";
         Transaction *owner = g_lines.owner;
+        Eu4Status status = g_lines.status;
         g_lines.owner = nullptr;
+        bool fatal = false;
         if (owner && owner == g_acquisition.load()) {
+            fatal = status != EU4_OK && status != EU4_UNSUPPORTED;
             if (g_lines.reason[0]) {
                 failure = text(g_lines.reason);
-            } else if (!g_lines.unrepresented && g_lines.before.context == CGLGetCurrentContext() &&
+            } else if (status == EU4_OK && !g_lines.unrepresented &&
+                       g_lines.before.context == CGLGetCurrentContext() &&
                        eu4_gl_observe_line_vertices(&g_lines.before, g_lines.vertices, g_lines.count)) {
                 // glEnd closes the span before the common post-draw GL observation.
                 glEnd();
@@ -1577,13 +1584,13 @@ static void capture_end() {
                     &g_lines.before, g_lines.sequence);
                 eu4_gl_observation_release(&g_lines.before);
                 return;
-            } else {
+            } else if (status == EU4_OK) {
                 failure = @"unsupported_immediate_line_vertices";
             }
         }
         eu4_gl_observation_release(&g_lines.before);
         capture_submission(CAP_UNSUPPORTED, nullptr, 0, nullptr, __builtin_return_address(0), @"glEnd",
-                           [] { glEnd(); }, failure);
+                           [] { glEnd(); }, failure, nil, nullptr, 0, fatal);
     }
 }
 

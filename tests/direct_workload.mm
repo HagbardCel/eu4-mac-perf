@@ -564,6 +564,10 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
             glOrtho(0, 4, 0, 4, -1, 1);
             glMatrixMode(GL_MODELVIEW);
             glLineWidth(std::strcmp(probe_mode, "lines-wide") == 0 ? 2.0f : 1.0f);
+            if (std::strcmp(probe_mode, "lines-error") == 0) {
+                GLint ignored = 0;
+                glGetIntegerv(0xffff, &ignored);
+            }
             glBegin(GL_LINES);
             glColor4f(1, 0, 0, 1);
             glVertex2f(0, 1.5f);

@@ -1757,7 +1757,7 @@ def _admit_clear_boundary(boundary, kind, seen):
     seen[caller] = boundary["invocation"]
 
 
-def _admit_immediate_lines(event: dict, op: dict, program: dict, resources: dict) -> None:
+def _admit_immediate_lines(event: dict, op: dict, program: dict, resources: dict) -> str:
     witness = event.get("immediate_lines")
     draw = op["draw"]
     count = draw["count"]
@@ -1790,6 +1790,7 @@ def _admit_immediate_lines(event: dict, op: dict, program: dict, resources: dict
                 vertex_sha256=resources[program["vertex"]["source"]]["sha256"],
                 fragment_sha256=resources[program["fragment"]["source"]]["sha256"]):
         raise EvidenceError("the immediate-line data disagrees with the witness")
+    return buffers[0]
 
 
 def _verify_workload(directory: Path, request: dict, observation: dict,
@@ -1813,6 +1814,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     needs_clear = False
     relations = _relations(workload)
     resources = {row["id"]: row for row in workload["resources"]}
+    mutated_buffers = {identity for identity, mutations in relations["writes"].items()
+                       if any(row["kind"].startswith("buffer_") for row in mutations)}
+    immediate_buffers = set()
     programs = {row["id"]: row for row in workload["programs"]}
     selected_operations = {image.get("operation") for image in images
                            if isinstance(image, dict)}
@@ -2119,7 +2123,15 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 raise EvidenceError("clear mask disagrees with the native submission")
             continue
         if event_kind == "glEnd":
-            _admit_immediate_lines(event, op, programs[op["program"]], resources)
+            identity = _admit_immediate_lines(
+                event, op, programs[op["program"]], resources)
+            if identity in immediate_buffers:
+                raise EvidenceError("an immediate-line buffer is shared across submissions")
+            if identity in mutated_buffers or any(
+                    name == identity for _, name in allocations):
+                raise EvidenceError(
+                    "an immediate-line buffer aliases a native or modified buffer")
+            immediate_buffers.add(identity)
             continue
         if modern:
             updated = {u.get("buffer", u.get("texture")) for u in event["updates"]}
@@ -2182,6 +2194,8 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         for field in ("mode", "first", "count"):
             if field in start_selection and op["draw"][field] != start_selection[field]:
                 problems.append(f"the observed {field} does not satisfy the request")
+    if any(name in immediate_buffers for _, name in allocations):
+        raise EvidenceError("an immediate-line buffer aliases a native buffer")
     if offset != len(ops):
         problems.append("the workload has operations outside the witnessed sequence")
     if not prefix and frame_request:

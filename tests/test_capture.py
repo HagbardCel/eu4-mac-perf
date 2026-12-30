@@ -495,6 +495,41 @@ class CaptureTests(unittest.TestCase):
         actual = json.loads((output / "observations.json").read_bytes())
         comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
         self.assertTrue(comparison["exact"], comparison)
+        aliased = scratch_copy(self, directory)
+        workload = json.loads((aliased / "workload.json").read_text())
+        observation = self.report(aliased)
+        manifest = json.loads((aliased / "observations.json").read_bytes())
+        line = observation["submissions"][1]["buffers"][0]
+        body = (aliased / "blobs" / f"{line}.bin").read_bytes()
+        (aliased / "blobs/line-update.bin").write_bytes(body)
+        workload["resources"].append({"id": "line-update",
+            "blob": "blobs/line-update.bin", "bytes": len(body),
+            "sha256": sha256_bytes(body)})
+        update = {"kind": "buffer_update", "buffer": line,
+                  "offset": 0, "data": "line-update"}
+        workload["operations"].insert(0, update)
+        observation["submissions"][0].update(operation_end=2, updates=[update])
+        observation["submissions"][1].update(first_operation=2, operation_end=3)
+        observation["submissions"][2].update(first_operation=3, operation_end=4)
+        observation["operation_count"] = 4
+        manifest["observations"][0]["operation"] = 2
+        encoded = json.dumps(workload).encode()
+        manifest["input_sha256"] = sha256_bytes(encoded)
+        manifest_bytes = json.dumps(manifest).encode()
+        (aliased / "workload.json").write_bytes(encoded)
+        (aliased / "observations.json").write_bytes(manifest_bytes)
+        for row in observation["artifacts"]:
+            if row["path"] == "workload.json":
+                row.update(bytes=len(encoded), sha256=sha256_bytes(encoded))
+            elif row["path"] == "observations.json":
+                row.update(bytes=len(manifest_bytes),
+                           sha256=sha256_bytes(manifest_bytes))
+        observation["retained_bytes"] = (
+            sum(r["bytes"] for r in observation["artifacts"]) +
+            sum(r["bytes"] for r in workload["resources"]))
+        (aliased / "observation.json").write_text(json.dumps(observation))
+        self.assertIn("immediate-line buffer aliases",
+                      " ".join(all_problems(capture.verify(aliased))))
         report = self.report(directory)
         report["submissions"][1]["immediate_lines"]["vertices_sha256"] = "0" * 64
         (directory / "observation.json").write_text(json.dumps(report))
@@ -507,6 +542,11 @@ class CaptureTests(unittest.TestCase):
                 summary = capture.verify(refused)
                 self.assertFalse(summary["ok"], summary)
                 self.assertEqual(self.report(refused)["reason"], reason)
+        failed = acquire("lines-error")
+        self.assertEqual(self.report(failed)["status"], "failed")
+        self.assertEqual(self.report(failed)["projection"], "unavailable")
+        self.assertIn("preexisting_gl_error",
+                      " ".join(all_problems(capture.verify(failed))))
 
     def test_native_unselected_startup_swap_retains_both_requested_engine_frames(self):
         binary = support.direct(self, "x86_64")
