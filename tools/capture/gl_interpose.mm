@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <dlfcn.h>
 #include <sys/sysctl.h>
@@ -27,7 +28,10 @@
 #include <execinfo.h>
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
+#include "capture/gl_shadow_upload.h"
 #include "draw_semantics.h"
+#include "live/live_patch.h"
+#include "live/readable_range.h"
 #include "process_identity.h"
 #include "workload_io.h"
 
@@ -48,6 +52,7 @@ typedef struct {
     uint32_t max_operations;
     uint64_t max_bytes;
     uint32_t duration_ms, skip_presentations, present_indices[16], present_count, transfer;
+    uint32_t shadow_after;
     int32_t uniform_probe;
     char directory[EU4_PATH_CAP];
     char request_sha256[65];
@@ -164,6 +169,7 @@ static void initialise(void) {
         @"start_clear": @[@1, @1], @"uniform_probe": @[@0, @511],
         @"frames": @[@1, @16], @"startup": @[@1, @1], @"skip_presentations": @[@1, @100000],
         @"transfer": @[@1, @3],
+        @"shadow_after": @[@1, @100000],
     };
     uint32_t effect_caller = 0, occurrence = 0;
     g_config.resolve_effect = selection[@"function"] != nil;
@@ -205,6 +211,9 @@ static void initialise(void) {
     if ((g_config.start_clear || g_config.frames) &&
         (selection[@"mode"] || selection[@"first"] || selection[@"count"])) return;
     g_config.skip_presentations = [selection[@"skip_presentations"] unsignedIntValue];
+    g_config.shadow_after = [selection[@"shadow_after"] unsignedIntValue];
+    if (g_config.shadow_after && (g_config.gl_live || !getenv("EU4_GL_SHADOW_FD") ||
+                                 selection.count != 1)) return;
     if ((g_config.startup && !g_config.frames) ||
         (g_config.skip_presentations && (!g_config.frames || g_config.startup))) return;
     if (g_config.frames && (selection[@"submissions"] || selection[@"caller_rva"] ||
@@ -217,7 +226,7 @@ static void initialise(void) {
     char binary[EU4_PATH_CAP];
     if (!eu4_current_executable(binary, sizeof(binary)) ||
         !eu4_main_image_base(binary, &g_config.caller_base)) return;
-    g_config.enabled = 1;
+    g_config.enabled = g_config.shadow_after == 0;
 }
 
 /* Both images must be present in this process; a loaded name alone does not
@@ -861,6 +870,223 @@ using ContextMethod = void (*)(NSOpenGLContext *, SEL);
 static ContextMethod g_flush;
 static ContextMethod g_current;
 
+#if defined(__x86_64__)
+// This tail bridge reproduces exactly the six bytes checked by live_patch.
+// The original body executes once, with its normal calling convention.
+extern "C" {
+__attribute__((visibility("hidden"))) uintptr_t eu4_shadow_upload_body;
+uint64_t eu4_shadow_original_upload(void **, const void *, const void *, int32_t, uint32_t, int32_t);
+}
+asm(".text\n"
+    ".private_extern _eu4_shadow_original_upload\n"
+    "_eu4_shadow_original_upload:\n"
+    "pushq %rbp\n"
+    "movq %rsp, %rbp\n"
+    "pushq %r15\n"
+    "jmpq *_eu4_shadow_upload_body(%rip)\n");
+
+static int g_shadow_fd = -1;
+static uint32_t g_shadow_presentations;
+static uint32_t g_shadow_engine_presents;
+static std::atomic<uint32_t> g_shadow_flushes;
+static CGLContextObj g_shadow_context;
+static NSDictionary *g_shadow_frame;
+static bool g_shadow_taken;
+static bool g_shadow_rejected;
+
+static void shadow_note_rejection(const char *reason) {
+    if (!g_shadow_rejected) {
+        fprintf(stderr, "eu4 shadow: first upload rejection: %s\n", reason);
+        g_shadow_rejected = true;
+    }
+}
+
+static NSString *shadow_exchange(NSDictionary *input, NSDictionary *before,
+                                 NSDictionary *after, NSDictionary *boundary,
+                                 NSMutableArray *hashes) {
+    NSData *encoded = encode(@{@"input": input, @"before": before ?: NSNull.null,
+                               @"after": after, @"boundary": boundary});
+    if (!encoded) return nil;
+    NSMutableData *line = [encoded mutableCopy];
+    [line appendBytes:"\n" length:1];
+    const uint8_t *bytes = static_cast<const uint8_t *>(line.bytes);
+    for (size_t offset = 0; offset < line.length;) {
+        ssize_t n = send(g_shadow_fd, bytes + offset, line.length - offset, 0);
+        if (n <= 0) return nil;
+        offset += static_cast<size_t>(n);
+    }
+    char sha[65] = {};
+    if (!eu4_sha256_bytes(encoded.bytes, encoded.length, sha)) return nil;
+    [hashes addObject:@(sha)];
+    char reply[256];
+    size_t size = 0;
+    while (size < sizeof reply) {
+        if (recv(g_shadow_fd, reply + size, 1, 0) != 1) return nil;
+        if (reply[size++] == '\n') break;
+    }
+    if (!size || reply[size - 1] != '\n') return nil;
+    id result = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:reply length:size]
+                                                options:0 error:nullptr];
+    if (![result isKindOfClass:NSDictionary.class] ||
+        ![result[@"sequence"] isEqual:input[@"sequence"]]) return nil;
+    NSString *status = result[@"status"];
+    return [status isEqual:@"continue"] || [status isEqual:@"stop"] ? status : nil;
+}
+
+static uint64_t observed_upload(void **handle, const void *vertex, const void *data,
+                                int32_t count, uint32_t offset, int32_t mode) {
+    using namespace eu4::shadow;
+    const auto original = [&] { return eu4_shadow_original_upload(handle, vertex, data, count, offset, mode); };
+    if (!NSThread.isMainThread || g_shadow_taken || !g_shadow_context ||
+        CGLGetCurrentContext() != g_shadow_context) return original();
+    if (!eu4_live_range_readable(handle, sizeof *handle) ||
+        !eu4_live_range_readable(*handle, sizeof(Master)) ||
+        !eu4_live_range_readable(vertex, sizeof(Vertex))) {
+        shadow_note_rejection("engine header extent");
+        return original();
+    }
+    UploadState view;
+    view.handle = handle;
+    view.master = *handle;
+    view.vertex = vertex;
+    view.shader = read<const void *>(view.master, kGfxDrawShaderOffset);
+    view.buffer = read<GLuint>(vertex, kGfxVertexBufferIdentityOffset);
+    const int32_t stride = read<int32_t>(vertex, kGfxVertexBufferStrideOffset);
+    const int32_t effective = count < 1 ? read<int32_t>(vertex, kGfxVertexBufferCountOffset) : count;
+    const uint64_t size = stride > 0 && effective > 0 ? uint64_t(stride) * effective : 0;
+    if (!view.buffer || size == 0 || size > upload_limit || !eu4_live_range_readable(data, size) ||
+        (view.shader && !eu4_live_range_readable(view.shader, sizeof(Shader)))) {
+        shadow_note_rejection("vertex payload or shader header extent");
+        return original();
+    }
+    if (view.shader) {
+        view.count = read<int32_t>(view.shader, kGfxShaderAttributeCountOffset);
+        view.attributes = read<const void *>(view.shader, kGfxShaderAttributeBaseOffset);
+        if (view.count < 0 || view.count > 16 ||
+            (view.count && !eu4_live_range_readable(view.attributes, view.count * kGfxShaderAttributeStride))) {
+            shadow_note_rejection("attribute array extent");
+            return original();
+        }
+    }
+    @autoreleasepool {
+        GLint binding = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &binding);
+        if (static_cast<GLuint>(binding) != view.buffer) view.other = static_cast<GLuint>(binding);
+        NSDictionary *before = view.observe();
+        if (!before) {
+            shadow_note_rejection("initial GL buffer or attribute state");
+            return original();
+        }
+        g_shadow_taken = true;
+        Transaction tx{};
+        start(tx, __builtin_return_address(0));
+        if (tx.failure || tx.directory < 0) {
+            if (tx.directory >= 0) close(tx.directory);
+            return original();
+        }
+        uint64_t caller = 0;
+        eu4_caller_identity(__builtin_return_address(0), g_config.caller_base, &caller);
+        NSDictionary *boundary = @{@"thread": @(tx.thread), @"owner": @"original-gl",
+                                   @"presentation": @(g_shadow_presentations),
+                                   @"engine_presentation": @(g_shadow_engine_presents),
+                                   @"entry_rva": @"0x15ebd81",
+                                   @"caller_rva": [NSString stringWithFormat:@"0x%llx", caller]};
+        NSMutableArray *hashes = [NSMutableArray array];
+        NSDictionary *update = @{@"sequence": @1, @"call": @"_GfxUpdateVertexBuffer",
+                                 @"count": @(count), @"offset": @(offset), @"mode": @(mode),
+                                 @"data": bytes(data, size)};
+        NSString *ack = shadow_exchange(@{@"sequence": @0, @"call": @"begin", @"upload": before},
+                                        nil, before, boundary, hashes);
+        const uint64_t returned = original();
+        NSDictionary *after = [ack isEqual:@"continue"] ? view.observe() : nil;
+        if (after) ack = shadow_exchange(update, before, after, boundary, hashes);
+        else ack = nil;
+        if (g_shadow_frame) [tx.artifacts addObject:g_shadow_frame];
+        tx.report[@"artifacts"] = tx.artifacts;
+        tx.report[@"status"] = ack ? @"complete" : @"incomplete";
+        tx.report[@"shadow_ack"] = ack ?: @"missing";
+        tx.report[@"shadow_rows_sha256"] = hashes;
+        tx.report[@"shadow_boundary"] = boundary;
+        NSData *record = encode(tx.report);
+        if (record) write_exclusive(tx.directory, -1, @"observation.json", record, nil);
+        close(tx.directory);
+        shutdown(g_shadow_fd, SHUT_RDWR);
+        return returned;
+    }
+}
+
+static void shadow_observe_present(NSOpenGLContext *context) {
+    const uint32_t flushes = ++g_shadow_flushes;
+    uint64_t caller = 0;
+    if (g_shadow_taken || g_shadow_context || !NSThread.isMainThread ||
+        !context.CGLContextObj || context.CGLContextObj != CGLGetCurrentContext()) {
+        if (flushes == 300 || flushes == 900)
+            fprintf(stderr, "eu4 shadow: Cocoa swap %u not on the selected context\n", flushes);
+        return;
+    }
+    if (eu4_caller_identity(engine_present_caller(), g_config.caller_base, &caller))
+        ++g_shadow_engine_presents;
+    ++g_shadow_presentations;
+    if (g_shadow_presentations == 1 || g_shadow_presentations == 300 || g_shadow_presentations == 900)
+        fprintf(stderr, "eu4 shadow: presentation %u (%u engine sites)\n",
+                g_shadow_presentations, g_shadow_engine_presents);
+    if (g_shadow_presentations != g_config.shadow_after) return;
+    Eu4GlObservation observation = {};
+    observation.scope = EU4_GL_SCOPE_CAPTURE;
+    observation.drawable_image = true;
+    collect_surface_witness(context, &observation.surface);
+    char reason[128];
+    if (eu4_gl_observe_present(&observation, reason, sizeof reason) == EU4_OK &&
+        observation.image[0] && observation.image_bytes[0] == 1728 * 1117 * 4) {
+        int directory = open(g_config.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        if (directory >= 0) {
+            NSMutableArray *artifacts = [NSMutableArray array];
+            NSData *pixels = [NSData dataWithBytes:observation.image[0] length:observation.image_bytes[0]];
+            if (write_exclusive(directory, -1, @"shadow-anchor.bgra", pixels, artifacts))
+                g_shadow_frame = artifacts.firstObject;
+            close(directory);
+        }
+    }
+    eu4_gl_observation_release(&observation);
+    fprintf(stderr, "eu4 shadow: anchor %u readback %s\n", g_shadow_presentations,
+            g_shadow_frame ? "retained" : reason);
+    g_shadow_context = context.CGLContextObj;
+}
+
+static void install_shadow_upload() {
+    const char *fd = getenv("EU4_GL_SHADOW_FD");
+    char *end = nullptr;
+    const long channel = strtol(fd, &end, 10);
+    if (end == fd || *end != '\0' || channel < 3 || channel > INT32_MAX) return;
+    Eu4ProcessIdentity identity = {};
+    uint64_t lo = 0, hi = 0;
+    if (!eu4_collect_process_identity(reinterpret_cast<const void *>(&install_shadow_upload), &identity, nullptr) ||
+        !identity.image_matched ||
+        strcmp(identity.executable_sha256, g_config.executable_sha256) != 0 ||
+        strcmp(identity.library_sha256, g_config.library_sha256) != 0 ||
+        !eu4_text_range(identity.image_base, &lo, &hi, nullptr)) return;
+    constexpr uint32_t entry = 0x15ebd81;
+    static const uint8_t prefix[] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+    Eu4LiveSite site{entry, "_GfxUpdateVertexBuffer", sizeof(prefix), prefix, 0,
+                     "replacement", "observe", reinterpret_cast<void (*)(void)>(&observed_upload)};
+    const int yes = 1;
+    timeval timeout{10, 0};
+    const int socket = static_cast<int>(channel);
+    if (setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes) ||
+        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) ||
+        setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) return;
+    eu4_shadow_upload_body = identity.image_base + entry + sizeof(prefix);
+    static Eu4PatchTx patch{};
+    if (eu4_patch_install(&patch, reinterpret_cast<uint8_t *>(identity.image_base),
+                          lo, hi, &site, 1, nullptr, nullptr, nullptr)) {
+        g_shadow_fd = socket;
+        fprintf(stderr, "eu4 shadow: verified upload entry installed\n");
+    } else {
+        fprintf(stderr, "eu4 shadow: upload entry refused during install\n");
+    }
+}
+#endif
+
 static void observe_present(NSOpenGLContext *context, SEL selector) {
     if (g_recursing) {
         g_flush(context, selector);
@@ -868,6 +1094,14 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
     }
     g_recursing = 1;
     pthread_once(&g_once, initialise);
+#if defined(__x86_64__)
+    if (g_shadow_fd >= 0) {
+        @autoreleasepool { shadow_observe_present(context); }
+        g_flush(context, selector);
+        g_recursing = 0;
+        return;
+    }
+#endif
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
         uint64_t thread = 0;
@@ -1104,6 +1338,13 @@ __attribute__((constructor)) static void install_cocoa_observation() {
     Method current = class_getInstanceMethod(context, @selector(makeCurrentContext));
     if (flush) g_flush = (ContextMethod)method_setImplementation(flush, (IMP)observe_present);
     if (current) g_current = (ContextMethod)method_setImplementation(current, (IMP)observe_activation);
+#if defined(__x86_64__)
+    if (getenv("EU4_GL_SHADOW_FD")) {
+        pthread_once(&g_once, initialise);
+        if (flush && g_config.shadow_after) install_shadow_upload();
+        if (g_shadow_fd < 0) fprintf(stderr, "eu4 shadow: original producer unavailable\n");
+    }
+#endif
 }
 
 enum CaptureSubmissionKind {
@@ -1148,7 +1389,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         return;
     }
     pthread_once(&g_once, initialise);
-    if (g_config.present_count && !g_config.workload) {
+    if (!g_config.enabled || (g_config.present_count && !g_config.workload)) {
         forward();
         return;
     }

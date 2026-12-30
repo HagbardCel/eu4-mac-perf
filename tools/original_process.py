@@ -649,7 +649,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                    env_var: tuple[str, str], receipt_extra: dict,
                    require_placement_for_lsof: bool, complete_fn,
                    on_incomplete=None, finalize, native_exit: bool = False,
-                   candidate: Path | None = None) -> dict:
+                   candidate: Path | None = None, shadow_fd: int | None = None) -> dict:
     """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
     try:
         deadline = time.monotonic() + duration
@@ -667,6 +667,11 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         command = _display_command(display)
         env = dict(os.environ)
         env.update(environment)
+        env.pop("EU4_GL_SHADOW_FD", None)
+        if shadow_fd is not None:
+            if protocol != "capture" or not prepared.get("selection", {}).get("shadow_after") or candidate:
+                raise LaunchError("shadow source requires an original GL shadow acquisition")
+            env["EU4_GL_SHADOW_FD"] = str(shadow_fd)
         if prepared.get("mode") == "gl-live":
             from tools import candidate as artifacts
             env.update(artifacts.gl_live_environment(
@@ -706,7 +711,8 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                 [str(executable), *launch_arguments(request.get("arguments"))],
                 cwd=executable.parent, env=env,
                 stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                pass_fds=lease_fds, start_new_session=True)
+                pass_fds=lease_fds + ((shadow_fd,) if shadow_fd is not None else ()),
+                start_new_session=True)
         receipt["pid"] = game.pid
         done, receipt["stopping_reason"] = _probe_loop(
             game, command, receipt, deadline, stopped,
@@ -732,7 +738,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
 
 def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
                 candidate: Path | None = None, duration: float,
-                lease_fds: tuple[int, ...], cancelled=None) -> dict:
+                lease_fds: tuple[int, ...], cancelled=None, shadow_fd: int | None = None) -> dict:
     """Run one prepared rendering acquisition inside an operator-held display lease."""
     try:
         directory = Path(directory).resolve(strict=True)
@@ -807,7 +813,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         prepared, request, directory, executable=executable, library=library,
         candidate=candidate,
         duration=duration, lease_fds=lease_fds,
-        cancelled=cancelled, protocol="capture",
+        cancelled=cancelled, protocol="capture", shadow_fd=shadow_fd,
         env_var=("EU4_GL_CAPTURE_REQUEST", str(directory / "request.json")),
         receipt_extra={"request_sha256": sha256_bytes(request_bytes), "observed": False},
         require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete,

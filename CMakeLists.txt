@@ -39,7 +39,7 @@ target_compile_options(eu4-gl-observer PRIVATE -Wno-deprecated-declarations
 # and the workload-validity authority; only the control adapter differs.
 add_library(eu4-gl-capture SHARED tools/capture/gl_observation.c
   tools/capture/gl_serialize.mm tools/capture/gl_interpose.mm
-  renderer/workload.mm)
+  renderer/live/live_patch.cpp renderer/workload.mm)
 target_include_directories(eu4-gl-capture PRIVATE renderer tools)
 target_compile_options(eu4-gl-capture PRIVATE -Wno-deprecated-declarations
   -Wall $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)

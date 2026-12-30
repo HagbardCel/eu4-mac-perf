@@ -176,3 +176,26 @@ class FunctionShadowTests(unittest.TestCase):
             result = job.result(timeout=30)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "mismatch")
+
+    def test_vertex_upload_uses_the_captured_buffer_seed(self):
+        begin, update, *_ = _calls()
+        def upload_scope(record):
+            return {"engine": record["engine"], "resources": {"vertices": record["resources"]["vertices"]},
+                    "state": {"array_buffer": int(record["state"]["array_buffer"]),
+                              "attribute_enabled": [record["state"]["attribute_enabled"]],
+                              "vertex_usage": record["state"]["vertex_usage"]}}
+
+        with shadow.worker(self.host, self.seed, time.monotonic() + 30, control=True) as original:
+            initial = upload_scope(original(begin)["observation"])
+            updated = upload_scope(original(update)["observation"])
+        boundary = {"thread": 1, "owner": "native-control", "presentation": 3001}
+        rows = [{"input": {"sequence": 0, "call": "begin", "upload": initial},
+                 "before": None, "after": initial, "boundary": boundary},
+                {"input": update, "before": initial, "after": updated, "boundary": boundary}]
+        result = shadow.compare(None, rows, self.root / "upload-scope", host=self.host)
+        self.assertEqual(result, {"status": "compared", "calls": 1})
+        control = shadow.compare(None, rows, self.root / "upload-control",
+                                 host=self.host, perturb_upload=True)
+        self.assertEqual(control["status"], "mismatch", control)
+        self.assertEqual(control["difference"]["offset"], update["offset"])
+        self.assertTrue(shadow.replay(self.root / "upload-control/case.json", host=self.host)["reproduced"])

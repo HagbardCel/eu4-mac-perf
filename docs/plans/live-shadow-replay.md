@@ -121,7 +121,34 @@ re-executes only the retained calls through the mismatch. Expected source
 state stays in the supervisor process. The worker receives the initial seed
 and individual call inputs.
 
-The authentic EU4 capture path still needs a producer that couples
-engine-entry observations and native readbacks from the same invocation.
-The next integration must bind that producer to the existing live launch
-owner and prove an authentic Venice prefix before claiming O/G alignment.
+## Authentic vertex-buffer acquisition
+
+`python3.14 -m validation.function_shadow acquire-upload --operator OPERATOR.json
+--presentation 3001 --out OUTPUT` uses the existing display lease, bound
+capture library and launch/restore owner. The operator binding names the
+pinned save, `--continuelastsave` argument, executable, capture library,
+window probe, display libraries and wall-clock deadline. The original
+observer verifies its image and an exact entry prologue, then uses the
+same current-context Cocoa swap count as the original frame acquisition.
+It retains the authentic pre-swap image, records the engine presentation
+count separately, and admits the first supported `_GfxUpdateVertexBuffer`
+on that context and main thread. In upload shadow mode other draw calls
+forward before the capture observer walks their stacks.
+
+The original call runs once. Its engine inputs and buffer contents seed the
+independent G context. Each side observes the handle association, declared
+master, vertex header, shader header and attribute array, array-buffer
+binding, applicable attribute enables, buffer usage, and the complete named
+vertex store before and after the same call. The comparison normalizes a
+small set of typed relationships and preserves other declared bytes.
+Launch receipts bind the source rows, selected frame, executable, observer,
+and pinned save to the diagnostic. This scope covers one upload, with wider
+allocation closure, rendering effects and cumulative near-frame correctness
+still open.
+
+`--perturb-upload` flips one byte of the payload supplied to G. The original
+receives the original payload. A sealed case records the control and repeats
+it offline through the same G entry and observation path. The shared input
+and engine witnesses remain applicable to a later Metal adapter. GL names,
+bindings and attribute enables are observations specific to the G comparison
+contract.

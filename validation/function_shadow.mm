@@ -16,6 +16,7 @@
 
 #include "adapter.h"
 #include "capture/gl_observation.h"
+#include "capture/gl_shadow_upload.h"
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "gl/backend.h"
 #include "workload_io.h"
@@ -319,6 +320,93 @@ struct GlFunctionState {
     }
 };
 
+struct GlUploadReplay {
+    eu4::shadow::UploadState view;
+    eu4::shadow::Master master = {};
+    eu4::shadow::Shader shader = {};
+    eu4::shadow::Vertex vertex = {};
+    std::vector<uint8_t> attributes;
+    void *handle = master.data();
+    void *context = nullptr, *format = nullptr;
+
+    ~GlUploadReplay() {
+        if (context) eu4_gl_context_close(context, format);
+    }
+
+    bool initialize(NSDictionary *input) {
+        NSDictionary *engine = input[@"engine"], *state = input[@"state"];
+        NSData *data = decode(input[@"resources"][@"vertices"]);
+        NSData *header = decode(engine[@"shader"]), *layout = decode(engine[@"attribute"]);
+        NSArray *enabled = eu4_io_array(state, @"attribute_enabled");
+        uint32_t binding = 0, usage = 0;
+        if (!read_region(engine[@"master"], master) || !read_region(engine[@"vertex"], vertex) ||
+            !data.length || data.length > eu4::shadow::upload_limit || !header || !layout ||
+            (header.length && header.length != shader.size()) ||
+            layout.length % kGfxShaderAttributeStride || layout.length > 16 * kGfxShaderAttributeStride ||
+            !enabled || enabled.count != layout.length / kGfxShaderAttributeStride ||
+            !eu4_io_field(state, @"array_buffer", &binding) || binding > 2 ||
+            !eu4_io_field(state, @"vertex_usage", &usage)) return false;
+        if (header.length) memcpy(shader.data(), header.bytes, shader.size());
+        attributes.resize(layout.length ? layout.length : 1);
+        if (layout.length) memcpy(attributes.data(), layout.bytes, layout.length);
+        view.handle = &handle;
+        view.master = master.data();
+        view.vertex = vertex.data();
+        view.shader = header.length ? shader.data() : nullptr;
+        view.attributes = view.shader && load<uint64_t>(shader, kGfxShaderAttributeBaseOffset)
+            ? attributes.data() : nullptr;
+        view.count = static_cast<int32_t>(enabled.count);
+        if (load<uint64_t>(master, kGfxDrawShaderOffset) != uint64_t(view.shader != nullptr) ||
+            (view.count && !view.attributes) ||
+            load<int32_t>(shader, kGfxShaderAttributeCountOffset) != view.count ||
+            load<uint32_t>(vertex, kGfxVertexBufferIdentityOffset) != 1) return false;
+        store(master, kGfxDrawShaderOffset, view.shader);
+        store(shader, kGfxShaderAttributeBaseOffset, view.attributes);
+        char reason[128];
+        if (eu4_gl_context_open(&context, &format, reason, sizeof reason) != EU4_OK ||
+            CGLSetCurrentContext(static_cast<CGLContextObj>(context)) != kCGLNoError) return false;
+        glGenBuffers(1, &view.buffer);
+        glBindBuffer(GL_ARRAY_BUFFER, view.buffer);
+        glBufferData(GL_ARRAY_BUFFER, data.length, data.bytes, usage);
+        store(vertex, kGfxVertexBufferIdentityOffset, view.buffer);
+        if (binding == 2) glGenBuffers(1, &view.other);
+        glBindBuffer(GL_ARRAY_BUFFER, binding == 1 ? view.buffer : view.other);
+        GLint maximum = 0;
+        glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &maximum);
+        for (int32_t i = 0; i < view.count; ++i) {
+            bool value = false;
+            const auto location = eu4::shadow::read<GLuint>(view.attributes,
+                i * kGfxShaderAttributeStride + kGfxShaderAttributeLocationOffset);
+            if (!eu4_io_decode(enabled[i], &value) || location >= static_cast<uint32_t>(maximum))
+                return false;
+            if (value) glEnableVertexAttribArray(location);
+        }
+        return glGetError() == GL_NO_ERROR;
+    }
+
+    bool update(NSDictionary *input) {
+        int32_t count = 0, mode = 0;
+        uint32_t offset = 0;
+        NSData *data = decode(input[@"data"]);
+        if (!eu4_io_field(input, @"count", &count) || !eu4_io_field(input, @"mode", &mode) ||
+            !eu4_io_field(input, @"offset", &offset) || data == nil) return false;
+        const int32_t effective = count < 1 ? load<int32_t>(vertex, kGfxVertexBufferCountOffset) : count;
+        const int32_t stride = load<int32_t>(vertex, kGfxVertexBufferStrideOffset);
+        if (stride <= 0 || effective <= 0 || data.length != uint64_t(effective) * stride ||
+            data.length > eu4::shadow::upload_limit) return false;
+        if (mode != 0) {
+            GLint previous = 0, size = 0;
+            glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous);
+            glBindBuffer(GL_ARRAY_BUFFER, view.buffer);
+            glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &size);
+            glBindBuffer(GL_ARRAY_BUFFER, previous);
+            if (size < 0 || uint64_t(offset) + data.length > static_cast<uint32_t>(size)) return false;
+        }
+        eu4_gl_live_update_vertex_buffer(&handle, vertex.data(), data.bytes, count, offset, mode);
+        return true;
+    }
+};
+
 using Channel = std::unique_ptr<FILE, decltype(&fclose)>;
 
 bool send(FILE *out, NSDictionary *object) {
@@ -339,7 +427,10 @@ int eu4_function_shadow(int channel, const char *seed, bool reference) {
     if (!in || !out) return 4;
     @autoreleasepool {
         GlFunctionState state(reference);
-        std::vector<char> row(kMaxMessage);
+        GlUploadReplay upload;
+        const bool upload_only = strcmp(seed, "-") == 0;
+        if (upload_only && reference) return 2;
+        std::vector<char> row(upload_only ? 1024 * 1024 : kMaxMessage);
         uint32_t sequence = 0;
         while (fgets(row.data(), static_cast<int>(row.size()), in.get())) {
             @autoreleasepool {
@@ -354,7 +445,13 @@ int eu4_function_shadow(int channel, const char *seed, bool reference) {
                         ? 3 : 4;
                 id call = input[@"call"];
                 bool ok = false;
-                if (sequence == 0) {
+                if (upload_only) {
+                    if (sequence == 0)
+                        ok = [call isEqual:@"begin"] && [input[@"upload"] isKindOfClass:NSDictionary.class] &&
+                             upload.initialize(input[@"upload"]);
+                    else
+                        ok = [call isEqual:@"_GfxUpdateVertexBuffer"] && upload.update(input);
+                } else if (sequence == 0) {
                     ok = [call isEqual:@"begin"] && [input[@"engine"] isKindOfClass:NSDictionary.class] &&
                          state.initialize(seed, input[@"engine"]);
                 } else if ([call isEqual:@"_GfxUpdateVertexBuffer"]) {
@@ -368,7 +465,7 @@ int eu4_function_shadow(int channel, const char *seed, bool reference) {
                     NSString *reason = state.reason[0] ? @(state.reason) : @"call or seed outside the shadow domain";
                     return send(out.get(), @{@"status": @"unsupported", @"reason": reason}) ? 3 : 4;
                 }
-                NSDictionary *observed = state.observe();
+                NSDictionary *observed = upload_only ? upload.view.observe() : state.observe();
                 if (observed == nil) {
                     NSString *reason = state.reason[0] ? @(state.reason) : @"native state observation failed";
                     return send(out.get(), @{@"status": @"incomparable", @"reason": reason}) ? 3 : 4;

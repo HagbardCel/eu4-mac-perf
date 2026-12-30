@@ -118,11 +118,16 @@ live host and subprocess owner. The new code supplies a persistent function
 worker, a bounded source handshake and prefix comparison, and retained-case
 replay. Existing tools keep their continuing standalone roles.
 
-The implemented pilot uses a native offscreen control. Connecting an
-admitted authentic engine-entry and GPU observation producer to the source
-channel and validating a Venice gameplay prefix remain separate verification
-milestones within the shadow-replay work. The native fixture confers no
-authentic-runtime or independent qualification credit.
+The follow-up connects a verified original vertex-buffer entry and its
+same-call GPU observations to the shadow channel under the existing launch
+owner. It adds **+634/−33, net +601 harness LOC** (**+611/−33, net +578
+enabling**, **+23 tests**), for a combined **+1,578 net harness LOC** within
+the approved 2,600. The total is **75,752 harness**, **14,282 migration**,
+**90,034 maintained LOC**, with zero overlap or migration delta. The
+[Venice upload evidence](knowledge/gfx/buffers/_GfxUpdateVertexBuffer.md#same-run-originalg-shadow-upload-in-venice)
+records the live agreement and the stop-and-replay negative control. The
+result covers the admitted upload effect and engine regions. The wider G
+scope and independent qualification remain separate.
 
 ### Window 18 harness remediation & PR #387–#388 review fixes (stacked on PR #387)
 

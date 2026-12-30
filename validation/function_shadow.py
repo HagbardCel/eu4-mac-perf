@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 
-from tools import candidate, process
+from tools import candidate, live_session, original_process, process
 from tools.evidence import EvidenceError, admit_output, sha256_bytes, sha256_file, verified_file
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +44,11 @@ CALL_FIELDS = {
     "_GfxUpdateVertexBuffer": {"count", "offset", "mode", "data"},
     "_GfxDrawIndexed": {"count", "base_vertex"},
     "_GfxPresent": set(),
+}
+UPLOAD_FIELDS = {
+    "engine": FIELDS["engine"],
+    "state": {"array_buffer", "attribute_enabled", "vertex_usage"},
+    "resources": {"vertices"},
 }
 
 
@@ -89,7 +94,7 @@ def worker(
     terminal = False
     with local, remote, ThreadPoolExecutor(max_workers=1) as pool:
         channel = remote.fileno()
-        command = [host, "--gl-shadow-control" if control else "--gl-shadow", channel, seed]
+        command = [host, "--gl-shadow-control" if control else "--gl-shadow", channel, seed or "-"]
         job = pool.submit(
             process.run, command, timeout=_remaining(deadline), handle_sigterm=False,
             pass_fds=(channel,), cancelled=stopped.is_set, on_spawn=remote.close,
@@ -157,18 +162,23 @@ def _retain_seed(seed: Path, destination: Path) -> dict[str, str]:
 def _observation(value: object) -> dict:
     if not isinstance(value, dict) or value.keys() != FIELDS.keys():
         raise EvidenceError("missing shadow observation regions")
-    for group, keys in FIELDS.items():
+    fields_by_group = (UPLOAD_FIELDS if isinstance(value["resources"], dict) and
+                       value["resources"].keys() == {"vertices"} else FIELDS)
+    for group, keys in fields_by_group.items():
         fields = value[group]
         if not isinstance(fields, dict) or fields.keys() != keys:
             raise EvidenceError(f"missing shadow observation fields in {group}")
         for name, item in fields.items():
             if group == "state" and name == "raster" and isinstance(item, dict) and item:
                 continue
+            if name == "attribute_enabled" and isinstance(item, list) and all(type(bit) is bool for bit in item):
+                continue
             if group == "state" and type(item) in (bool, int):
                 continue
             if group != "state" and isinstance(item, str):
                 try:
-                    if base64.b64decode(item, validate=True):
+                    if base64.b64decode(item, validate=True) or (
+                            fields_by_group is UPLOAD_FIELDS and name in ("shader", "attribute")):
                         continue
                 except ValueError:
                     pass
@@ -177,8 +187,10 @@ def _observation(value: object) -> dict:
 
 
 def _difference(reference: dict, actual: dict) -> dict | None:
-    for group, names in FIELDS.items():
-        for name in sorted(names):
+    for group, fields in reference.items():
+        if fields.keys() != actual[group].keys():
+            raise EvidenceError(f"unpaired shadow observation scope in {group}")
+        for name in sorted(fields):
             left, right = reference[group][name], actual[group][name]
             if group == "state":
                 if _encoded(left) != _encoded(right):
@@ -204,11 +216,11 @@ def _record(row: dict, sequence: int) -> tuple[dict, dict, dict | None, dict]:
             or type(call.get("sequence")) is not int or call["sequence"] != sequence):
         raise EvidenceError("invalid original call ordering")
     kind = call["call"]
-    keys = CALL_FIELDS.get(kind)
+    keys = {"upload"} if kind == "begin" and "upload" in call else CALL_FIELDS.get(kind)
     if keys is None or call.keys() != keys | {"sequence", "call"} or (kind == "begin") != (sequence == 0):
         raise EvidenceError("unsupported or malformed function input")
     boundary = row["boundary"]
-    if (not isinstance(boundary, dict) or boundary.keys() != {"thread", "owner", "presentation"}
+    if (not isinstance(boundary, dict) or not {"thread", "owner", "presentation"} <= boundary.keys()
             or type(boundary["thread"]) is not int or boundary["thread"] < 1
             or not isinstance(boundary["owner"], str) or not 1 <= len(boundary["owner"]) <= 128
             or type(boundary["presentation"]) is not int or boundary["presentation"] < 0):
@@ -222,7 +234,7 @@ def _record(row: dict, sequence: int) -> tuple[dict, dict, dict | None, dict]:
     return call, _observation(row["after"]), before, boundary
 
 
-def _run(rows, invoke, deadline: float, acknowledge=None) -> tuple[dict, list, dict | None]:
+def _run(rows, invoke, deadline: float, acknowledge=None, *, perturb_upload=False) -> tuple[dict, list, dict | None]:
     last = None
     prefix = []
     size = 0
@@ -247,7 +259,14 @@ def _run(rows, invoke, deadline: float, acknowledge=None) -> tuple[dict, list, d
             return {"status": "incomparable", "sequence": sequence,
                     "reason": "original entry state diverged from the preceding shadow boundary",
                     "difference": difference}, prefix, None
-        reply = invoke(call)
+        submitted = call
+        if perturb_upload and call["call"] == "_GfxUpdateVertexBuffer":
+            payload = bytearray(base64.b64decode(call["data"], validate=True))
+            if not payload:
+                raise EvidenceError("vertex upload negative control requires a nonempty payload")
+            payload[0] ^= 0x01
+            submitted = {**call, "data": base64.b64encode(payload).decode()}
+        reply = invoke(submitted)
         status = reply.get("status")
         if status in ("unsupported", "incomparable"):
             return {"status": status, "sequence": sequence,
@@ -271,19 +290,20 @@ def _provenance(host: Path) -> dict:
     return {"host_sha256": sha256_file(host), "source": candidate.source(str(ROOT))}
 
 
-def compare(seed: Path, rows, out: Path, *, host: Path = HOST, timeout: float = 30,
-            acknowledge=None) -> dict:
+def compare(seed: Path | None, rows, out: Path, *, host: Path = HOST, timeout: float = 30,
+            acknowledge=None, perturb_upload=False) -> dict:
     """Compare one live source stream, retaining the inputs through its first mismatch."""
     deadline = _deadline(timeout)
     out = admit_output(out)
     out.mkdir(parents=True, exist_ok=True)
     provenance = _provenance(host)
-    retained = out / "seed"
-    members = _retain_seed(seed, retained)
+    retained = out / "seed" if seed is not None else None
+    members = _retain_seed(seed, retained) if retained is not None else {}
     result = {}
     try:
         with worker(host, retained, deadline) as invoke:
-            result, prefix, actual = _run(rows, invoke, deadline, acknowledge)
+            result, prefix, actual = _run(rows, invoke, deadline, acknowledge,
+                                          perturb_upload=perturb_upload)
     except (EvidenceError, OSError, TimeoutError) as error:
         if result.get("status") == "mismatch":
             result = {**result, "worker_error": str(error)}
@@ -294,7 +314,7 @@ def compare(seed: Path, rows, out: Path, *, host: Path = HOST, timeout: float = 
     if result["status"] == "mismatch":
         case = {"format": SCHEMA, "provenance": provenance, "seed_members": members,
                 "calls": prefix, "mismatch": {k: v for k, v in result.items() if k != "worker_error"},
-                "shadow_observation": actual}
+                "shadow_observation": actual, "perturb_upload": perturb_upload}
         temporary = out / "case.pending"
         with temporary.open("xb") as file:
             file.write(_encoded(case))
@@ -306,7 +326,11 @@ def compare(seed: Path, rows, out: Path, *, host: Path = HOST, timeout: float = 
         message = {"status": "stop"}
         if "sequence" in result:
             message["sequence"] = result["sequence"]
-        acknowledge(message)
+        try:
+            acknowledge(message)
+        except (BrokenPipeError, ConnectionResetError):
+            # A settled source can close its channel at the acquisition deadline.
+            pass
     return result
 
 
@@ -325,11 +349,13 @@ def replay(case_path: Path, *, host: Path = HOST, timeout: float = 30) -> dict:
         raise EvidenceError("invalid retained shadow case")
     if case["provenance"].get("host_sha256") != sha256_file(host):
         raise EvidenceError("retained shadow worker digest differs")
-    seed = case_path.parent / "seed"
-    if {name: sha256_bytes(data) for name, data in _seed_files(seed)} != case.get("seed_members"):
+    seed = case_path.parent / "seed" if case.get("seed_members") else None
+    members = {name: sha256_bytes(data) for name, data in _seed_files(seed)} if seed else {}
+    if members != case.get("seed_members"):
         raise EvidenceError("retained shadow seed differs")
     with worker(host, seed, deadline) as invoke:
-        result, _, actual = _run(case["calls"], invoke, deadline)
+        result, _, actual = _run(case["calls"], invoke, deadline,
+                                 perturb_upload=case.get("perturb_upload") is True)
     if case["provenance"]["host_sha256"] != sha256_file(host):
         raise EvidenceError("shadow worker binary changed during replay")
     return {**result, "reproduced": (result == case["mismatch"] and
@@ -337,13 +363,15 @@ def replay(case_path: Path, *, host: Path = HOST, timeout: float = 30) -> dict:
                                     actual == case.get("shadow_observation"))}
 
 
-def _source(fd: int, deadline: float):
+def _source(fd: int, deadline: float, hashes=None):
     """Yield records lazily, so the first mismatch stops source admission."""
     pending = bytearray()
     while True:
         line, ending, rest = pending.partition(b"\n")
         if ending:
             pending = rest
+            if hashes is not None:
+                hashes.append(sha256_bytes(line))
             yield _json(line, MAX_ROW)
             continue
         if len(pending) >= MAX_ROW:
@@ -358,6 +386,96 @@ def _source(fd: int, deadline: float):
         pending.extend(chunk)
 
 
+def acquire_upload(operator: dict, presentation: int, out: Path, *,
+                   host: Path = HOST, perturb_upload=False) -> dict:
+    """Observe one reachable original upload inside the existing display lease."""
+    if type(presentation) is not int or not 1 <= presentation <= 100000:
+        raise EvidenceError("the presentation selector is outside the bounded range")
+    if (not isinstance(operator.get("continueSave"), dict) or
+            "--continuelastsave" not in original_process.launch_arguments(operator.get("gameArguments"))):
+        raise EvidenceError("the gameplay shadow acquisition requires a pinned save and --continuelastsave")
+    out = admit_output(out)
+    root = candidate.retained_root("dsh-shadow-", operator["workspace"])
+    raw = root / "acquisition"
+    (raw / "blobs").mkdir(parents=True)
+    executable, exe_sha = operator["files"]["exe"]
+    library, lib_sha = operator["files"]["library"]
+    request = {
+        "format": 1, "selection": {"shadow_after": presentation},
+        "executable": {"path": executable, "sha256": exe_sha},
+        "library": {"path": library, "sha256": lib_sha},
+    }
+    request_bytes = live_session.json_bytes(request)
+    (raw / "request.json").write_bytes(request_bytes)
+    session = {}
+    hashes = []
+    cancelled, restore_signal = live_session.watch_sigterm()
+    try:
+        with live_session.bounded(operator, root=root, cancelled=cancelled, state=session):
+            with live_session.settings(session, cancelled=cancelled, receipt_root=raw):
+                duration, deadline = live_session.budget(session["deadline"], session["limit"])
+                source, game = socket.socketpair()
+                with source, game, ThreadPoolExecutor(max_workers=1) as pool:
+                    def acknowledge(message):
+                        source.settimeout(_remaining(deadline))
+                        source.sendall(_encoded(message))
+
+                    job = pool.submit(
+                        compare, None, _source(source.fileno(), deadline, hashes), out, host=host,
+                        timeout=duration, acknowledge=acknowledge, perturb_upload=perturb_upload,
+                    )
+                    session["launch_state"] = "uncertain"
+                    try:
+                        receipt = original_process.run_capture(
+                            session["launch_request"], raw, executable=Path(executable),
+                            library=Path(library), duration=duration,
+                            lease_fds=session["lease_fds"], cancelled=cancelled, shadow_fd=game.fileno(),
+                        )
+                        session["launch_state"] = original_process.direct_launch_state(receipt)
+                    except original_process.PrelaunchRefusal:
+                        session["launch_state"] = "not_started"
+                        raise
+                    finally:
+                        game.close()
+                    result = job.result()
+    except (live_session.SessionError, original_process.LaunchError, TimeoutError, OSError) as error:
+        return {"status": "interrupted", "reason": str(error), "acquisition": str(raw),
+                "launch_state": session.get("launch_state"), "restored": session.get("restored", False)}
+    finally:
+        restore_signal()
+    operational = (receipt.get("ok") is True and session["restored"] is True and
+                   session["launch_state"] == "terminated")
+    if not operational:
+        return {"status": "interrupted", "acquisition": str(raw), "comparison": result,
+                "launch_state": session["launch_state"], "restored": session["restored"],
+                "reason": receipt.get("failure") or receipt.get("stopping_reason")}
+    source_bytes = _bounded_file(raw / "observation.json", MAX_ROW)
+    witness = _json(source_bytes, MAX_ROW)
+    if (witness.get("status") != "complete" or witness.get("pid") != receipt.get("pid")
+            or witness.get("request_sha256") != sha256_bytes(request_bytes)
+            or witness.get("shadow_rows_sha256") != hashes or len(hashes) != 2
+            or receipt.get("observation_sha256") != sha256_bytes(source_bytes)
+            or witness.get("shadow_boundary", {}).get("presentation") != presentation
+            or result["status"] not in ("compared", "mismatch")
+            or witness.get("shadow_ack") != ("stop" if result["status"] == "mismatch" else "continue")
+            or receipt.get("scenario", {}).get("save_sha256") != operator["continueSave"]["sha256"]):
+        return {"status": "incomparable", "acquisition": str(raw), "comparison": result,
+                "reason": "original invocation and launch receipts do not bind the compared stream"}
+    frames = [a for a in witness.get("artifacts", []) if a.get("path") == "shadow-anchor.bgra"]
+    if len(frames) != 1:
+        return {"status": "incomparable", "acquisition": str(raw), "comparison": result,
+                "reason": "no authentic frame at the gameplay anchor"}
+    frame = frames[0]
+    verified_file(raw, frame["path"], frame["bytes"], frame["sha256"])
+    authenticity = {"acquisition": str(raw), "request_sha256": sha256_bytes(request_bytes),
+                    "observation_sha256": sha256_bytes(source_bytes),
+                    "source_rows_sha256": hashes, "boundary": witness["shadow_boundary"],
+                    "scenario": receipt.get("scenario"), "anchor": frame, "restored": True}
+    with (out / "original-receipt.json").open("xb") as file:
+        file.write(_encoded(authenticity))
+    return {**result, **authenticity}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="action", required=True)
@@ -368,6 +486,12 @@ def main(argv: list[str] | None = None) -> int:
                       help="owned duplex channel for observations and lockstep acknowledgements")
     retained = subcommands.add_parser("replay", help="reproduce a retained mismatch case")
     retained.add_argument("--case", required=True, type=Path)
+    authentic = subcommands.add_parser("acquire-upload", help="observe a live original upload and shadow it")
+    authentic.add_argument("--operator", required=True, type=Path)
+    authentic.add_argument("--presentation", required=True, type=int)
+    authentic.add_argument("--out", required=True, type=Path)
+    authentic.add_argument("--perturb-upload", action="store_true", help="flip one candidate upload byte")
+    authentic.add_argument("--host", type=Path, default=HOST)
     for command in (live, retained):
         command.add_argument("--host", type=Path, default=HOST)
         command.add_argument("--timeout", type=float, default=30)
@@ -386,9 +510,13 @@ def main(argv: list[str] | None = None) -> int:
                     result = compare(args.seed, _source(source.fileno(), deadline),
                                      args.out, host=args.host, timeout=args.timeout,
                                      acknowledge=acknowledge)
-        else:
+        elif args.action == "replay":
             result = replay(args.case, host=args.host, timeout=args.timeout)
-    except (EvidenceError, OSError, TimeoutError, ValueError) as error:
+        else:
+            result = acquire_upload(_json(_bounded_file(args.operator, MAX_ROW), MAX_ROW),
+                                    args.presentation, args.out, host=args.host,
+                                    perturb_upload=args.perturb_upload)
+    except (EvidenceError, OSError, TimeoutError, ValueError, candidate.Refused) as error:
         result = {"status": "interrupted", "reason": str(error)}
     print(json.dumps(result, sort_keys=True))
     succeeded = (result.get("reproduced") if args.action == "replay"

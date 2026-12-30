@@ -47,3 +47,40 @@ Indirect call instructions in the body: 4. An indirect site is not a resolved ca
   `dsh-trace-ohl8zqri` (caller `0x14bfa60` sequence). Comparisons
   `.build/r9-update-vb-og`, `.build/r9-update-vb-om`, and
   `.build/r9-update-vb-gm` are all `exact`.
+
+## Same-run original/G shadow upload in Venice
+
+The [shadow capture and replay path](../../../plans/live-shadow-replay.md)
+observed `_GfxUpdateVertexBuffer` at entry `0x15ebd81`, caller `0x14f6bf7`,
+just after Cocoa presentation 901 (engine presentation 900). The retained
+image shows the paused Venice HUD on 11 November 1444 during the map
+transition. Acquisition `evidence:dsh-shadow-pkq2dtdc/acquisition` binds
+that image, the original call and its GPU readback to one verified
+background launch.
+
+The original call uploaded four vertices with mode zero, replacing the
+80-byte store. G initialized its own buffer from the original pre-state
+and ran the reconstructed entry. The compared scope included 513 bytes of
+declared engine regions (369-byte master, 52-byte shader header, 12-byte
+vertex header, and 80 bytes of attribute records), with declared
+identities normalized. It also included the buffer binding, attribute
+enables, buffer usage, and all 80 bytes of the GPU buffer.
+
+The intentional G-only payload mutation produced the first mismatch at
+sequence 1, byte zero of the vertex store (original `00`, shadow `01`).
+The original producer acknowledged stop after case retention. The launch
+owner reaped the game and verified settings and staged-save restoration.
+Offline replay of the retained prefix reproduced the same mismatch.
+Running the same captured original rows through unmodified G compared
+exactly in the declared upload scope. The pre-swap image identifies the
+scenario. It is not a frame-pixel comparison. This result is diagnostic
+and does not qualify G or establish parity for other uploads.
+
+A second authentic launch used the unmodified G entry after Cocoa
+presentation 3001 (engine presentation 3000). Acquisition
+`evidence:dsh-shadow-x8hqb6wo/acquisition` shows the paused Venice HUD and
+map imagery, and records the same entry and caller, one exact scoped upload,
+and the source's continue acknowledgement. The launch owner verified
+isolation, reaping, settings restoration, and staged-save removal. Each
+comparison uses its own original call and its own GPU pre-state, so the two
+independently rendered anchor images require no cross-launch alignment.
