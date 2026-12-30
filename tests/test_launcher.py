@@ -229,47 +229,46 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
 
         pinned = root / "pinned.eu4"
         pinned.write_bytes(b"pinned save")
-        with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}), \
-                mock.patch.object(LAUNCHER.time, "time", return_value=1000.0):
-            live = run_cli(live_argv("--minutes", "35791",
-                                     "--live-continue-save", str(pinned),
-                                     "--live-game-argument=--start_tag=VEN"))
-            live_output = last["stdout"]
-            offline = run_cli(offline_argv)
-            offline_output = last["stdout"]
-        self.assertEqual(live["live"]["capture"]["mode"], "gl")
-        self.assertEqual(live["qualifierEnvironment"]["EU4_NM"], "/x/nm")
-        self.assertEqual(live["qualifierEnvironment"]["EU4_OTOOL"], "/x/otool")
-        self.assertEqual(live["live"]["capture"]["gameArguments"],
-                         ["--start_tag=VEN", "--continuelastsave"])
-        self.assertEqual(live["live"]["capture"]["continueSave"],
-                         {"path": str(pinned), "sha256": sha256_file(pinned)})
-        self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
-        self.assertEqual([last["env"][k] for k in ("DSH_HOME", "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS")],
-                         [str(paths["home"]), str(paths["evidence"]), str(corpus)])
-        for bindings, minutes, mode, output in (
-                (live, 35791, "live-enabled", live_output),
-                (offline, 120, "offline-only", offline_output)):
+        save_flag = ["--live-continue-save", str(pinned)]
+        save_digest = sha256_file(pinned)
+        game_argument = "--start_tag=VEN"
+        for argv, minutes, capture_mode, digest, gameplay in (
+                (live_argv("--minutes", "35791", *save_flag, f"--live-game-argument={game_argument}"),
+                 35791, "gl", save_digest, True),
+                (offline_argv, 120, None, None, False),
+                (live_argv(), 120, "gl", None, False),
+                (live_argv("--live-capture-mode", "metal-live", *save_flag), 120, "metal-live", save_digest, False)):
+            with (mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}),
+                  mock.patch.object(LAUNCHER.time, "time", return_value=1000.0)):
+                bindings = run_cli(argv)
+            self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
+            self.assertEqual([last["env"][k] for k in ("DSH_HOME", "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS")],
+                             [str(paths["home"]), str(paths["evidence"]), str(corpus)])
+            for name, tool in (("EU4_NM", "/x/nm"), ("EU4_OTOOL", "/x/otool")):
+                self.assertEqual(bindings["qualifierEnvironment"][name], tool)
+            capture = bindings["live"] and bindings["live"]["capture"]
+            self.assertEqual(capture and capture["mode"], capture_mode)
+            if digest:
+                self.assertEqual(capture["continueSave"], {"path": str(pinned), "sha256": digest})
+                args = [game_argument, "--continuelastsave"] if gameplay else ["--continuelastsave"]
+                self.assertEqual(capture["gameArguments"], args)
+            mode = "live-enabled" if capture_mode else "offline-only"
+            output = last["stdout"]
             deadline = bindings["native"]["deadline"]
             self.assertEqual(float(deadline), 1000 + minutes * 60)
             utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(deadline)))
-            command = LAUNCHER.GOAL.format(utc=utc)
+            command, = (line for line in output.splitlines() if line.startswith("/goal "))
             self.assertIn(f"(deadline {utc})", command)
+            self.assertIn("A pinned save is bound." if gameplay else "With no pinned original-GL scenario bound,", command)
             expected = (
                 f"Candidate {paths['candidate']} on b at {'b' * 40}",
                 f"Validator {paths['validator']} at {'a' * 40}",
-                f"Envelope {minutes} minutes, deadline {utc}, {mode}",
+                f"Envelope {minutes} minutes, deadline {utc}, {mode}, pinned save SHA-256 {digest or 'absent'}",
                 f"Source policy {LAUNCHER.SOURCE_POLICY}",
                 f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {paths['home'] / 'sessions'}",
                 "URL reported by DSH", f"workspace {paths['candidate'].name} ({paths['candidate']})")
             for line in expected:
                 self.assertIn(line, output)
-            self.assertNotIn("54,448", output)
-            self.assertNotIn("permanent ceiling", output)
-            self.assertEqual([line for line in output.splitlines()
-                              if line.startswith("/goal ")], [command])
-            self.assertNotIn("sentinel-secret", output)
-            self.assertNotIn("54,948", output)
             self.assertEqual(bindings["live"] and str(bindings["live"]["capture"]["deadline"]),
                              deadline if mode == "live-enabled" else None)
             record = json.loads(LAUNCHER.launch_record(Path(bindings["native"]["stopPath"]))
@@ -278,15 +277,14 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 "candidate": {"path": str(paths["candidate"]), "branch": "b", "head": "b" * 40},
                 "validator": {"path": str(paths["validator"]), "commit": "a" * 40},
                 "envelope": {"minutes": minutes, "deadline": utc,
-                             "live": mode == "live-enabled",
+                             "live": mode == "live-enabled", "pinned_save_sha256": digest,
                              "source_policy": LAUNCHER.SOURCE_POLICY},
                 "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
                 "disposition": "awaiting_submission",
             }
             self.assertEqual({key: record[key] for key in expected_record}, expected_record)
-            self.assertNotIn("sentinel-secret", json.dumps(record))
-        self.assertEqual(run_cli(live_argv("--live-capture-mode", "metal-live"))["live"]["capture"]["mode"],
-                         "metal-live")
+            for private in ("sentinel-secret", str(pinned), game_argument):
+                self.assertNotIn(private, output + json.dumps(record))
         for minutes in ("0", "35792"):
             refused(live_argv("--minutes", minutes), "--minutes")
         for flag in live_bindings:

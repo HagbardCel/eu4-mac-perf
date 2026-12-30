@@ -166,7 +166,11 @@ settings, display, focus-guard and cleanup owners. `--live-game-argument <arg>` 
 bounded arguments to the pinned executable for both direct GL/Metal launches
 and LLDB function traces; use `--live-game-argument=--flag` for leading-dash
 values. Preflight the pinned scenario with two original GL
-launches before relying on it in an autonomous window.
+launches before relying on it in an autonomous window. Confirm both reach the
+same gameplay boundary and settle with restoration. Keep the two original
+receipts for reuse when the save, game, observer and selected boundary match.
+The launcher prints and records the bound save SHA-256 (or its absence), then
+prints a goal that uses gameplay only when pinned original GL is available.
 
 The launcher imports `tools.evidence.root()` directly, composes the profile
 overlay from the tracked `dsh/profile/cordis.patch.yml` plus the
@@ -202,14 +206,12 @@ the resolved candidate and validator, authorized minutes and UTC deadline,
 live-enabled or offline-only authority, the role-separated cumulative source
 policy (harness-development growth is accounted from the agreed baseline
 `bd719b90`; autonomous migration growth is a separate informational account),
-the evidence root, dedicated home and native
-`sessions/` directory, and the command below. It does not parse or repeat the URL reported
-by DSH. Open that URL, start a fresh session in the configured candidate
-workspace and submit once:
-
-```text
-/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope (deadline <UTC-deadline>). Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
-```
+the evidence root, dedicated home and native `sessions/` directory, the pinned
+save digest or its absence, and the scenario-aware `/goal` command with the
+deadline. Open the URL reported by DSH, start a fresh session in the configured
+candidate workspace, and submit the launcher’s printed command once. The
+launcher selects gameplay when a pinned save and original GL are bound, with
+retained replay as the fallback. Other bindings start with retained replay.
 
 The operator sets the envelope; the agent chooses investigations and continues
 across individual successes, failed experiments, guards, reconstructions,
@@ -268,6 +270,7 @@ python3.14 dsh/run.py \
     --live-isolate-lib <approved-isolation.dylib> \
     --live-window-probe <approved-window-probe> \
     --live-capture-lib <pinned-original-gl-observer.dylib> \
+    --live-continue-save <operator-pinned-save.eu4> \
     --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
     --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
     --live-timeout 120
@@ -425,7 +428,9 @@ records the handoff, scoped observations and remaining discrepancies.
 Use the smallest request that answers the question. Follow a known trace
 reference directly. To discover evidence, start with a small page and advance
 only as needed. `evidence:<path>` resolves under `$EU4_EVIDENCE_ROOT/research/`.
-Use a fresh candidate-relative output directory for each retained result.
+Omit `out` for replay and translation to get a fresh directory under `.build`.
+The result names the candidate-relative directory as `out`. Replay keeps long
+observation streams in that directory and returns their path and a short preview.
 
 For `eu4_trace`, send register and memory selectors as arrays. A normal
 selector captures both phases. Use `@exit` for newly returned objects.

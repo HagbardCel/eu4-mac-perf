@@ -263,12 +263,12 @@ export const DEFINITIONS = [
   {
     name: 'eu4_replay',
     description: 'Replay one retained workload through the development host (backend gl|metal; input candidate-relative '
-      + 'or evidence:<path>; fresh out; optional program, observations). Development, not qualification; mismatches are scientific.',
+      + 'or evidence:<path>; optional fresh out, program, observations). Returns the output directory.',
     parameters: {
       backend: { type: 'string', enum: ['gl', 'metal'], required: true },
       input: { type: 'string', required: true,
         description: 'Candidate-relative or evidence:<path> workload directory (not workload.json).' },
-      out: { type: 'string', required: true },
+      out: { type: 'string', description: 'Fresh candidate-relative directory. Defaults to a unique path under .build.' },
       program: { type: 'string', description: 'Derived Metal program.json file (e.g. .build/translated/program.json).' },
       observations: { type: 'array', items: { type: 'string' },
         description: 'Ordered operation:target, operation:texture:index:level or operation:destination observations (for multi-draw GL replay, pass e.g. ["<last-op>:0"] to avoid per-draw dumps).' },
@@ -280,7 +280,7 @@ export const DEFINITIONS = [
       const argv = [
         '--backend', present(args.backend, 'backend'),
         '--input', source(args.input, 'input', config, 'directory'),
-        '--out', candidate(args.out, 'out', config),
+        '--out', candidate(args.out ?? freshOutput('.build'), 'out', config),
         ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
       ]
       for (const observation of args.observations ?? [])
@@ -572,15 +572,15 @@ export const DEFINITIONS = [
   },
   {
     name: 'eu4_translate',
-    description: 'Translate a retained workload GLSL program set (input candidate-relative or evidence:<path>; fresh '
-      + 'out) into derived Metal artifacts; refusal names the unsupported construct, unavailable means glslangValidator or spirv-cross is missing.',
+    description: 'Translate a retained workload GLSL program set into derived Metal artifacts. Returns the output directory.',
     parameters: {
-      input: { type: 'string', required: true }, out: { type: 'string', required: true },
+      input: { type: 'string', required: true, description: 'Candidate-relative or evidence:<path> workload directory.' },
+      out: { type: 'string', description: 'Fresh candidate-relative directory. Defaults to a unique path under .build.' },
     },
     module: 'tools.shader_translate',
     argv: (args, config) => [
       '--input', source(args.input, 'input', config, 'directory'),
-      '--out', candidate(args.out, 'out', config),
+      '--out', candidate(args.out ?? freshOutput('.build'), 'out', config),
     ],
   },
   {
@@ -594,7 +594,7 @@ export const DEFINITIONS = [
     privileged: true,
     argv: async (args, config) => {
       let out
-      try { out = freshOutput(config) } catch (error) {
+      try { out = freshOutput(join(config.evidenceRoot, 'qualification'), true) } catch (error) {
         throw new ToolError(`qualification output root is unavailable: ${describeError(error)}`, true)
       }
       const commit = await config.session.qualificationTarget()
@@ -605,9 +605,8 @@ export const DEFINITIONS = [
   },
 ]
 
-function freshOutput(config) {
-  const base = join(config.evidenceRoot, 'qualification')
-  mkdirSync(base, { recursive: true })
+function freshOutput(base, create = false) {
+  if (create) mkdirSync(base, { recursive: true })
   return join(base, `dsh-${Date.now()}-${randomBytes(4).toString('hex')}`)
 }
 
@@ -921,5 +920,7 @@ async function invoke(ctx, config, definition, args, exec) {
   if (science && definition.live && result.value.mode === 'metal-live')
     return { ...result.value, investigation: current?.id ?? null,
       ...(exploration ? { experimental_question: exploration } : {}) }
+  if (definition.name === 'eu4_replay' || definition.name === 'eu4_translate')
+    return { ...result.value, out: relative(config.roots.candidate, argv[argv.indexOf('--out') + 1]) }
   return result.value
 }
