@@ -1753,7 +1753,7 @@ static void capture_base_vertex(GLenum mode, GLsizei count, GLenum type,
                     .index_offset = (uint32_t)offset, .base_vertex = base, .instance_count = 1};
     capture_submission(CAP_DRAW, &draw, 0, nullptr, __builtin_return_address(0), @"glDrawElementsBaseVertex",
         [&] { g_base_vertex.load()(mode, count, type, indices, base); },
-        offset > UINT32_MAX || base != 0 ? @"base_vertex_or_offset_unsupported" : nil);
+        offset > UINT32_MAX ? @"index_offset_unsupported" : nil);
 }
 
 static void capture_instanced(GLenum mode, GLsizei count, GLenum type,
