@@ -166,8 +166,8 @@ class WorkloadContractTests(unittest.TestCase):
                 lambda d: d["attributes"][0].update(integer=True, gl_type=5124), UNSUPPORTED, "integer"),
             "integer attribute with a float type": (
                 lambda d: d["attributes"][0].update(integer=True), INVALID, "non-integer type"),
-            "indexed draw with an unobserved base vertex": (
-                lambda d: indexed(d, base_vertex=1), UNSUPPORTED, "base vertex"),
+            "indexed draw with negative effective vertices": (
+                lambda d: indexed(d, base_vertex=-65536), INVALID, "out-of-domain"),
             "instanced draw": (lambda d: d["draw"].update(instance_count=2), UNSUPPORTED, "instanced"),
             "unrepresented texture format": (
                 lambda d: texture(d, 0x8229, False, 2, 2, 8), UNSUPPORTED, "not represented"),

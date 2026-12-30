@@ -80,6 +80,27 @@ and `tests.test_trace` methods), `node --test dsh/plugin/tests/`, and
 before the autonomous window.
 
 
+### Base-vertex capture and immediate-line review corrections (2026-12-30, approved)
+
+Operator approval for the stacked PR #391 and PR #392 scope: preserve base
+vertices in original OpenGL capture/replay, capture/replay legacy immediate
+lines, and address their review corrections — propagate immediate-line
+observation execution failures as failed transactions, reject immediate-line
+buffer aliasing, add fail-closed `glVertexAttrib*` interposition, explicitly
+initialize and harden line observation, reset line raster state in shared GL
+replay, and expand the regression controls. The operator approves exceeding
+the 73,672 harness ceiling for this scope, with a working ceiling of **74,176
+harness LOC**. Against the `b9e1781d` baseline, the stacked diff measures
+**+538 additions, −34 removals, net +504 harness LOC** (**+422/−26, net +396
+enabling**; tests **+116/−8, net +108**, including PR #391's +5 and PR #392's
++103). The final working census is **74,176 harness LOC**, **14,282 migration
+LOC** (informational) and **88,458 total LOC**. Temporary overlap is zero.
+Enabling growth exceeds 200 net LOC because the capture and admission contract
+must retain exact observed state and fail closed; the reviewed alternatives
+would weaken protected boundaries. Verification: both Release architectures
+build; focused `tests.test_capture` 57/57; full Python suite 393 tests passed
+(18 skipped); `git diff --check`.
+
 ### Window 18 harness remediation & PR #387–#388 review fixes (stacked on PR #387)
 
 Addresses the Window 18 remediation and PR #387–#388 review corrections against

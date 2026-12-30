@@ -286,11 +286,6 @@ static Eu4Status check_draw_operation(const Eu4Workload *workload,
                            "operation %zu draw mode %u is not reconstructed", ordinal,
                            geometry->mode);
     }
-    if (geometry->indexed && geometry->base_vertex != 0) {
-        return unsupported(reason, reason_size,
-                           "operation %zu uses a nonzero base vertex that the "
-                           "trusted observer does not establish", ordinal);
-    }
     for (size_t i = 0; i < draw->attribute_count; i++) {
         const Eu4Attribute *item = &draw->attributes[i];
         if (item->integer) {
@@ -1435,6 +1430,11 @@ static Eu4Status bind_draw(Eu4GlResources *resources,
 static Eu4Status submit_draw(const Eu4Draw *draw, char *reason, size_t reason_size) {
     if (!draw->indexed) {
         glDrawArrays((GLenum)draw->mode, draw->first, (GLsizei)draw->count);
+    } else if (draw->base_vertex != 0) {
+        glDrawElementsBaseVertex((GLenum)draw->mode, (GLsizei)draw->count,
+                                 (GLenum)draw->index_type,
+                                 (const void *)(uintptr_t)draw->index_offset,
+                                 (GLint)draw->base_vertex);
     } else {
         glDrawElements((GLenum)draw->mode, (GLsizei)draw->count,
                        (GLenum)draw->index_type,

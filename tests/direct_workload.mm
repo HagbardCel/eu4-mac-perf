@@ -371,22 +371,25 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         void *framework = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY);
         auto update = framework ? reinterpret_cast<decltype(&glBufferSubData)>(
             dlsym(framework, "glBufferSubDataARB")) : nullptr;
-        if (!update) {
-            fprintf(stderr, "cannot resolve the original buffer update route\n");
+        auto draw_base = framework ? reinterpret_cast<decltype(&glDrawElementsBaseVertex)>(
+            dlsym(framework, "glDrawElementsBaseVertex")) : nullptr;
+        if (!update || !draw_base) {
+            fprintf(stderr, "cannot resolve the original buffer update or base-vertex draw\n");
             return 4;
         }
         const float black[3] = {};
         for (size_t i = 0; i < 6; i++)
             update(GL_ARRAY_BUFFER, (i * 5 + 2) * sizeof(float), sizeof(black), black);
-        dlclose(framework);
         GLuint index = 0;
-        const GLushort indices[] = {0, 1, 2};
+        const GLushort indices[] = {0xffff, 3, 4, 5};
         glGenBuffers(1, &index);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
         establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
         snapshot_state(before);
-        glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, nullptr);
+        draw_base(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT,
+                  reinterpret_cast<const void *>(sizeof(GLushort)), -3);
+        dlclose(framework);
         check("indexed");
         glDeleteBuffers(1, &index);
         establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
