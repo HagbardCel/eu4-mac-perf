@@ -1968,6 +1968,18 @@ static void *capture_lookup(void *handle, const char *name) {
     EU4_REFUSE_IMMEDIATE_PAIR(prefix##i), EU4_REFUSE_IMMEDIATE_PAIR(prefix##s), \
     EU4_REFUSE_IMMEDIATE_PAIR(prefix##ub), EU4_REFUSE_IMMEDIATE_PAIR(prefix##ui), \
     EU4_REFUSE_IMMEDIATE_PAIR(prefix##us)
+#define EU4_REFUSE_IMMEDIATE_ATTRIB123(prefix) \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##d), EU4_REFUSE_IMMEDIATE_PAIR(prefix##f), \
+    EU4_REFUSE_IMMEDIATE_PAIR(prefix##s)
+#define EU4_REFUSE_IMMEDIATE_ATTRIB4() \
+    EU4_REFUSE_IMMEDIATE_PAIR(glVertexAttrib4d), EU4_REFUSE_IMMEDIATE_PAIR(glVertexAttrib4f), \
+    EU4_REFUSE_IMMEDIATE_PAIR(glVertexAttrib4s), EU4_REFUSE_IMMEDIATE(glVertexAttrib4iv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4bv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4ubv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4uiv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4usv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nbv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Niv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nsv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nub), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nubv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nuiv), \
+    EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nusv)
 
 __attribute__((used)) static const struct {
     const void *replacement;
@@ -1980,6 +1992,10 @@ __attribute__((used)) static const struct {
     {(const void *)capture_vertex2f, (const void *)glVertex2f},
     {(const void *)capture_color4f, (const void *)glColor4f},
     {(const void *)capture_end, (const void *)glEnd},
+    EU4_REFUSE_IMMEDIATE_ATTRIB123(glVertexAttrib1),
+    EU4_REFUSE_IMMEDIATE_ATTRIB123(glVertexAttrib2),
+    EU4_REFUSE_IMMEDIATE_ATTRIB123(glVertexAttrib3),
+    EU4_REFUSE_IMMEDIATE_ATTRIB4(),
     EU4_REFUSE_IMMEDIATE(glVertex2fv), EU4_REFUSE_IMMEDIATE_PAIR(glVertex2d),
     EU4_REFUSE_IMMEDIATE_PAIR(glVertex2i), EU4_REFUSE_IMMEDIATE_PAIR(glVertex2s),
     EU4_REFUSE_IMMEDIATE_VERTEX(glVertex3), EU4_REFUSE_IMMEDIATE_VERTEX(glVertex4),
@@ -2013,6 +2029,8 @@ __attribute__((used)) static const struct {
     {(const void *)capture_delete_rbs<glDeleteRenderbuffersEXT, nullptr>, (const void *)glDeleteRenderbuffersEXT},
 };
 
+#undef EU4_REFUSE_IMMEDIATE_ATTRIB4
+#undef EU4_REFUSE_IMMEDIATE_ATTRIB123
 #undef EU4_REFUSE_IMMEDIATE_COLOR
 #undef EU4_REFUSE_IMMEDIATE_VERTEX
 #undef EU4_REFUSE_IMMEDIATE_PAIR

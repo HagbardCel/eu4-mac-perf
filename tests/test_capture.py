@@ -536,7 +536,10 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("immediate-line data", " ".join(all_problems(capture.verify(directory))))
 
         for mode, reason in (("lines-wide", "unsupported_immediate_line_state"),
-                             ("lines-mixed", "unsupported_immediate_line_vertices")):
+                             ("lines-mixed", "unsupported_immediate_line_vertices"),
+                             ("lines-odd", "unsupported_immediate_line_vertices"),
+                             ("lines-color", "unsupported_immediate_line_vertices"),
+                             ("lines-attrib", "unsupported_immediate_line_vertices")):
             with self.subTest(mode=mode):
                 refused = acquire(mode)
                 summary = capture.verify(refused)

@@ -571,11 +571,18 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
             glBegin(GL_LINES);
             glColor4f(1, 0, 0, 1);
             glVertex2f(0, 1.5f);
-            glColor4f(0, 0, 1, 1);
+            glColor4f(std::strcmp(probe_mode, "lines-color") == 0 ? 2.0f : 0,
+                      0, 1, 1);
             glVertex2f(4, 1.5f);
             if (std::strcmp(probe_mode, "lines-mixed") == 0) {
                 glVertex3f(0, 2.5f, 0);
                 glVertex3f(4, 2.5f, 0);
+            }
+            if (std::strcmp(probe_mode, "lines-odd") == 0) {
+                glVertex2f(2, 2.5f);
+            }
+            if (std::strcmp(probe_mode, "lines-attrib") == 0) {
+                glVertexAttrib4f(0, 4, 2.5f, 0, 1);
             }
             glEnd();
         }

@@ -1545,11 +1545,28 @@ Eu4Status eu4_gl_observe_line_begin(Eu4GlObservation *observation,
                                     char *reason, size_t size) {
     Eu4Status status = begin_phase(observation, 0, reason, size);
     if (status != EU4_OK) return status;
+    Eu4Workload *workload = &observation->state[0];
+    Eu4Target *target = &observation->target[0];
+    Eu4Program *program = &observation->program[0];
+    Eu4Operation *operation = &observation->operation[0];
+    memset(workload, 0, sizeof(*workload));
+    memset(target, 0, sizeof(*target));
+    memset(program, 0, sizeof(*program));
+    memset(operation, 0, sizeof(*operation));
+    operation->kind = EU4_OP_DRAW;
     float width = 0.0f, model_view[16];
     glGetFloatv(GL_LINE_WIDTH, &width);
     glGetFloatv(GL_MODELVIEW_MATRIX, model_view);
     const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    if (width != 1.0f || memcmp(model_view, identity, sizeof(identity)) != 0 ||
+    bool identity_model_view = true;
+    for (size_t i = 0; i < 16; i++) {
+        if (!(model_view[i] == identity[i])) {
+            identity_model_view = false;
+            break;
+        }
+    }
+    if (width != 1.0f || !identity_model_view ||
+        query_int(GL_RENDER_MODE) != GL_RENDER ||
         query_int(GL_CURRENT_PROGRAM) != 0 || query_int(GL_SHADE_MODEL) != GL_SMOOTH ||
         query_int(GL_LIST_INDEX) != 0 ||
         query_enabled(GL_LINE_SMOOTH) || query_enabled(GL_LINE_STIPPLE) ||
@@ -1562,13 +1579,12 @@ Eu4Status eu4_gl_observe_line_begin(Eu4GlObservation *observation,
     status = admit_capture_raster(reason, size);
     if (status == EU4_OK) status = admit_readback(observation, reason, size);
     if (status == EU4_OK) status = collect_continuity(observation, 0, reason, size);
-    if (status == EU4_OK) status = fill_target(observation, &observation->target[0], 0, reason, size);
+    if (status == EU4_OK) status = fill_target(observation, target, 0, reason, size);
     if (status != EU4_OK) return finish_phase(status, observation, 0, reason, size);
 
-    Eu4DrawOperation *draw = &observation->operation[0].value.draw;
+    Eu4DrawOperation *draw = &operation->value.draw;
     status = collect_raster_state(&draw->state, reason, size);
     if (status != EU4_OK) return finish_phase(status, observation, 0, reason, size);
-    Eu4Workload *workload = &observation->state[0];
     float *projection = take(observation, 16 * sizeof(float));
     draw->attributes = take(observation, 2 * sizeof(Eu4Attribute));
     draw->uniforms = take(observation, sizeof(Eu4Uniform));
@@ -1594,13 +1610,12 @@ Eu4Status eu4_gl_observe_line_begin(Eu4GlObservation *observation,
         .rows = 4, .columns = 1, .elements = 4,
         .data = {(const uint8_t *)projection, 16 * sizeof(float)}};
     draw->uniform_count = 1;
-    Eu4Program *program = &observation->program[0];
     program->vertex = (Eu4Bytes){(const uint8_t *)line_vertex, sizeof(line_vertex) - 1};
     program->fragment = (Eu4Bytes){(const uint8_t *)line_fragment, sizeof(line_fragment) - 1};
     eu4_workload_set_shader_identities(program);
-    workload->targets = &observation->target[0];
+    workload->targets = target;
     workload->programs = program;
-    workload->operations = &observation->operation[0];
+    workload->operations = operation;
     workload->target_count = workload->program_count = workload->operation_count =
         workload->buffer_count = 1;
     observation->immediate_lines = true;

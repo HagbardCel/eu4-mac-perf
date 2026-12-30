@@ -1112,6 +1112,9 @@ static void apply_clear_state(const Eu4State *state) {
 
 static void apply_state(const Eu4State *state) {
     apply_clear_state(state);
+    glLineWidth(1.0f);
+    glDisable(GL_LINE_SMOOTH);
+    glDisable(GL_LINE_STIPPLE);
     if (state->blend) {
         glEnable(GL_BLEND);
         glBlendFuncSeparate((GLenum)state->blend_src_rgb, (GLenum)state->blend_dst_rgb,
