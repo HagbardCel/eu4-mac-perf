@@ -163,6 +163,9 @@ typedef struct {
     size_t image_bytes[2];
 } Eu4GlObservation;
 
+/* Collect the shared raster witness without projecting a draw or reading pixels. */
+Eu4Status eu4_gl_observe_raster_state(Eu4State *state, char *reason, size_t reason_size);
+
 /* Observe the complete effective input state before the consumer submits
  * `draw`. Returns EU4_UNSUPPORTED for GL state outside the observation scope,
  * EU4_INVALID_INPUT for a malformed argument, and EU4_EXECUTION_ERROR for a

@@ -118,7 +118,8 @@ target_link_options(eu4-metal-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
 
 add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
-  renderer/live/eu4_gl_live.cpp)
+  validation/function_shadow.mm renderer/live/eu4_gl_live.cpp
+  renderer/adapter_gl.mm renderer/gl/backend.c tools/capture/gl_observation.c)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
 target_compile_options(eu4-live-host PRIVATE -fvisibility=hidden)
 target_link_options(eu4-live-host PRIVATE

@@ -101,6 +101,29 @@ would weaken protected boundaries. Verification: both Release architectures
 build; focused `tests.test_capture` 57/57; full Python suite 393 tests passed
 (18 skipped); `git diff --check`.
 
+### Native GL shadow replay pilot (2026-12-30, approved)
+
+The operator approved up to 2,600 additional harness lines for the first
+live O/G shadow replay PR, bringing the working ceiling to **76,774** from
+the **74,174** harness lines at `f8a2dc54`. The
+[scope and reuse record](plans/live-shadow-replay.md#source-budget-and-approval)
+describes the estimate, evidence requirements and continuing owners.
+
+The PR uses **+983 additions, −6 removals, net +977 harness LOC**
+(**+805/−6, net +799 enabling**, **+178 tests**). Working census is
+**75,151 harness**, **14,282 migration**, **89,433 total**. Temporary overlap
+and migration delta are zero. The native diagnostic uses the existing
+workload loader, GL adapter and raster observer, G entry implementations,
+live host and subprocess owner. The new code supplies a persistent function
+worker, a bounded source handshake and prefix comparison, and retained-case
+replay. Existing tools keep their continuing standalone roles.
+
+The implemented pilot uses a native offscreen control. Connecting an
+admitted authentic engine-entry and GPU observation producer to the source
+channel and validating a Venice gameplay prefix remain separate verification
+milestones within the shadow-replay work. The native fixture confers no
+authentic-runtime or independent qualification credit.
+
 ### Window 18 harness remediation & PR #387–#388 review fixes (stacked on PR #387)
 
 Addresses the Window 18 remediation and PR #387–#388 review corrections against

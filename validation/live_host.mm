@@ -4167,7 +4167,19 @@ static int run_simple_resolve_fixture(const char *out_dir) {
 
 }  // namespace
 
-int main() {
+int eu4_function_shadow(int channel, const char *seed, bool reference);
+
+int main(int argc, char **argv) {
+    if (argc == 4 &&
+        (std::strcmp(argv[1], "--gl-shadow") == 0 ||
+         std::strcmp(argv[1], "--gl-shadow-control") == 0)) {
+        char *end = nullptr;
+        const long channel = std::strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || channel < 3 || channel > INT_MAX)
+            return 2;
+        return eu4_function_shadow(static_cast<int>(channel), argv[3],
+                                   std::strcmp(argv[1], "--gl-shadow-control") == 0);
+    }
     eu4_live_test_set_stop_terminate(unexpected_stop);
     if (const char *fixture = std::getenv("EU4_TEST_GL_FIXTURE");
         fixture && fixture[0]) {

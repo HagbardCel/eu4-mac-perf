@@ -774,7 +774,7 @@ static Eu4Status admit_capture_raster(char *reason, size_t reason_size) {
     return EU4_OK;
 }
 
-static Eu4Status collect_raster_state(Eu4State *state, char *reason,
+Eu4Status eu4_gl_observe_raster_state(Eu4State *state, char *reason,
                                       size_t reason_size) {
     state->blend = query_enabled(GL_BLEND);
     state->blend_src_rgb = (uint32_t)query_int(GL_BLEND_SRC_RGB);
@@ -1583,7 +1583,7 @@ Eu4Status eu4_gl_observe_line_begin(Eu4GlObservation *observation,
     if (status != EU4_OK) return finish_phase(status, observation, 0, reason, size);
 
     Eu4DrawOperation *draw = &operation->value.draw;
-    status = collect_raster_state(&draw->state, reason, size);
+    status = eu4_gl_observe_raster_state(&draw->state, reason, size);
     if (status != EU4_OK) return finish_phase(status, observation, 0, reason, size);
     float *projection = take(observation, 16 * sizeof(float));
     draw->attributes = take(observation, 2 * sizeof(Eu4Attribute));
@@ -1690,7 +1690,7 @@ static Eu4Status observe_state(Eu4GlObservation *observation, int phase,
         status = fill_target(observation, target, phase, reason, reason_size);
     }
     if (status == EU4_OK) {
-        status = collect_raster_state(&draw->state, reason, reason_size);
+        status = eu4_gl_observe_raster_state(&draw->state, reason, reason_size);
     }
     if (status == EU4_OK && observation->scope == EU4_GL_SCOPE_CAPTURE)
         status = admit_capture_raster(reason, reason_size);
@@ -1770,7 +1770,7 @@ Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
         glGetFloatv(GL_COLOR_CLEAR_VALUE, clear->color);
         glGetDoublev(GL_DEPTH_CLEAR_VALUE, &clear->depth);
         glGetIntegerv(GL_STENCIL_CLEAR_VALUE, &clear->stencil);
-        status = collect_raster_state(&clear->state, reason, reason_size);
+        status = eu4_gl_observe_raster_state(&clear->state, reason, reason_size);
         if (status == EU4_OK &&
             (mask == 0 || (mask & ~(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH |
                                     EU4_CLEAR_STENCIL)) != 0)) {
