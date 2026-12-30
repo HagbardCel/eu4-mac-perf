@@ -67,6 +67,8 @@ Exercise cumulative G (`eu4_capture` `mode:"gl-live"`, `site:"all"`) after batch
 
 Consecutive sessions may focus on G; carry open M obligations in dossiers. Advance, settle and defer only when scientific conditions hold. Exploratory M needs a concrete question unsuited to normal order: record why, mark experimental, return to missing G work. Frontier reach never proves correctness.
 
+An intended [live-shadow to replay loop](docs/architecture.md#intended-live-shadow-to-replay-loop) would start from renderer-detected live discrepancies and gate fixes against a replay scenario. It is not yet available and does not replace the procedures above.
+
 ## Keep the evidence and implementation faithful
 
 - Use `eu4_*` tools. Bind executable, entry RVA, frame, module and normalized export; preserve signatures/qualifiers and reject overload/namespace mismatches.

@@ -599,6 +599,41 @@ approved clean validator checkout with a fresh trusted output directory; the
 candidate's workspace-write confinement never governs that fixed invocation.
 Model-supplied filesystem paths are always relative to the bound candidate.
 
+### Intended live-shadow to replay loop
+
+**Status:** target design, not yet implemented or available as an operating mode.
+It does not replace the current O → G → M procedure, evidence rules or
+qualification.
+
+The intended loop is:
+
+1. **Detect live.** Run the live shadow renderer, comparing the candidate with
+   its applicable authority while authentic execution continues, and stop at
+   the first recognized discrepancy. For G, recognition covers a difference in
+   the compared memory state or in a frame's pixels. For M, recognition is a
+   difference in a frame's pixels; memory state is not a live trigger.
+2. **Construct the scenario.** The renderer constructs a replay scenario around
+   the detected issue, capturing the inputs, state, ordering and expected
+   observation needed to reproduce it under that authority. The scenario must
+   reproduce the discrepancy before handoff. Its expected observation comes
+   from the corresponding applicable O or G observation, never from candidate
+   output.
+3. **Fix and gate.** The agent investigates and fixes the cause, then tests
+   against the replay scenario. A failed or inconclusive scenario continues the
+   fixing effort. A pass requires exact agreement under existing applicability
+   and evidencing rules; changing the expected observation to obtain agreement
+   is not a pass.
+4. **Run live again.** After a pass, invoke the live shadow renderer again.
+   Re-detecting the issue returns to fixing; a pass neither qualifies the
+   renderer nor shows that other discrepancies are absent.
+
+The renderer owns detection and scenario construction; the agent does not
+compose the gate around its own fix. The loop uses the existing authority
+hierarchy, shared live and replay rendering implementation, and evidence rules,
+with no separate rendering path and no production GL dependence for M. It does
+not specify detector plumbing, the scope of compared memory, or a capture
+format.
+
 ## Qualification
 
 Independent qualification runs from an approved, clean validator revision in a
