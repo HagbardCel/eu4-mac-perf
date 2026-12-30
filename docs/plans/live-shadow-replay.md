@@ -155,21 +155,35 @@ contract.
 
 ### Upload-to-draw extension
 
-Extend the existing observation and replay owners to trace the first draw
-reading an observed upload. Track the native buffer allocation and its writes
-on the selected context, then bind the corresponding canonical resource to
-G's live upload buffer. Reuse the canonical workload for the target's ordered
-initialization and draw state. Compare resolved color before the draw to
-establish correspondence, then compare the draw's result byte for byte.
-Retain the workload and both original observations through a stop. A cold
-replay uses the same worker and can repeat a skipped-draw control. A resolved
-image cannot stand in for the contents of a multisample attachment.
+Pass `--consumer` to `acquire-upload` to follow the observed upload to the
+first draw that reads it within the selected presentation interval. The
+observer uses the same native allocation and checks its post-upload bytes
+against the draw's enabled attribute source or index binding. It refuses a
+tracked write, reallocation or delete between the upload and consumer.
+The canonical operation carries the draw's other resources and state. G
+borrows the actual buffer created and populated by its upload entry.
+The workload defines the ordered initialization and contents of the
+multisample target. For a drawable G uses an offscreen attachment with
+the recorded extent and sample count.
+
+The original waits after the draw while the native worker runs the prefix
+and reads resolved color before and after the consumer. The comparison
+checks each observation byte for byte, reports the earliest differing
+boundary, and separately counts discrepancies within the pixels changed
+by either draw. The process owner settles a parked original after the
+supervisor retains the case and sends stop. The case retains the source
+rows, workload and blobs, the two original readbacks, and the G
+observation digests. The sibling `draw-observed/` directory holds G's
+readbacks for inspection. Cold replay uses the same G worker with a new
+context. Use `--skip-draw` with `--consumer` for the omission control.
 
 The verified 80-byte Venice upload leads to `glDrawArrays`. The draw contract
 uses the native buffer dependency and the canonical draw description, covering
 both indexed and array draws. A frame capture alone loses the live G buffer.
 A second debugger or standalone render runner would duplicate existing process
-and replay ownership. The extension adds no backend or dependencies. The
-estimate is +1,400–2,150 harness LOC including tests, with no anticipated
-migration LOC changes or retired interfaces. Verify the focused native and
-capture suites and exercise unmodified and skipped-draw Venice acquisitions.
+and replay ownership. The extension reuses the GL backend and the existing
+dependencies. The pre-change estimate was +1,400–2,150 harness LOC including
+tests. The [source census](../budget.md#native-gl-shadow-replay-pilot-2026-12-30-approved)
+records the measured change, and the
+[Venice evidence](../knowledge/gfx/buffers/_GfxUpdateVertexBuffer.md#same-run-upload-consumer-and-target-in-venice)
+records the unmodified and skipped-draw acquisitions.

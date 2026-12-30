@@ -133,6 +133,18 @@ records the live agreement and the stop-and-replay negative control. The
 result covers the admitted upload effect and engine regions. The wider G
 scope and independent qualification remain separate.
 
+The upload-to-draw extension adds **+549/−47, net +502 harness LOC**
+(**+467/−35, net +432 enabling**, **+82/−12, net +70 tests**).
+The PR now uses **2,080 net harness LOC**. The working census is **76,254
+harness**, **14,282 migration**, and **90,536 total**, leaving 2,020 harness
+LOC under the approved ceiling. Temporary overlap and migration delta are
+zero. The extension reuses the resource-lifecycle observer, canonical
+workload and GL backend. New code binds the same buffer generation at both
+boundaries, borrows G's live buffer for the draw, and retains and verifies
+the target observations and replay inputs. The
+[Venice consumer evidence](knowledge/gfx/buffers/_GfxUpdateVertexBuffer.md#same-run-upload-consumer-and-target-in-venice)
+records the checks that exercised these paths.
+
 ### Window 18 harness remediation & PR #387–#388 review fixes (stacked on PR #387)
 
 Addresses the Window 18 remediation and PR #387–#388 review corrections against

@@ -84,3 +84,39 @@ and the source's continue acknowledgement. The launch owner verified
 isolation, reaping, settings restoration, and staged-save removal. Each
 comparison uses its own original call and its own GPU pre-state, so the two
 independently rendered anchor images require no cross-launch alignment.
+
+## Same-run upload consumer and target in Venice
+
+The observer at `2163a301` followed the original 80-byte replacement
+upload after Cocoa presentation 901 to a four-vertex triangle strip.
+`CSpriteType::RenderInternal` issues `_GfxDraw`, and the observed GL
+consumer is `glDrawArrays`. The upload and draw rows identify the same
+native allocation, `buffer/3111/1`. Both enabled shader inputs in the draw
+reference it. The canonical GL backend ran the draw with G's live upload
+buffer and the intervening workload. The diagnostic covers the upload ABI
+and engine regions declared above, the following GL draw, and the draw's
+resolved BGRA8 color. The draw's engine entry, per-sample color and
+depth/stencil values still need separate comparisons.
+
+- **Unmodified G.** `evidence:dsh-shadow-eq7inh20/acquisition` compared the
+  upload exactly. At operation 229 the 1728×1117, four-sample target already
+  differed in 75,447 resolved pixels. Each draw changed 1,372 pixels and
+  two additional pixels differed after the draw, at the right edge
+  `(1727, 483)` and `(1727, 486)` in lower-left coordinates. The first
+  reported mismatch is at draw entry. The prefix divergence and the two
+  new differences remain open. The acquisition retained a 230-operation
+  prefix and about 203 MiB of original replay data. Local case SHA-256
+  `688b65bd8a377a0559a701f44b8041607c38df7b81f47d67958f815596b7ffb7`.
+- **Omission control.** `evidence:dsh-shadow-m9tfmua3/acquisition` reached
+  the same upload and consumer on a fresh Venice launch. G held its
+  pre-draw target while O changed 1,372 pixels. The cumulative pre-draw
+  mismatch also occurred here. Local case SHA-256
+  `d23c49fe370a98a21879f3f1e2c114aa4f736ac0c237204e82b8d9713286b3f8`.
+
+Both original sessions received stop after case retention. The monitored
+owner reaped both games and verified settings restoration and staged-save
+removal. Both cases reproduced their first mismatch, readback digests and
+draw diagnostics in fresh GL workers. Native controls establish exact
+comparison for array and indexed draws against analytic expected images.
+Omitting either test draw leaves a matched entry and a differing result.
+[Protocol and replay](../../../plans/live-shadow-replay.md#upload-to-draw-extension).
