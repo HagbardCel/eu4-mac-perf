@@ -638,13 +638,16 @@ before resuming. Each session has one fixed mode.
 
 #### Live discovery and offline correction
 
-The Outer Loop runs authentic EU4 under the existing launch and restoration
-owners. O drives the game. The shadow consumes corresponding inputs and owns
-its mutable state and GPU resources. At the first discrepancy, retain the
-failing boundary and let O complete the frame where possible.
+The [Outer Loop](plans/live-shadow-outer-loop.md) starts at authentic EU4
+initialization with the entire registered G implementation enabled. The
+existing launch and restoration owners run the configured situation. O drives
+the game. The shadow consumes corresponding inputs and owns its mutable state
+and GPU resources. The first genuine discrepancy selects the work. Preserve
+its boundary and let O complete the frame where possible.
 
-At handoff, one offline executor checks that the current candidate reproduces
-the same failure from the recorded inputs. The Inner Loop edits the permitted
+At handoff, one [offline executor](plans/boundary-scenario-replay.md) checks
+that the current candidate reproduces the same failure from the recorded
+inputs. The [Inner Loop](plans/autonomous-inner-loop.md) edits the permitted
 implementation and uses that executor for the active scenario and regressions.
 Only a trusted pass for the current build returns control to live execution.
 The [scenario contract](plans/live-shadow-replay-loop.md#replay-scenario-contract)
