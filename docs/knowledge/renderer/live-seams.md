@@ -78,17 +78,21 @@ Use exact symbol matches to open the function that owns the current effect. For 
   trampoline, then executes the reconstructed body in an independent legacy
   CGL context using the shared invisible native drawable. One outcome per
   invocation through the first issue is retained in an ordered bounded
-  sequence (65,536 entries): site, entry/hook identity, invocation ID, parent,
-  thread, caller, nesting and disposition. Post-issue O coverage is retained
-  in a separate record. Pre-issue per-selector counters are derived from that
-  sequence: a missing producer or callable stub never manufactures a failed G
-  dispatch, and every top-level invocation before the first issue must have
-  completed successfully while nested invocations are tied to their parent and
-  disposition. One checked context-switch helper restores the original context
-  on every return; restoration or original-master isolation failure publishes
-  evidence and terminates the process rather than returning to O under
-  compromised state. Reconstructed refusal/error paths throw
-  `Eu4GlLiveFailure` through the shared `gl_live_runtime.h` transport.
+  sequence (65,536 entries) keyed by site ID tied to the committed hook table,
+  parent, thread, caller, disposition and optional per-present comparison
+  result. Invocation IDs and outcomes follow the contiguous array index;
+  post-issue O coverage is a separate compact record. The reader derives
+  selector totals and presentation counts from that sequence, and every
+  dispatched present before a credited issue must carry one matching O/G
+  comparison with zero missing observations. A missing producer or callable
+  stub never manufactures a failed G dispatch; every top-level invocation
+  before the first issue must have completed successfully while nested
+  invocations are tied to an active same-thread parent and disposition. One
+  checked context-switch helper restores the original context on every
+  return; restoration or original-master isolation failure publishes evidence
+  and terminates the process rather than returning to O under compromised
+  state. Reconstructed refusal/error paths throw `Eu4GlLiveFailure` through
+  the shared `gl_live_runtime.h` transport.
 - **State and resources.** The shadow owns an explicitly initialized master:
   the backend-independent initial fields and default state objects come from
   the shared `gfx_state` rules, its initial state snapshots and capability
@@ -149,26 +153,28 @@ Use exact symbol matches to open the function that owns the current effect. For 
   callees of shadowed parent bodies and are not separate dispatch sites. Live
   mode installs only the replacement registrations.
 - **Observation report.** `observation.json["gl_shadow"]` records the committed
-  hook coverage, ordered invocation outcomes through the first issue with
-  derived per-selector counters and first-call identity, separate post-issue O
-  coverage, engine context, presentation counts and ordered
-  `observed_invocations`, earliest issue (kind, selector, entry, invocation,
-  parent, thread, caller, reason, six full-width arguments with types, consumed
-  input digests and expected/actual effect), bounded elapsed/retained limits
-  with exact retained-byte accounting, optional retained O frame (plus the
-  paired G frame on a frame discrepancy) carrying `presentation_invocation`,
-  and outcome (`discrepancy`, `clean_coverage` or `incomplete`). The ordinary
-  capture observer records bounded O submission summaries while excluding
-  shadow-context GL calls, admits only pinned SDL splash/probe startup work with
-  independent caller/context evidence, and binds immediate-mode work inside an
-  active callable missing boundary to that boundary's first issue instead of
-  silently bypassing or pre-empting it. Python derives the expected 46-row
-  registration inventory from the authoritative C++ rows and independently
-  compares the admitted binary's live/shadow indexes against it.
-- **Authentic Phase 0 result (2026-12-31, clean `7b6822ed`).** Acquisition
-  `dsh-gl-qnitdra8` re-ran the pinned executable from initialization with the
-  pinned save after the review corrections. All 46 hooks installed; 35
-  selectors were reached across 48,049 invocations (195 nested, 47,853
+  hook coverage, the contiguous site-ID invocation sequence through the first
+  issue with per-present comparison results and array-indexed outcomes
+  (selector totals and presentation counts are derived by the reader), separate
+  compact post-issue O coverage, engine context, earliest issue (kind, selector,
+  entry, invocation, parent, thread, caller, reason, six full-width arguments
+  with types, consumed input digests and expected/actual effect), bounded
+  elapsed/retained limits with exact retained-byte accounting, optional retained
+  O frame (plus the paired G frame on a frame discrepancy) carrying
+  `presentation_invocation`, and outcome (`discrepancy`, `clean_coverage` or
+  `incomplete`). The ordinary capture observer records bounded O submission
+  summaries while excluding shadow-context GL calls, admits only pinned SDL
+  splash/probe startup work with independent caller/context evidence, and binds
+  immediate-mode work inside an active callable missing boundary to that
+  boundary's first issue instead of silently bypassing or pre-empting it. Python
+  derives the expected 46-row registration inventory from the authoritative C++
+  rows, independently compares the admitted binary's live/shadow indexes against
+  it, and enforces the full typed ABI and named input extents for every
+  established missing-boundary contract.
+- **Authentic Phase 0 result (2026-12-31, clean `25164097`).** Acquisition
+  `dsh-gl-hj9ln_5m` re-ran the pinned executable from initialization with the
+  pinned save after the three review correction passes. All 46 hooks installed;
+  35 selectors were reached across 48,049 invocations (195 nested, 47,853
   reconstructed dispatches, one callable missing boundary and no dispatch
   failures, preparation failures or missing producers). The shared invisible
   native drawable matched the first 72 engine presentations exactly (73
@@ -177,12 +183,12 @@ Use exact symbol matches to open the function that owns the current effect. For 
   callable boundary `_GfxDraw2dLines` at invocation 48049
   (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
   to presentation 48571 and retained its 1728×1117 issue frame
-  (`frame-0-pre.bgra`, SHA-256 `3ce825d7b26ffb20d44d15f690d29c82945cd71dcf05142fae1ddd8c711a7ffc`);
+  (`frame-0-pre.bgra`, SHA-256 `e97922e02178ec194a3c9413c14a5e7f97fe7df78bd23ba7e5437f0bab1e8ef5`);
   no candidate frame exists because the boundary is unimplemented. The
-  verifier accepts the acquisition as outcome `discrepancy`. The earlier
-  `dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable artifact
-  and is superseded; intermediate diagnostics before the final clean revision
-  are not accepted.
+  verifier accepts the acquisition as outcome `discrepancy`; the compact
+  observation is 9,320,386 bytes. The earlier `dsh-gl-afnza30_` frame
+  divergence was an offscreen-FBO drawable artifact and is superseded;
+  intermediate diagnostics before clean revision `25164097` are not accepted.
 - **Controls.** Python mode/request/admission/verification controls live in
   `tests/test_capture.py::ShadowCaptureTests`; native trampoline, all 46-prefix
   installation, default-state production, constant-buffer aliases, recycled

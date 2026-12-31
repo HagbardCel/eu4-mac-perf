@@ -464,21 +464,24 @@ A native capture writes one raw acquisition directory:
 A `gl-shadow` direct acquisition uses the same launch, receipt and restoration
 layout with `observation.json` carrying the observer-owned `gl_shadow` report:
 compiled-index committed hook coverage and the authoritative registration
-inventory parsed from `renderer/live/gl_live_sites.h`; ordered `invocations`
-through the first issue (site, entry/hook identity, invocation ID, parent,
-thread, caller, nesting and disposition) with pre-issue per-selector counters
-and `max_invocation` derived from that sequence; separate post-issue O coverage
-records; explicit duration/byte limits and elapsed/retained totals with exact
-artifact-byte accounting; presentation counts with ordered
-`observed_invocations`; the earliest issue with typed full-width arguments
-(`arg_types` distinguishes pointer, integer and IEEE float bits), consumed input
-digests and expected/actual effects; and an optional retained O frame. A frame
-discrepancy also retains the paired G frame for `compare_pixels`. It has no
-`workload.json` or `observations.json` and its projection is `not_requested`; it
-is candidate shadow evidence, not original qualification evidence. The inner
-observer keeps bounded O submission summaries while excluding shadow-context GL
-calls from O's stream and blocks clean attribution on consequential unsupported
-or immediate-mode operations, except that unsupported work inside an active
+inventory parsed from `renderer/live/gl_live_sites.h`; one bounded, contiguous
+`invocations` sequence through the first issue whose records store only a site
+ID tied to the committed hook table, parent, thread, caller, disposition and an
+optional per-present comparison result (`matched`, `mismatched` or `missing`);
+invocation IDs and outcomes follow array position, and the reader derives
+selector totals and presentation counts from the sequence rather than trusting
+native aggregates. Separate post-issue O coverage records use the same compact
+site identity without outcomes. The report also carries explicit duration/byte
+limits and elapsed/retained totals with exact artifact-byte accounting; the
+earliest issue with typed full-width arguments (`arg_types` distinguishes
+pointer, integer and IEEE float bits), consumed input digests and
+expected/actual effects; and an optional retained O frame. A frame discrepancy
+also retains the paired G frame for `compare_pixels`. It has no `workload.json`
+or `observations.json` and its projection is `not_requested`; it is candidate
+shadow evidence, not original qualification evidence. The inner observer keeps
+bounded O submission summaries while excluding shadow-context GL calls from O's
+stream and blocks clean attribution on consequential unsupported or
+immediate-mode operations, except that unsupported work inside an active
 callable missing boundary is recorded as expected and bound to that boundary's
 first-issue invocation. Pre-engine startup work is admitted only when its
 caller lies in the pinned SDL splash or graphics-settings probe range and its
@@ -488,29 +491,34 @@ projection or acquisition operation limits.
 **Shadow presentation identity.** The only presentation identity is the active
 engine `_GfxPresent` invocation number. G uses the shared invisible native
 drawable (`renderer/gl/drawable.mm`) as its default framebuffer with an
-independent share group; its configuration is checked against O's observed
-extent, samples, color encoding and depth/stencil precision before rendering,
-and its private presentation flush is excluded from O's presentation stream.
-An observed O presentation is retained only when the flush occurs while that
-invocation is active, on its recorded thread, in its actual engine context and
-against the observed drawable; the report lists those identities in
-`presentations.observed_invocations`, and the retained `gl_shadow.frame`
-carries the matching `presentation_invocation`. The first issue records that
-same invocation in its `invocation` field. A `frame_divergence` requires the
-issue selector `present`, `issue.invocation == frame.presentation_invocation`,
-the exact verified frame records as expected/actual effects, and a non-exact
-O/G pixel comparison; any other issue retains the first O frame at or after the
+independent share group; one G context is retained for Phase 0, configuration is
+checked against O's observed extent, samples, color encoding and depth/stencil
+precision before rendering, sRGB enable changes are applied in place, and an
+extent or attachment-format change stops incomplete before touching the
+context. Its private presentation flush is excluded from O's presentation
+stream. An observed O presentation is retained only when the flush occurs while
+that invocation is active, on its recorded thread, in its actual engine context
+and against the observed drawable; each dispatched present invocation carries
+its O/G comparison result and the retained `gl_shadow.frame` carries the
+matching `presentation_invocation`. The first issue records that same
+invocation in its `invocation` field. A `frame_divergence` requires the issue
+selector `present`, `issue.invocation == frame.presentation_invocation`, the
+exact verified frame records as expected/actual effects, and a non-exact O/G
+pixel comparison; any other issue retains the first O frame at or after the
 issue, including an O frame retained on a failed present readback at the same
-invocation as incomplete diagnostics. Unrelated flushes are excluded from
-comparison accounting, ambiguous or missing correspondence makes the result
-incomplete, and an issue invocation must lie within the recorded invocation
-extent. Every top-level invocation before the issue must have completed
-successfully and every nested invocation must be tied to a prior parent and a
-settled disposition. A `missing_producer` or callable
-`missing_implementation` issue needs its own preparation or unimplemented
-outcome, while other discrepancies require a failed reconstructed dispatch.
-Isolation and context restoration failures are terminal operational failures,
-not scientific discrepancies.
+invocation as incomplete diagnostics. Every present invocation before a
+credited issue must have one matching O/G comparison and zero missing
+observations; an issue invocation must lie within the recorded contiguous
+prefix, and every nested invocation must name its active same-thread parent.
+Unrelated flushes are excluded from comparison accounting, ambiguous or missing
+correspondence makes the result incomplete, and a `missing_producer` or
+callable `missing_implementation` issue needs its own preparation or
+unimplemented outcome, while other discrepancies require a failed reconstructed
+dispatch. Missing-boundary issues additionally require the contract's full
+typed argument list and named input extents (for `_GfxDraw2dLines`, master,
+four-float color, two floats per positive vertex count and the optional shader
+header). Isolation and context restoration failures are terminal operational
+failures, not scientific discrepancies.
 
 `tools.capture.verify` checks acquisition scope, identities, resource
 provenance and image association. It uses the native GL host's no-context

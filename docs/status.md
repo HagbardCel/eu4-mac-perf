@@ -30,29 +30,44 @@ released-object tombstones and stale-slot records so address reuse cannot
 inherit a prior mapping. State layouts and padding exclusions are shared in
 `renderer/engine/gfx_state_contract.h` with the Python live contracts.
 
-Every invocation through the first issue has one ordered outcome record (site,
-parent, thread, caller, nesting, disposition); pre-issue per-selector counters
-are derived from it, and post-issue O coverage is separate. Full-width argument
-records preserve IEEE float bits and types. Missing boundaries snapshot their
-consumed inputs including all upload ranges; compressed texture formats 1–6 are
-read back through the engine GLEW entry; callable-missing-boundary immediate
-work is bound to that boundary's issue; pinned SDL splash/probe startup work is
-admitted only with independent caller and context evidence. The verifier
-rejects duplicate/contradictory presentations, broken invocation prefixes,
+Every invocation through the first issue is one contiguous sequence record
+(site ID tied to the committed hook table, parent, thread, caller, disposition
+and optional per-present comparison result); outcomes are updated by contiguous
+invocation index and post-issue O coverage is a separate record. The reader
+derives selector totals and presentation counts from that sequence; no native
+selector/presentation aggregates or repeated per-call selector/entry/hook
+strings are stored. Presentation evidence requires one matching O/G comparison
+for every present before a credited issue, zero missing observations and a
+failure only at the issue itself. The observer keeps one G drawable context for
+Phase 0, applies `GL_FRAMEBUFFER_SRGB` in place and stops incomplete before
+touching the context when extent or attachment format changes. Full-width
+argument records preserve IEEE float bits and types. Missing boundaries snapshot
+their consumed inputs including all upload ranges and the verifier enforces
+each contract's full typed ABI and named input extents; compressed texture
+formats 1–6 use the shared checked bound-level read in
+`renderer/gl/readback.h`, which verifies driver format, extent and compressed
+size before allocation and restores pixel-pack state on every return. Pinned
+SDL splash/probe startup work and callable-missing-boundary immediate work are
+admitted only with their independent caller/context or issue bindings. The
+verifier rejects duplicate/contradictory presentations, non-consecutive or
+deleted prefix invocations, nested calls without an active same-thread parent,
 unsupported preceding work, unbound frame evidence, missing inputs, widened or
-mistyped arguments and retained-frame/issue mismatches, and applies these
-checks to discrepancy outcomes as well as clean coverage. DSH shadow
-authorization remains explicit via `--live-gl-shadow`.
+mistyped arguments, malformed input extents and retained-frame/issue
+mismatches, and applies these checks to discrepancy outcomes as well as clean
+coverage. DSH shadow authorization remains explicit via `--live-gl-shadow`.
 
 Verification completed locally: both Release architectures build; the full
-Python suite passes 419 tests (4 skipped); `eu4-live-host` passes 446 arm64 /
-453 x86-64 native checks including shared native-drawable single-sample/MSAA
-equivalence, two presentations, deliberate G-only change, typed fractional
-width, upload-range evidence and a missed G binding transition; DSH plugin
-integration passes 35/35; `git diff --check` is clean.
+Python suite passes 419 tests (4 skipped); `eu4-live-host` passes 454 arm64 /
+461 x86-64 native checks including shared native-drawable single-sample/MSAA
+equivalence, two presentations, deliberate G-only change, in-place sRGB toggle
+and resize refusal after live G shader/texture creation, compressed-size
+mismatch, cubemap face identity, bound pixel-pack restoration, actual
+compressed readback, typed fractional width, upload-range evidence and a missed
+G binding transition; DSH plugin integration passes 35/35; `git diff --check`
+is clean.
 
-**Authentic Phase 0 result (2026-12-31, clean revision `7b6822ed`):**
-acquisition `/Users/fabian/eu4-science/research/dsh-gl-qnitdra8/gl-shadow`
+**Authentic Phase 0 result (2026-12-31, clean revision `25164097`):**
+acquisition `/Users/fabian/eu4-science/research/dsh-gl-hj9ln_5m/gl-shadow`
 started the pinned EU4 executable from initialization with the 60 s bounded
 shadow request and the pinned `venice_paused.eu4` save from a clean worktree
 (`worktree_dirty: false`, `build_current: true`, verified candidate and
@@ -67,11 +82,12 @@ established callable boundary `_GfxDraw2dLines` at invocation 48049
 (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
 to presentation 48571 and retained its 1728×1117 issue frame
 (`frame-0-pre.bgra`, SHA-256
-`3ce825d7b26ffb20d44d15f690d29c82945cd71dcf05142fae1ddd8c711a7ffc`,
+`e97922e02178ec194a3c9413c14a5e7f97fe7df78bd23ba7e5437f0bab1e8ef5`,
 7,720,704 bytes); no candidate frame exists because the boundary is
-unimplemented. The verifier accepts the acquisition as outcome `discrepancy`.
-The earlier `dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable
-artifact and is superseded; intermediate diagnostics before `7b6822ed` are not
+unimplemented. The verifier accepts the acquisition as outcome `discrepancy`;
+the compact report is 9,320,386 bytes (shadow report 4,259,046 bytes). The
+earlier `dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable
+artifact and is superseded; intermediate diagnostics before `25164097` are not
 accepted. The budget split and the outstanding operator approval requirement
 are in the Phase 0 budget entry.
 
