@@ -35,6 +35,8 @@
 #include <unistd.h>
 
 #include "gl/context.h"
+#include "gl/drawable.h"
+#include "gl/readback.h"
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_draw.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
@@ -68,6 +70,9 @@ int eu4_gl_shadow_test_single_sample_present(void);
 int eu4_gl_shadow_test_restoration_failure(void);
 int eu4_gl_shadow_test_isolation_failure(void);
 int eu4_gl_shadow_test_missing_boundary(void);
+int eu4_gl_shadow_test_missing_2d_line_width(void);
+int eu4_gl_shadow_test_update_vertex_buffer_multiple_inputs(void);
+int eu4_gl_shadow_test_master_binding_transition(void);
 int eu4_gl_shadow_test_missing_producer_attribution(void);
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
@@ -3391,6 +3396,8 @@ void control_reconstructed_gl_entry() {
 void control_shadow_execution_controls() {
     const char *c = "shadow_execution_controls";
     const int base = g_failures;
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     check(eu4_gl_shadow_test_default_state_setter(),
           c, "shadow setter did not produce and map default states from O initialization");
     check(eu4_gl_shadow_test_constant_buffer_aliases(),
@@ -3401,6 +3408,12 @@ void control_shadow_execution_controls() {
           c, "shadow single-sample clear/present did not retain the reconstructed frame");
     check(eu4_gl_shadow_test_missing_boundary(),
           c, "callable missing boundary did not report missing implementation without a dispatch");
+    check(eu4_gl_shadow_test_missing_2d_line_width(),
+          c, "draw2d-lines width argument did not retain its IEEE bits and type");
+    check(eu4_gl_shadow_test_update_vertex_buffer_multiple_inputs(),
+          c, "update-vertex-buffer-multiple evidence omitted its upload ranges");
+    check(eu4_gl_shadow_test_master_binding_transition(),
+          c, "missed G binding transition was concealed by master synchronization");
     check(eu4_gl_shadow_test_missing_producer_attribution(),
           c, "missing producer was not attributed as a preparation failure without a dispatch");
     for (const auto &test : {&eu4_gl_shadow_test_restoration_failure,
@@ -3546,25 +3559,24 @@ void control_patch_transaction() {
               c, "shadow preflight accepted a relative branch in the relocated window");
         {
             uint8_t fake_master[0x198] = {};
-            check(eu4_gl_shadow_test_master_self_pointer(fake_master),
-                  c, "shadow master self-pointer was not rebased without mutating O");
             void *context = nullptr, *format = nullptr;
             char reason[128] = {};
             if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) == EU4_OK &&
                 context != nullptr) {
                 CGLSetCurrentContext(static_cast<CGLContextObj>(context));
-                uint8_t original_master[0x198] = {};
-                uint8_t *o = original_master;
-                void *self = o;
-                std::memcpy(o, &self, sizeof self);
-                void *blend = o + 0x0c;
-                void *depth = o + 0x30;
-                void *raster = o + 0x54;
-                std::memcpy(o + 0x80, &blend, sizeof blend);
-                std::memcpy(o + 0x88, &depth, sizeof depth);
-                std::memcpy(o + 0x90, &raster, sizeof raster);
-                check(eu4_gl_shadow_test_reset_isolation(o),
-                      c, "shadow reset execution mutated the original master");
+                check(eu4_gl_shadow_test_master_self_pointer(fake_master),
+                      c, "shadow master self-pointer was not rebased without mutating O");
+                std::vector<uint8_t> original_master(0x198, 0);
+                void *o_blend = gfx_create_default_blend_state();
+                void *o_depth = gfx_create_default_depth_state();
+                void *o_raster = gfx_create_default_raster_state();
+                if (o_blend != nullptr && o_depth != nullptr && o_raster != nullptr) {
+                    gfx_master_initialize(original_master.data(), o_blend, o_depth,
+                                          o_raster, nullptr);
+                    uint8_t *o = original_master.data();
+                    check(eu4_gl_shadow_test_reset_isolation(o),
+                          c, "shadow reset execution mutated the original master");
+                }
                 CGLSetCurrentContext(nullptr);
                 eu4_gl_context_close_impl(context, format);
             }
@@ -3677,6 +3689,130 @@ static bool fixture_make_gl(int width, int height, bool msaa, NSWindow **out_win
     *out_window = window;
     *out_context = context;
     return true;
+}
+
+
+static bool render_native_drawable_frame(bool g_side, NSOpenGLContext *o_context,
+                                         Eu4GlNativeDrawable *g_drawable,
+                                         int width, int height, int frame,
+                                         bool changed, std::vector<uint8_t> *pixels) {
+    if (g_side) {
+        if (!eu4_gl_native_drawable_make_current(g_drawable)) return false;
+    } else {
+        [o_context makeCurrentContext];
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    const float r = changed ? 0.35f : (frame == 0 ? 0.10f : 0.20f);
+    const float g = changed ? 0.10f : (frame == 0 ? 0.25f : 0.40f);
+    const float b = changed ? 0.55f : (frame == 0 ? 0.75f : 0.30f);
+    glClearColor(r, g, b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glBegin(GL_TRIANGLES);
+    glColor4f(0.9f, 0.2f + 0.1f * frame, 0.1f, 1.0f);
+    glVertex2f(changed ? -0.2f : -0.8f, -0.8f);
+    glColor4f(0.1f, 0.7f, 0.9f, 1.0f);
+    glVertex2f(0.8f, -0.3f);
+    glColor4f(0.8f, 0.8f, 0.1f, 1.0f);
+    glVertex2f(0.1f, 0.9f);
+    glEnd();
+    glFinish();
+    pixels->assign(static_cast<size_t>(width) * height * 4u, 0);
+    const GLenum error = eu4_gl_read_framebuffer_color(0, GL_BACK, width, height, 1,
+                                                       GL_RGBA8, pixels->data());
+    if (g_side) eu4_gl_native_drawable_flush(g_drawable);
+    else [o_context flushBuffer];
+    return error == GL_NO_ERROR;
+}
+
+void control_shared_drawable_equivalence() {
+    const char *c = "shared_drawable_equivalence";
+    const int base = g_failures;
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    const int width = 64, height = 64;
+    for (bool msaa : {false, true}) {
+        @autoreleasepool {
+            NSWindow *window = nil;
+            NSOpenGLContext *context = nil;
+            check(fixture_make_gl(width, height, msaa, &window, &context),
+                  c, "native O drawable could not be created");
+            if (window == nil || context == nil) continue;
+            [context makeCurrentContext];
+            Eu4GlDrawableSpec desired = {};
+            desired.width = width;
+            desired.height = height;
+            desired.samples = msaa ? 4 : 1;
+            GLint value = 0;
+            glGetIntegerv(GL_RED_BITS, &value); desired.color_bits[0] = value;
+            glGetIntegerv(GL_GREEN_BITS, &value); desired.color_bits[1] = value;
+            glGetIntegerv(GL_BLUE_BITS, &value); desired.color_bits[2] = value;
+            glGetIntegerv(GL_ALPHA_BITS, &value); desired.color_bits[3] = value;
+            glGetIntegerv(GL_DEPTH_BITS, &value); desired.depth_bits = value;
+            glGetIntegerv(GL_STENCIL_BITS, &value); desired.stencil_bits = value;
+            glGetIntegerv(GL_SAMPLES, &value);
+            desired.samples = value > 1 ? value : 1;
+            GLint encoding = GL_LINEAR;
+            glGetFramebufferAttachmentParameteriv(
+                GL_DRAW_FRAMEBUFFER, GL_BACK_LEFT,
+                GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+            desired.encoding_observed = glGetError() == GL_NO_ERROR ? 1 : 0;
+            desired.color_encoding = encoding;
+            desired.internal_format =
+                (desired.color_bits[0] == 8 && desired.color_bits[1] == 8 &&
+                 desired.color_bits[2] == 8 && desired.color_bits[3] == 8)
+                    ? GL_RGBA8 : 0;
+            desired.srgb = (desired.color_encoding == GL_SRGB ||
+                            desired.internal_format == GL_SRGB8_ALPHA8) ? 1 : 0;
+            desired.framebuffer_srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) ? 1 : 0;
+            desired.verify_attributes = 1;
+            Eu4GlNativeDrawable *drawable = nullptr;
+            char reason[512] = {};
+            const Eu4Status opened = eu4_gl_native_drawable_open(
+                &desired, &drawable, reason, sizeof reason);
+            check(opened == EU4_OK && drawable != nullptr, c,
+                  reason[0] ? reason : "shared private drawable could not be created");
+            if (drawable == nullptr) {
+                [NSOpenGLContext clearCurrentContext];
+                [window orderOut:nil];
+                continue;
+            }
+            const auto frame_pair = [&](int frame, bool g_changed,
+                                        std::vector<uint8_t> *o_pixels,
+                                        std::vector<uint8_t> *g_pixels) {
+                const bool o_ok = render_native_drawable_frame(
+                    false, context, drawable, width, height, frame, false, o_pixels);
+                const bool g_ok = render_native_drawable_frame(
+                    true, context, drawable, width, height, frame, g_changed, g_pixels);
+                check(o_ok && g_ok, c, "native or shared drawable frame readback failed");
+                return o_ok && g_ok;
+            };
+            std::vector<uint8_t> o1, g1, o2, g2, o3, g3;
+            const bool first = frame_pair(0, false, &o1, &g1);
+            check(first && o1 == g1, c,
+                  msaa ? "MSAA first presentation differs between native drawables"
+                       : "single-sample first presentation differs between native drawables");
+            const bool second = frame_pair(1, false, &o2, &g2);
+            check(second && o2 == g2, c,
+                  msaa ? "MSAA second presentation differs between native drawables"
+                       : "single-sample second presentation differs between native drawables");
+            const bool third = frame_pair(2, true, &o3, &g3);
+            check(third && o3 != g3, c,
+                  "deliberate G-only output change was not detected");
+            eu4_gl_native_drawable_close(&drawable);
+            [NSOpenGLContext clearCurrentContext];
+            [window orderOut:nil];
+        }
+    }
+    if (g_failures == base) pass(c);
 }
 
 static uint64_t g_fixture_probe_rva;
@@ -4366,6 +4502,7 @@ int main() {
         control_patch_transaction();
         control_reconstructed_gl_entry();
         control_shadow_execution_controls();
+        control_shared_drawable_equivalence();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

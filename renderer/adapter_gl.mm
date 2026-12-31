@@ -12,6 +12,7 @@
 #include "adapter.h"
 #include "adapter_io.h"
 #include "gl/context.h"
+#include "gl/drawable.h"
 #include "gl/readback.h"
 #include "sha256.h"
 
@@ -21,116 +22,6 @@
  * by the observer's strong definition in the trusted host. */
 extern "C" __attribute__((weak)) void eu4_observer_operation(uint32_t operation) {
     (void)operation;
-}
-
-typedef struct {
-    NSWindow *window;
-    NSOpenGLView *view;
-    NSOpenGLContext *context;
-} Eu4GlDrawable;
-
-static Eu4Status open_drawable_context(const Eu4Target *target,
-                                       Eu4GlDrawable *out, char *reason,
-                                       size_t reason_size) {
-    *out = (Eu4GlDrawable){nil, nil, nil};
-    [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    NSOpenGLPixelFormatAttribute attrs[24];
-    size_t n = 0;
-    attrs[n++] = NSOpenGLPFAOpenGLProfile;
-    attrs[n++] = NSOpenGLProfileVersionLegacy;
-    attrs[n++] = NSOpenGLPFAAccelerated;
-    attrs[n++] = NSOpenGLPFADoubleBuffer;
-    attrs[n++] = NSOpenGLPFAColorSize;
-    attrs[n++] = (NSOpenGLPixelFormatAttribute)24;
-    attrs[n++] = NSOpenGLPFAAlphaSize;
-    attrs[n++] = (NSOpenGLPixelFormatAttribute)8;
-    if (target->depth_bits > 0) {
-        attrs[n++] = NSOpenGLPFADepthSize;
-        attrs[n++] = (NSOpenGLPixelFormatAttribute)target->depth_bits;
-    }
-    if (target->stencil_bits > 0) {
-        attrs[n++] = NSOpenGLPFAStencilSize;
-        attrs[n++] = (NSOpenGLPixelFormatAttribute)target->stencil_bits;
-    }
-    if (target->samples > 1) {
-        attrs[n++] = NSOpenGLPFASampleBuffers;
-        attrs[n++] = (NSOpenGLPixelFormatAttribute)1;
-        attrs[n++] = NSOpenGLPFASamples;
-        attrs[n++] = (NSOpenGLPixelFormatAttribute)target->samples;
-    }
-    attrs[n++] = (NSOpenGLPixelFormatAttribute)0;
-    NSOpenGLPixelFormat *pf = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
-    if (pf == nil) {
-        snprintf(reason, reason_size,
-                 "no legacy OpenGL drawable pixel format matches the target");
-        return EU4_UNSUPPORTED;
-    }
-    NSRect frame = NSMakeRect(-4000, -4000, (CGFloat)target->width,
-                              (CGFloat)target->height);
-    NSWindow *window = [[NSWindow alloc]
-        initWithContentRect:frame
-                  styleMask:NSWindowStyleMaskBorderless
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    NSOpenGLView *view = [[NSOpenGLView alloc]
-        initWithFrame:NSMakeRect(0, 0, (CGFloat)target->width,
-                                 (CGFloat)target->height)
-          pixelFormat:pf];
-    if (window == nil || view == nil) {
-        snprintf(reason, reason_size, "could not allocate OpenGL drawable view");
-        return EU4_EXECUTION_ERROR;
-    }
-    [view setWantsBestResolutionOpenGLSurface:NO];
-    [window setContentView:view];
-    [window setAlphaValue:0.0];
-    [window setIgnoresMouseEvents:YES];
-    [window setSharingType:NSWindowSharingNone];
-    [window setCollectionBehavior:NSWindowCollectionBehaviorTransient |
-                                  NSWindowCollectionBehaviorIgnoresCycle];
-    [window orderBack:nil];
-    NSOpenGLContext *context = [view openGLContext];
-    if (context == nil) {
-        [window orderOut:nil];
-        snprintf(reason, reason_size, "no OpenGL drawable context is available");
-        return EU4_UNSUPPORTED;
-    }
-    [context setView:view];
-    [context makeCurrentContext];
-    CGLContextObj cgl = (CGLContextObj)[context CGLContextObj];
-    GLint dim[2] = {(GLint)target->width, (GLint)target->height};
-    if (cgl == NULL ||
-        CGLSetParameter(cgl, kCGLCPSurfaceBackingSize, dim) != kCGLNoError ||
-        CGLEnable(cgl, kCGLCESurfaceBackingSize) != kCGLNoError) {
-        [NSOpenGLContext clearCurrentContext];
-        [window orderOut:nil];
-        snprintf(reason, reason_size,
-                 "could not establish OpenGL drawable backing size");
-        return EU4_UNSUPPORTED;
-    }
-    [context update];
-    GLint actual[2] = {0, 0};
-    if (CGLGetParameter(cgl, kCGLCPSurfaceBackingSize, actual) != kCGLNoError ||
-        actual[0] != dim[0] || actual[1] != dim[1]) {
-        [NSOpenGLContext clearCurrentContext];
-        [window orderOut:nil];
-        snprintf(reason, reason_size,
-                 "OpenGL drawable backing size %dx%d disagrees with declared %ux%u",
-                 actual[0], actual[1], target->width, target->height);
-        return EU4_UNSUPPORTED;
-    }
-    out->window = window;
-    out->view = view;
-    out->context = context;
-    return EU4_OK;
-}
-
-static void close_drawable_context(Eu4GlDrawable *drawable) {
-    [NSOpenGLContext clearCurrentContext];
-    if (drawable->window != nil) [drawable->window orderOut:nil];
-    drawable->context = nil;
-    drawable->view = nil;
-    drawable->window = nil;
 }
 
 Eu4Status eu4_gl_context_open(void **context_out, void **format_out,
@@ -183,10 +74,18 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     }
     void *context = NULL;
     void *format = NULL;
-    Eu4GlDrawable drawable = {nil, nil, nil};
+    Eu4GlNativeDrawable *drawable = nullptr;
     if (drawable_target != NULL) {
-        status = open_drawable_context(drawable_target, &drawable, reason,
-                                       reason_size);
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        Eu4GlDrawableSpec spec = {};
+        spec.width = (int32_t)drawable_target->width;
+        spec.height = (int32_t)drawable_target->height;
+        spec.samples = (int32_t)(drawable_target->samples > 1 ? drawable_target->samples : 1);
+        spec.depth_bits = (int32_t)drawable_target->depth_bits;
+        spec.stencil_bits = (int32_t)drawable_target->stencil_bits;
+        spec.verify_attributes = 0;
+        status = eu4_gl_native_drawable_open(&spec, &drawable, reason, reason_size);
         if (status != EU4_OK) return status;
     } else {
         status = eu4_gl_context_open(&context, &format, reason, reason_size);
@@ -220,10 +119,10 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
                              reason, reason_size);
             next_observation++;
         }
-        if (status == EU4_OK && drawable.context != nil &&
+        if (status == EU4_OK && drawable != nullptr &&
             workload->operations[i].kind == EU4_OP_FRAME &&
             i + 1 < operations) {
-            [drawable.context flushBuffer];
+            eu4_gl_native_drawable_flush(drawable);
         }
     }
     const Eu4Target *output = eu4_workload_output(workload);
@@ -253,7 +152,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
         }
     }
     gl_release(resources);
-    if (drawable.context != nil) close_drawable_context(&drawable);
+    if (drawable != nullptr) eu4_gl_native_drawable_close(&drawable);
     else eu4_gl_context_close(context, format);
     return status;
 }

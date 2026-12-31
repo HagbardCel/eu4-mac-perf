@@ -1,0 +1,21 @@
+#ifndef EU4_RE_GFX_STATE_CONTRACT_H
+#define EU4_RE_GFX_STATE_CONTRACT_H
+
+/* Authoritative blend/depth/raster state layout and comparison exclusions.
+ * Native evaluators include this header; the Python live contracts parse it. */
+#define EU4_GFX_STATE_DESCRIPTOR_OFFSET 0x24
+#define EU4_GFX_BLEND_STATE_SIZE 0x48
+#define EU4_GFX_BLEND_DESCRIPTOR_SIZE 0x24
+#define EU4_GFX_BLEND_SNAPSHOT_SIZE 0x24
+#define EU4_GFX_BLEND_STATE_UNWRITTEN 0x03, 0x26, 0x27
+#define EU4_GFX_DEPTH_STATE_SIZE 0x4c
+#define EU4_GFX_DEPTH_DESCRIPTOR_SIZE 0x28
+#define EU4_GFX_DEPTH_SNAPSHOT_SIZE 0x24
+#define EU4_GFX_DEPTH_STATE_UNWRITTEN 0x02, 0x03, 0x09, 0x0a, 0x0b, 0x25, 0x26, 0x27, 0x31, 0x32, 0x33
+#define EU4_GFX_RASTER_STATE_SIZE 0x2c
+#define EU4_GFX_RASTER_DESCRIPTOR_SIZE 0x1a
+#define EU4_GFX_RASTER_SNAPSHOT_SIZE 0x10
+#define EU4_GFX_RASTER_STATE_DESCRIPTOR_OFFSET 0x10
+#define EU4_GFX_RASTER_STATE_UNWRITTEN 0x0e, 0x0f, 0x19, 0x1a, 0x1b, 0x2a, 0x2b
+
+#endif

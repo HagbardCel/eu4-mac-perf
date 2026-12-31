@@ -201,7 +201,6 @@ constexpr uint32_t kRvaGlVbCount = 0x223857c;
 constexpr uint32_t kRvaGlIbCount = 0x2238584;
 constexpr uint32_t kRvaGlIbCacheTop = 0x2238588;
 constexpr uint32_t kRvaGlIbCache = 0x2238590;
-std::uint8_t *g_live_image_base = nullptr;
 
 [[noreturn]] void refuse(const char *reason) {
     if (eu4_gl_live_shadow_trap) {
@@ -1242,7 +1241,7 @@ eu4_gl_live_set_render_target(void *handle, void *target) {
     const std::uint32_t old_b8 = load_u32(master, 0xb8);
     std::uint32_t width = 0, height = 0;
     if (target == nullptr) {
-        glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_shadow_default_fbo));
+        glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_default_fbo));
         width = load_u32(master, 0xa0);
         height = load_u32(master, 0xa4);
     } else {
@@ -1509,9 +1508,9 @@ eu4_gl_live_shutdown_body(void *master, void (*delete_context)(void *),
 
 extern "C" __attribute__((visibility("default"))) void
 eu4_gl_live_shutdown(void *master) {
-    if (g_live_image_base == nullptr) {
+    if (eu4_gl_live_master_slot == nullptr) {
         eu4_gl_live_refuse_domain(
-            "shutdown", "the reconstructed shutdown path has no admitted image base");
+            "shutdown", "the reconstructed shutdown path has no explicit master slot");
     }
     using DeleteContext = void (*)(void *);
     auto delete_context = reinterpret_cast<DeleteContext>(
@@ -1522,7 +1521,7 @@ eu4_gl_live_shutdown(void *master) {
     }
     eu4_gl_live_shutdown_body(
         master, delete_context, [](void *value) { ::operator delete(value); },
-        g_live_image_base + 0x2238570u);
+        eu4_gl_live_master_slot);
 }
 
 extern "C" __attribute__((visibility("default"))) void
@@ -1629,10 +1628,10 @@ eu4_gl_live_create_vertex_buffer(void *handle, const void *data,
                                  std::uint32_t usage, const char *name) {
     (void)handle;
     (void)name;
-    if (g_live_image_base == nullptr && eu4_gl_live_shadow_vertex_count == nullptr) {
+    if (eu4_gl_live_vertex_count == nullptr) {
         eu4_gl_live_refuse_domain(
             "create_vertex_buffer",
-            "the reconstructed vertex buffer path has no admitted image base");
+            "the reconstructed vertex buffer path has no explicit counter state");
     }
     const std::uint64_t bytes =
         static_cast<std::uint64_t>(size) * static_cast<std::uint64_t>(stride);
@@ -1641,13 +1640,7 @@ eu4_gl_live_create_vertex_buffer(void *handle, const void *data,
         eu4_gl_live_refuse_domain("create_vertex_buffer",
                                   "the vertex buffer payload is unreadable");
     }
-    if (eu4_gl_live_shadow_vertex_count != nullptr) {
-        ++*eu4_gl_live_shadow_vertex_count;
-    } else {
-        auto *live_count = reinterpret_cast<std::int32_t *>(
-            g_live_image_base + kRvaGlVbCount);
-        ++*live_count;
-    }
+    ++*eu4_gl_live_vertex_count;
     auto *header = static_cast<std::uint8_t *>(::operator new(12));
     store_u32(header, 0, stride);
     store_u32(header, 4, size);
@@ -1664,10 +1657,10 @@ eu4_gl_live_create_vertex_buffer(void *handle, const void *data,
 extern "C" __attribute__((visibility("default"))) void
 eu4_gl_live_destroy_vertex_buffer(void *header) {
     if (header == nullptr) return;
-    if (g_live_image_base == nullptr && eu4_gl_live_shadow_vertex_count == nullptr) {
+    if (eu4_gl_live_vertex_count == nullptr) {
         eu4_gl_live_refuse_domain(
             "destroy_vertex_buffer",
-            "the reconstructed vertex buffer path has no admitted image base");
+            "the reconstructed vertex buffer path has no explicit counter state");
     }
     if (!eu4_live_range_readable(header, 0x0cu)) {
         eu4_gl_live_refuse_domain(
@@ -1680,51 +1673,31 @@ eu4_gl_live_destroy_vertex_buffer(void *header) {
                 sizeof name);
     glDeleteBuffers(1, &name);
     ::operator delete(header);
-    if (eu4_gl_live_shadow_vertex_count != nullptr) {
-        --*eu4_gl_live_shadow_vertex_count;
-    } else {
-        auto *live_count = reinterpret_cast<std::int32_t *>(
-            g_live_image_base + kRvaGlVbCount);
-        --*live_count;
-    }
+    --*eu4_gl_live_vertex_count;
 }
 
 extern "C" __attribute__((visibility("default"))) void *
 eu4_gl_live_create_index_buffer(void *handle, const void *data,
                                 std::uint32_t count) {
     (void)handle;
-    if (g_live_image_base == nullptr && eu4_gl_live_shadow_index_state == nullptr) {
-        refuse("the reconstructed index buffer path has no admitted image base");
-    }
+    auto *state = eu4_gl_live_index_state;
+    if (state == nullptr || state->count == nullptr || state->top == nullptr ||
+        state->cache == nullptr)
+        refuse("the reconstructed index buffer path has no explicit counter state");
     const std::uint64_t bytes = static_cast<std::uint64_t>(count) * 2u;
     if (bytes != 0 && data != nullptr &&
         !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))) {
         refuse("the index buffer payload is unreadable");
     }
     std::uint8_t *header = nullptr;
-    if (eu4_gl_live_shadow_index_state != nullptr) {
-        auto *state = eu4_gl_live_shadow_index_state;
-        ++state->count;
-        if (state->top == 0) {
-            header = static_cast<std::uint8_t *>(::operator new(8));
-        } else {
-            --state->top;
-            header = static_cast<std::uint8_t *>(state->cache[state->top]);
-        }
+    ++*state->count;
+    if (*state->top == 0) {
+        header = static_cast<std::uint8_t *>(::operator new(8));
     } else {
-        auto *live_count = reinterpret_cast<std::int32_t *>(
-            g_live_image_base + kRvaGlIbCount);
-        auto *cache_top = reinterpret_cast<std::uint32_t *>(
-            g_live_image_base + kRvaGlIbCacheTop);
-        ++*live_count;
-        if (*cache_top == 0) {
-            header = static_cast<std::uint8_t *>(::operator new(8));
-        } else {
-            --*cache_top;
-            auto **cache = reinterpret_cast<void **>(
-                g_live_image_base + kRvaGlIbCache);
-            header = static_cast<std::uint8_t *>(cache[*cache_top]);
-        }
+        if (*state->top > state->capacity)
+            refuse("the reconstructed index buffer cache top is invalid");
+        --*state->top;
+        header = static_cast<std::uint8_t *>(state->cache[*state->top]);
     }
     store_u32(header, 0, count);
     GLuint name = 0;
@@ -1811,7 +1784,7 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
         store_u32(header, 0x0c, load_u32(header, 8));
     }
     glCheckFramebufferStatusEXT(0x8d40);
-    glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_shadow_default_fbo));
+    glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_default_fbo));
     store_u32(header, 0x30, format);
     store_u32(header, 0x28, width);
     store_u32(header, 0x2c, height);
@@ -1925,7 +1898,17 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     if (std::strcmp(identity.executable_sha256, pinned) != 0) {
         refuse("executable identity is not the admitted original");
     }
-    g_live_image_base = reinterpret_cast<std::uint8_t *>(identity.image_base);
+    auto *image_base = reinterpret_cast<std::uint8_t *>(identity.image_base);
+    static Eu4GlLiveIndexState g_live_index_state;
+    g_live_index_state.count = reinterpret_cast<std::int32_t *>(image_base + kRvaGlIbCount);
+    g_live_index_state.top = reinterpret_cast<std::uint32_t *>(image_base + kRvaGlIbCacheTop);
+    g_live_index_state.cache = reinterpret_cast<void **>(image_base + kRvaGlIbCache);
+    g_live_index_state.capacity = 128;
+    eu4_gl_live_index_state = &g_live_index_state;
+    eu4_gl_live_vertex_count =
+        reinterpret_cast<std::int32_t *>(image_base + kRvaGlVbCount);
+    eu4_gl_live_default_fbo = 0;
+    eu4_gl_live_master_slot = reinterpret_cast<void **>(image_base + 0x2238570u);
     uint64_t text_lo = 0, text_hi = 0;
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {
         refuse("the admitted executable has no patchable __text extent");

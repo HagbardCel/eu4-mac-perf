@@ -24,20 +24,22 @@ inline void eu4_gl_live_record_shadow_failure(const char *reason) {
     eu4_gl_live_shadow_reason[used] = '\0';
 }
 
-/* G's own index-buffer accounting. The original reads and writes the engine
- * image's shared count/cache; the shadow must never touch those addresses. */
-struct Eu4GlShadowIndexState final {
-    std::int32_t count = 0;
-    std::uint32_t top = 0;
+/* Explicit per-call state supplied by the replacement and shadow wrappers.
+ * The original reads and writes engine-image counters and cache slots; shadow
+ * routes those to its own storage through this structure. */
+struct Eu4GlLiveIndexState final {
+    std::int32_t *count = nullptr;
+    std::uint32_t *top = nullptr;
     void **cache = nullptr;
     std::size_t capacity = 0;
 };
 
-inline thread_local Eu4GlShadowIndexState *eu4_gl_live_shadow_index_state = nullptr;
-inline thread_local std::int32_t *eu4_gl_live_shadow_vertex_count = nullptr;
+inline thread_local Eu4GlLiveIndexState *eu4_gl_live_index_state = nullptr;
+inline thread_local std::int32_t *eu4_gl_live_vertex_count = nullptr;
 
-/* Replacement wrappers bind the drawable frame 0. Shadow routes default
- * presentation state to its offscreen framebuffer through the same body. */
-inline thread_local std::uint32_t eu4_gl_live_shadow_default_fbo = 0;
+/* Replacement wrappers bind the native drawable frame 0; shadow supplies the
+ * same explicit state with its private drawable. */
+inline thread_local std::uint32_t eu4_gl_live_default_fbo = 0;
+inline thread_local void **eu4_gl_live_master_slot = nullptr;
 
 #endif

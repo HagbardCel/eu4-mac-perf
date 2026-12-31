@@ -490,26 +490,48 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
 # to `tools.trace.admit_acquisition`; this module owns observation access,
 # semantic correspondence and effect comparison only.
 
-STATE_DESCRIPTOR_OFFSET = 0x24
+def _load_state_contract() -> dict[str, int | tuple[int, ...]]:
+    """Read the authoritative native state layout and padding exclusions."""
+    path = Path(__file__).resolve().parents[1] / "renderer/engine/gfx_state_contract.h"
+    values: dict[str, int | tuple[int, ...]] = {}
+    for line in path.read_text().splitlines():
+        match = re.match(r"#define\s+(EU4_GFX_[A-Z0-9_]+)\s+(.+?)\s*$", line)
+        if not match:
+            continue
+        tokens = [token.strip() for token in match.group(2).split(",")]
+        parsed = tuple(int(token, 0) for token in tokens)
+        values[match.group(1)] = parsed[0] if len(parsed) == 1 else parsed
+    required = {
+        "EU4_GFX_STATE_DESCRIPTOR_OFFSET", "EU4_GFX_BLEND_STATE_SIZE",
+        "EU4_GFX_BLEND_DESCRIPTOR_SIZE", "EU4_GFX_BLEND_STATE_UNWRITTEN",
+        "EU4_GFX_DEPTH_STATE_SIZE", "EU4_GFX_DEPTH_DESCRIPTOR_SIZE",
+        "EU4_GFX_DEPTH_STATE_UNWRITTEN", "EU4_GFX_RASTER_STATE_SIZE",
+        "EU4_GFX_RASTER_DESCRIPTOR_SIZE", "EU4_GFX_RASTER_STATE_DESCRIPTOR_OFFSET",
+        "EU4_GFX_RASTER_STATE_UNWRITTEN",
+    }
+    if not required <= values.keys():
+        raise RuntimeError("the shared gfx_state_contract.h is incomplete")
+    return values
+
+
+STATE_CONTRACT = _load_state_contract()
+STATE_DESCRIPTOR_OFFSET = int(STATE_CONTRACT["EU4_GFX_STATE_DESCRIPTOR_OFFSET"])
 DEPTH_STATE_FUNCTION = "_GfxCreateDepthStencilState"
 DEPTH_STATE_ENTRY = "0x15e9d61"
-DEPTH_STATE_SIZE = 0x4C
-DEPTH_DESCRIPTOR_SIZE = 0x28
-DEPTH_STATE_UNWRITTEN = (0x02, 0x03, 0x09, 0x0A, 0x0B)
+DEPTH_STATE_SIZE = int(STATE_CONTRACT["EU4_GFX_DEPTH_STATE_SIZE"])
+DEPTH_DESCRIPTOR_SIZE = int(STATE_CONTRACT["EU4_GFX_DEPTH_DESCRIPTOR_SIZE"])
+DEPTH_STATE_UNWRITTEN = tuple(STATE_CONTRACT["EU4_GFX_DEPTH_STATE_UNWRITTEN"])
 BLEND_STATE_FUNCTION = "_GfxCreateBlendState"
 BLEND_STATE_ENTRY = "0x15e9d11"
-BLEND_STATE_SIZE = 0x48
-BLEND_DESCRIPTOR_SIZE = 0x24
-BLEND_STATE_UNWRITTEN = (0x03,)
+BLEND_STATE_SIZE = int(STATE_CONTRACT["EU4_GFX_BLEND_STATE_SIZE"])
+BLEND_DESCRIPTOR_SIZE = int(STATE_CONTRACT["EU4_GFX_BLEND_DESCRIPTOR_SIZE"])
+BLEND_STATE_UNWRITTEN = tuple(STATE_CONTRACT["EU4_GFX_BLEND_STATE_UNWRITTEN"])
 RASTER_STATE_FUNCTION = "_GfxCreateRasterizerState"
 RASTER_STATE_ENTRY = "0x15e9db2"
-RASTER_STATE_SIZE = 0x2C
-RASTER_DESCRIPTOR_SIZE = 0x1A
-RASTER_STATE_DESCRIPTOR_OFFSET = 0x10
-# Bytes 0x0e..0x0f are SOpenGLRasterizerState Init padding; bytes 0x2a..0x2b
-# are the trailing allocation bytes copied from the caller's 0x1c-byte read
-# beyond the 0x1a-byte declared description, so they have no observed source.
-RASTER_STATE_UNWRITTEN = (0x0E, 0x0F, 0x2A, 0x2B)
+RASTER_STATE_SIZE = int(STATE_CONTRACT["EU4_GFX_RASTER_STATE_SIZE"])
+RASTER_DESCRIPTOR_SIZE = int(STATE_CONTRACT["EU4_GFX_RASTER_DESCRIPTOR_SIZE"])
+RASTER_STATE_DESCRIPTOR_OFFSET = int(STATE_CONTRACT["EU4_GFX_RASTER_STATE_DESCRIPTOR_OFFSET"])
+RASTER_STATE_UNWRITTEN = tuple(STATE_CONTRACT["EU4_GFX_RASTER_STATE_UNWRITTEN"])
 CREATE_SAMPLER_FUNCTION = "_GfxCreateSampler"
 CREATE_SAMPLER_ENTRY = "0x15ecf12"
 CREATE_SAMPLER_SIZE = 0x2C
@@ -871,7 +893,16 @@ def evaluate_create_state(original: dict, replacement: dict, *,
                           descriptor_offset: int, object_size: int,
                           unwritten: tuple[int, ...], label: str,
                           effects: tuple[str, ...] = ()) -> dict:
-    if original["descriptor"] != replacement["descriptor"]:
+    descriptor_size = len(replacement["descriptor"])
+    descriptor_unwritten = {
+        offset - descriptor_offset for offset in unwritten
+        if descriptor_offset <= offset < descriptor_offset + descriptor_size
+    }
+    def effective_descriptor(payload: bytes) -> bytes:
+        return bytes(value for offset, value in enumerate(payload)
+                     if offset not in descriptor_unwritten)
+    if effective_descriptor(original["descriptor"]) != \
+            effective_descriptor(replacement["descriptor"]):
         return _disposition(["the effective descriptors differ"], "incomparable")
     if not original["preserved"]:
         return _disposition([f"the original modified the caller's {label} descriptor"],
@@ -893,8 +924,10 @@ def evaluate_create_state(original: dict, replacement: dict, *,
         return _disposition(
             ["both executions created no object; no effect was admitted"], "incomplete")
     findings = []
-    descriptor_end = descriptor_offset + len(replacement["descriptor"])
-    if replacement["object"][descriptor_offset:descriptor_end] != replacement["descriptor"]:
+    descriptor_end = descriptor_offset + descriptor_size
+    if effective_descriptor(
+            replacement["object"][descriptor_offset:descriptor_end]) != \
+            effective_descriptor(replacement["descriptor"]):
         findings.append("the reconstructed object did not copy the admitted descriptor")
     findings += [
         f"the consequential object byte {offset:#x} differs "

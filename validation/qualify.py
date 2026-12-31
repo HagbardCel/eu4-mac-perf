@@ -492,6 +492,7 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
          str(REPO_ROOT / "tools/capture/gl_serialize.mm"),
          str(REPO_ROOT / "validation/host.mm"),
          str(REPO_ROOT / "renderer/adapter_gl.mm"),
+         str(REPO_ROOT / "renderer/gl/drawable.mm"),
          str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL",
         extra_flags=("-framework", "AppKit"))
     recipe.append(link)

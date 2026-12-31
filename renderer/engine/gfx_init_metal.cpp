@@ -146,15 +146,8 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
         return -1;
     }
     void *master = state->master;
-    std::memset(master, 0, kGfxInitMasterSize);  // Deterministically zeroes +0xac..+0xc3 viewport.
-    store_ptr(master, 0, master);
-    store_u32(master, kGfxInitPrimitiveOffset, 4);
-    store_u32(master, kGfxInitWindowSizeOffset, static_cast<std::uint32_t>(state->width));
-    store_u32(master, kGfxInitWindowSizeOffset + 4, static_cast<std::uint32_t>(state->height));
     std::uint32_t field = 0;
     if (handle != nullptr) std::memcpy(&field, static_cast<const std::uint8_t *>(handle) + 0x18, sizeof field);
-    store_u32(master, kGfxInitSourceOffset, field != 0 ? field : 1);
-    store_ptr(master, kGfxInitWindowOffset, state->window);
 
     auto *blend = static_cast<std::uint8_t *>(alloc_zero(*state, kGfxBlendStateHeaderSize));
     auto *depth = blend ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxDepthStateHeaderSize)) : nullptr;
@@ -206,14 +199,12 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
     const std::uint32_t max_tex = eu4_live_metal_max_texture(state->ctx);
     if (max_tex == 0) return abort_fill("max texture dimension unavailable");
 
-    store_ptr(master, kGfxInitBlendSlotOffset, blend);
-    store_ptr(master, kGfxInitDepthSlotOffset, depth);
-    store_ptr(master, kGfxInitRasterSlotOffset, raster);
-    store_ptr(master, kGfxInitFallbackSlotOffset, fallback);
-    auto *bytes = static_cast<std::uint8_t *>(master);
-    std::memcpy(bytes + kGfxInitBlendSnapshotOffset, blend, sizeof kBlendSnap);
-    std::memcpy(bytes + kGfxInitDepthSnapshotOffset, depth, sizeof kDepthSnap);
-    std::memcpy(bytes + kGfxInitRasterSnapshotOffset, raster, sizeof kRasterSnap);
+    gfx_master_initialize(master, blend, depth, raster, fallback);
+    // Documented engine init inputs and independently observed capabilities.
+    store_u32(master, kGfxInitWindowSizeOffset, static_cast<std::uint32_t>(state->width));
+    store_u32(master, kGfxInitWindowSizeOffset + 4, static_cast<std::uint32_t>(state->height));
+    store_u32(master, kGfxInitSourceOffset, field != 0 ? field : 1);
+    store_ptr(master, kGfxInitWindowOffset, state->window);
     store_u32(master, kGfxInitCapsOffset, max_tex);
     auto *caps = static_cast<std::uint8_t *>(master) + kGfxInitCapsOffset;
     caps[4] = 1;  // ARB_texture_non_power_of_two

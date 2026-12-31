@@ -20,4 +20,15 @@ typedef struct {
     int32_t stencil_format;
 } Eu4GlShadowDrawable;
 
+/* One outcome per shadow invocation, emitted after the active boundary settles.
+ * It is the single source for per-selector counters and ordered invocation evidence. */
+typedef enum {
+    EU4_GL_SHADOW_OUTCOME_DISPATCHED = 0,
+    EU4_GL_SHADOW_OUTCOME_DISPATCH_FAILED = 1,
+    EU4_GL_SHADOW_OUTCOME_NESTED = 2,
+    EU4_GL_SHADOW_OUTCOME_UNIMPLEMENTED = 3,
+    EU4_GL_SHADOW_OUTCOME_PREPARATION_FAILED = 4,
+    EU4_GL_SHADOW_OUTCOME_MISSING_PRODUCER = 5,
+} Eu4GlShadowOutcome;
+
 #endif
