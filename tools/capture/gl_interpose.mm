@@ -634,6 +634,7 @@ static uint64_t g_shadow_present_thread;
 static CGLContextObj g_shadow_present_context;
 static bool g_shadow_present_active;
 static bool g_shadow_present_observed;
+static bool g_shadow_engine_started;
 
 struct Transaction {
     Eu4GlAcquisition acquisition;
@@ -884,6 +885,7 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
     if (!g_config.gl_shadow) return;
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
+        g_shadow_engine_started = true;
         if (invocation > g_shadow_max_invocation)
             g_shadow_max_invocation = invocation;
         Transaction *active = g_acquisition.load();
@@ -1853,11 +1855,13 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             NSString *blocked = unsupported;
             if (blocked == nil && immediate != nullptr)
                 blocked = @"immediate_mode_unobserved_in_shadow";
-            if (blocked != nil) {
+            if (blocked != nil && g_shadow_engine_started) {
                 tx->status = fatal ? @"failed" : @"unsupported";
                 tx->failure = blocked;
                 event[@"unsupported"] = blocked;
                 close = true;
+            } else if (blocked != nil) {
+                event[@"startup_unobserved"] = blocked;
             }
             retain_metadata(*tx, tx->submissions, event);
         }
