@@ -1,0 +1,156 @@
+# Phase 2 — Autonomous Inner Loop
+
+[Roadmap](live-shadow-replay-loop.md) · [Verified scenario](boundary-scenario-replay.md)
+· [Return to live execution](live-shadow-outer-loop.md)
+· [Approval required](../../AGENTS.md#8-growth-approval)
+
+**Deliverable.** Give the agent the genuine failure reproduced in Phase 1.
+Have it repair the actual candidate, demonstrate agreement against O, pass
+applicable regressions and return automatically to the original live route.
+The first successful cycle ends with evidence that execution passed the
+previously failing boundary.
+
+## 1. Bind one offline assignment
+
+Extend [the DSH launcher](../../dsh/run.py) and [plugin](../../dsh/plugin/index.js)
+to take the assignment from the trusted controller. Reuse the pinned DSH
+runtime, candidate worktree, locks, model, history, absolute deadline,
+cancellation and checkpoint handling. No separate agent service is needed.
+
+- Keep live launch authority with the Outer Loop. Pass the session a fixed
+  mode, candidate identity, approved source access, verified active scenario,
+  applicable prior scenarios, attempt budget and remaining time. Keep trusted
+  storage paths and launch credentials outside agent arguments.
+- Mount the scenario tool set instead of the open-ended migration preset.
+  The controller owns continuation. Never run two goal controllers in one
+  session. Preserve the existing operating mode for its current users until
+  approved cutover.
+- Start with the first differing call and effect, relevant source and
+  dossier references, input summary, expected and actual observations,
+  latest diagnostics and remaining budget. Fetch detail on demand. Resume
+  a checkpoint only after checking its source and scenario bindings.
+
+A new assignment cannot reset the authorized window. Reserve time to settle
+pending work, checkpoint and restore live state. Do not start a launch when
+the remaining envelope cannot accommodate it.
+
+## 2. Restrict access by responsibility
+
+Use [session guards](../../dsh/plugin/session.js) and
+[tool registration](../../dsh/plugin/tools.js) together. Disabling live
+bindings alone currently leaves other tools available. Register an explicit
+allowlist, enforce it again at invocation and reject unrecognized tools.
+
+| Source responsibility | G assignment | After G completion, M assignment |
+| --- | --- | --- |
+| Candidate G functions and shared recovered semantics | Read and edit | Read only |
+| Candidate Metal functions, backend and translation | Hidden | Read and edit |
+| Required ABI and backend declarations | Read only | Read only |
+| Hooks, build recipes, recording, validators, protected evidence and Git metadata | No direct access | No direct access |
+
+Use the callable bodies separated in Phase 0. Where a mixed file still
+contains trusted plumbing, split the body at that boundary before exposing
+it for editing. Enforce the same roots for searching, reading and writing,
+including path resolution and symlinks. Keep instructions and trusted
+modules outside editable roots. Do not copy the renderer into parallel trees.
+
+Build from an immutable snapshot of the admitted candidate files with the
+trusted build recipe and toolchain. Confine compilation and native execution
+separately from editor permissions. Provide only admitted inputs and fresh
+bounded output to replay. Preserve existing [qualification protections and
+limits](../architecture.md#reference-corpus-limitations-accepted). The agent
+can inspect expectations through diagnostics. The candidate cannot choose
+the expectations, comparator or verdict.
+
+## 3. Expose a small investigation surface
+
+| Tool | Implementation and result |
+| --- | --- |
+| `read`, `grep`, `glob`, `edit`, `write` | Reuse the native file tools under the source restrictions above. Invalidate affected build results on edits. |
+| `eu4_research` | Reuse [indexed research](../../tools/research.py). Add bounded disassembly for a resolved function or address range in the pinned executable using the admitted toolchain. |
+| `inspect_scenario` | Select a bounded call range, object lifetime, shader, resource observation or latest difference within the assignment. Reuse [evidence inspection](../../tools/evidence.py), [workload attribution](../../tools/workload_view.py) and comparator diagnostics. |
+| `check_scenario` | Accept no paths, build options, expectations or policy overrides. Run the bound checks below and return the first actionable difference or the trusted outcome. |
+| `escalate` | Return the blocker, last reached boundary and relevant evidence. Close admission and preserve the checkpoint. |
+
+Support investigation of a failing prior scenario through the same bounded
+inspection tool. Keep the active assignment and regression set fixed.
+No shell, background jobs, user-selected execution, live tools, manual
+progress commands, goal management or qualification are exposed.
+
+## 4. Validate one source snapshot
+
+Use the [Phase 1 executor](boundary-scenario-replay.md#4-admit-the-scenario-for-correction)
+for both stages. The trusted checker owns the following sequence.
+
+1. Bind source contents, including shared dependencies, to the current
+   workspace revision and edits. Record harness, comparison rules, compiler,
+   SDK and target architecture. Build the offline host from this snapshot.
+2. Run the active scenario from its initial state. Report build failures,
+   remaining mismatches or the next missing function with their evidence.
+   Keep correcting the same case while the recording is sufficient.
+3. Only after the active case passes, run all previously passed failure
+   scenarios for this mode on that build, each from fresh state. Derive
+   the set from retained trusted passes, including corrections awaiting
+   live confirmation. Record an empty first set explicitly. A missing
+   required case blocks the pass. Carry forward applicable reviewed effects
+   and controls even if the current case does not exercise them.
+4. Build and verify the corresponding live library from the same source.
+   Reuse [candidate snapshot and dependency checks](../../tools/candidate.py).
+   Verify the installed-site contract and artifact identity before launch.
+5. The trusted owner writes an immutable outcome in its protected output
+   area. Bind the input and expectation digests, regression membership,
+   actual host and library digests, observations, rules and source closure.
+   Invalidate the result if any applicable binding changes.
+
+Build errors and scientific failures return to the agent within its budget.
+A regression identifies the failed case and effect. The next check again
+starts with the active case. Missing evidence, a broken executor or an
+operational refusal cannot be resolved by weakening a check. Stop and
+escalate. Keep diagnostic results separate from independent qualification.
+
+## 5. Continue live execution
+
+On a trusted pass, close editing, join outstanding work and use the existing
+checkpoint owner. Verify that the settled commit contains the exact tested
+source, accounting for a change of Git identity at checkpoint. Reject any
+late edit or artifact substitution. Record the correction in the existing
+session history with its evidence and remaining limits.
+
+The Outer Loop consumes the bound result once without running offline checks
+again. Launch through the same authorized route with the verified library
+and fresh launch receipts. Require actual dispatch at the former failure
+and evidence of the corrected effect, then observe continued execution.
+
+| Live outcome | Action |
+| --- | --- |
+| Former failure corrected and next issue reached | Preserve the correction, retain the passing scenario for regression and hand the next genuine issue to Phase 1. |
+| Configured situation completes with required observations | Report verified coverage and continue the configured sequence. |
+| Same discrepancy immediately recurs | Stop and compare live and replay inputs, dispatch and observations. Escalate the disagreement. |
+| Former boundary not reached or correspondence uncertain | Leave live correction unverified. Report the changed route or missing evidence. |
+| Deadline, cancellation, explicit escalation or operational failure | Close admission, settle owned work, checkpoint and report any uncertainty. Never retry a terminal live failure. |
+
+**Exit evidence.** Link the original failure, verified offline reproduction,
+candidate change, active and regression results, checkpoint and fresh live
+observation beyond the failure. Exercise applicable DSH integration controls
+for denied access, stale outcomes, cancellation and settlement alongside
+this work. A successful cycle advances G reconstruction. Only the separate
+[G completion review](../architecture.md#complete-g-before-resuming-metal-migration)
+can reopen Metal migration.
+
+## Cost and retirement
+
+At `f8a2dc54` the DSH launcher and plugin comprise 3,024 lines, including
+370 in `progress.js`. Reuse session and file-tool enforcement. Allow roughly
+250–450 net lines for assignment and access, 200–400 for inspection and
+research, and 300–600 for checked builds, receipts and controller handoff.
+These estimates assume the existing runtime can host a constrained assignment.
+
+| Prospective net LOC | Scientific harness | Enabling | Permanent controls | Harness total |
+| --- | ---: | ---: | ---: | ---: |
+| Phase 2 | 150–300 | 600–1,150 | 150–300 | 900–1,750 |
+
+The actual G correction is migration work. Its size depends on the genuine
+failure and has no harness LOC limit. Take no advance credit for retiring
+`eu4_progress`. At cutover, preserve its applicable effect, correspondence
+and stale-evidence checks before removing superseded orchestration. Refresh
+estimates under the [shared budget rules](live-shadow-replay-loop.md#implementation-and-source-accounting).

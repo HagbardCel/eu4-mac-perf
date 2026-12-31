@@ -599,6 +599,68 @@ approved clean validator checkout with a fresh trusted output directory; the
 candidate's workspace-write confinement never governs that fixed invocation.
 Model-supplied filesystem paths are always relative to the bound candidate.
 
+### Intended live-shadow to replay loop
+
+**Target design only.** The current [reconstruction procedure](#reconstruction-methodology)
+and [native agent integration](#native-agent-integration) remain in force.
+The [phased roadmap](plans/live-shadow-replay-loop.md) requires separate
+[operator approvals](../AGENTS.md#8-growth-approval) for implementation and
+cutover.
+
+#### Complete G before resuming Metal migration
+
+First reconstruct the full EU4 OpenGL rendering path in **G**, with authentic
+**O** as the live reference. Keep existing **M** functions and regression
+controls working. Limit M changes to necessary harness adaptations during
+this stage. A verified G function or a clean run through one save cannot
+unlock M development.
+
+Before resuming M migration, review the candidate revision against all three
+conditions and record the decision with the existing dossiers and evidence.
+
+1. Account for every rendering boundary from initialization through shutdown.
+   Document which behavior stays in EU4, which portions require substitution
+   and which functions require full replacement. Include indirect dependencies
+   and resource lifetimes.
+2. Establish actual reconstructed dispatch and exact authentic O/G agreement
+   for every required replacement and its consequential effects. Untested,
+   unsupported or unresolved required behavior blocks completion.
+3. Demonstrate clean cumulative G across the agreed situations, including
+   corresponding intermediate effects and frames. Record coverage and any
+   limits explicitly. Review requires both the inventory and the live results.
+
+After approval, use the same loop in **M** mode with verified G read-only.
+Compare M directly with O and establish applicable G/M correspondence. If a
+G defect or missing required path emerges, pause affected M work, checkpoint
+the evidence and return to G in a separate session. Correct and revalidate
+G, review the affected completion evidence and refresh dependent comparisons
+before resuming. Each session has one fixed mode.
+
+#### Live discovery and offline correction
+
+The [Outer Loop](plans/live-shadow-outer-loop.md) starts at authentic EU4
+initialization with the entire registered G implementation enabled. The
+existing launch and restoration owners run the configured situation. O drives
+the game. The shadow consumes corresponding inputs and owns its mutable state
+and GPU resources. The first genuine discrepancy selects the work. Preserve
+its boundary and let O complete the frame where possible.
+
+At handoff, one [offline executor](plans/boundary-scenario-replay.md) checks
+that the current candidate reproduces the same failure from the recorded
+inputs. The [Inner Loop](plans/autonomous-inner-loop.md) edits the permitted
+implementation and uses that executor for the active scenario and regressions.
+Only a trusted pass for the current build returns control to live execution.
+The [scenario contract](plans/live-shadow-replay-loop.md#replay-scenario-contract)
+defines how to distinguish a reproduced failure from missing evidence.
+
+Both loops reuse the reconstructed functions, shared engine semantics and
+native backends. Boundary replay exercises the functions themselves. Existing
+canonical workload replay remains available to isolate backend errors.
+Matching frames alone leave unobserved CPU and GPU effects open. Shadow
+execution is migration instrumentation. Production M must separately
+demonstrate exclusive startup, rendering and shutdown without operational GL.
+[Independent qualification](#qualification) retains its own authority.
+
 ## Qualification
 
 Independent qualification runs from an approved, clean validator revision in a
