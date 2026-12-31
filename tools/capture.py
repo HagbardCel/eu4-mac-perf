@@ -1453,7 +1453,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         if not _integer(invocation) or invocation < 1 or invocation <= previous or \
                 not _integer(parent) or parent < 0 or \
                 not _integer(thread) or thread < 1 or \
-                _address(caller) in (None, 0) or \
+                _address(caller) is None or \
                 type(nested) is not bool or \
                 raw.get("outcome") not in SHADOW_OUTCOMES or \
                 raw.get("outcome_conflict") is not None:
@@ -1465,6 +1465,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                 return
         elif parent != 0 or raw["outcome"] == "nested":
             integrity.append("a top-level shadow invocation has an invalid parent or outcome")
+            return
+        if not nested and _address(caller) == 0:
+            integrity.append("a top-level shadow invocation has no caller identity")
             return
         record = {
             "selector": selector, "invocation": invocation, "parent": parent,

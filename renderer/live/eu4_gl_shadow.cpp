@@ -1850,9 +1850,24 @@ bool prepare_initialize_texture(Call &call, void *header, const void *descriptio
     return true;
 }
 
+bool texture_format_compressed(uint32_t format) {
+    return format >= 1u && format <= 6u;
+}
+
 bool texture_readback_supported(const uint8_t *header) {
     const uint32_t format = load_u32(header, 0x30);
-    return format != 0 && !(format >= 1u && format <= 6u);
+    return format != 0;
+}
+
+bool read_compressed_texture_level(GLenum target, GLint level, std::size_t bytes,
+                                   void *pixels) {
+    using GetCompressed = void (*)(GLenum, GLint, void *);
+    void *symbol = dlsym(RTLD_DEFAULT, "___glewGetCompressedTexImage");
+    if (symbol == nullptr) return false;
+    auto get = *reinterpret_cast<GetCompressed *>(symbol);
+    if (get == nullptr) return false;
+    get(target, level, pixels);
+    return glGetError() == GL_NO_ERROR;
 }
 
 
@@ -1885,7 +1900,14 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
 bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum target,
                           uint32_t level, uint32_t width, uint32_t height,
                           std::vector<uint8_t> &out) {
-    const std::uint64_t bytes64 = static_cast<std::uint64_t>(width) * height * 4u;
+    const uint32_t format = load_u32(header, 0x30);
+    const bool compressed = texture_format_compressed(format);
+    const std::uint64_t blocks =
+        (static_cast<std::uint64_t>(width) + 3u) / 4u *
+        ((static_cast<std::uint64_t>(height) + 3u) / 4u);
+    const std::uint64_t bytes64 = compressed
+        ? blocks * (format <= 2u ? 8u : 16u)
+        : static_cast<std::uint64_t>(width) * height * 4u;
     if (bytes64 > SIZE_MAX || width == 0 || height == 0) return false;
     if (!texture_readback_supported(header)) return false;
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
@@ -1911,7 +1933,10 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
               static_cast<uint32_t>(actual_height) == height;
     if (ok) {
         out.resize(static_cast<std::size_t>(bytes64));
-        ok = read_bound_texture(target, static_cast<GLint>(level), out.data()) == GL_NO_ERROR;
+        ok = compressed
+            ? read_compressed_texture_level(target, static_cast<GLint>(level),
+                                            static_cast<std::size_t>(bytes64), out.data())
+            : read_bound_texture(target, static_cast<GLint>(level), out.data()) == GL_NO_ERROR;
     }
     glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
