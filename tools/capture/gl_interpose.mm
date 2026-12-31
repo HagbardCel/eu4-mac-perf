@@ -1548,6 +1548,15 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
         pthread_threadid_np(NULL, &thread);
         bool current = context.CGLContextObj && context.CGLContextObj == CGLGetCurrentContext();
         if (g_config.gl_shadow) {
+            if (g_shadow_context != nullptr &&
+                context.CGLContextObj == g_shadow_context) {
+                // G's private drawable mirrors the presentation transition but
+                // is not an original engine presentation.
+                pthread_mutex_unlock(&g_transaction_lock);
+                g_flush(context, selector);
+                g_recursing = 0;
+                return;
+            }
             Transaction *tx = g_acquisition.load();
             bool close = false;
             if (tx != nullptr && g_shadow_present_active) {
