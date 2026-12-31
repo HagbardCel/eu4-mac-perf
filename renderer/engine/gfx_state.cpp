@@ -198,33 +198,57 @@ void *gfx_create_default_raster_state() noexcept {
 }
 
 bool gfx_is_default_blend_state(const void *header) noexcept {
-    if (header == nullptr) return false;
     const auto *bytes = static_cast<const std::uint8_t *>(header);
-    return std::memcmp(bytes, kGfxDefaultBlendSnapshot,
-                       sizeof kGfxDefaultBlendSnapshot) == 0 &&
-           std::memcmp(bytes + kGfxBlendDescriptorOffset,
-                       kGfxDefaultBlendDescriptor,
-                       sizeof kGfxDefaultBlendDescriptor) == 0;
+    if (bytes == nullptr) return false;
+    // Original state allocation is not zeroed: header byte 0x03 and descriptor
+    // bytes 0x02..0x03 are GetDefault*/Init padding.
+    const auto *snap = reinterpret_cast<const std::uint8_t *>(kGfxDefaultBlendSnapshot);
+    for (std::size_t offset = 0; offset < sizeof kGfxDefaultBlendSnapshot; ++offset) {
+        if (offset == 0x03) continue;
+        if (bytes[offset] != snap[offset]) return false;
+    }
+    const auto *desc = reinterpret_cast<const std::uint8_t *>(kGfxDefaultBlendDescriptor);
+    for (std::size_t offset = 0; offset < sizeof kGfxDefaultBlendDescriptor; ++offset) {
+        if (offset == 0x02 || offset == 0x03) continue;
+        if (bytes[kGfxBlendDescriptorOffset + offset] != desc[offset]) return false;
+    }
+    return true;
 }
 
 bool gfx_is_default_depth_state(const void *header) noexcept {
-    if (header == nullptr) return false;
     const auto *bytes = static_cast<const std::uint8_t *>(header);
-    return std::memcmp(bytes, kGfxDefaultDepthSnapshot,
-                       sizeof kGfxDefaultDepthSnapshot) == 0 &&
-           std::memcmp(bytes + kGfxDepthDescriptorOffset,
-                       kGfxDefaultDepthDescriptor,
-                       sizeof kGfxDefaultDepthDescriptor) == 0;
+    if (bytes == nullptr) return false;
+    const auto *snap = reinterpret_cast<const std::uint8_t *>(kGfxDefaultDepthSnapshot);
+    for (std::size_t offset = 0; offset < sizeof kGfxDefaultDepthSnapshot; ++offset) {
+        if (offset == 0x02 || offset == 0x03 || offset == 0x09 ||
+            offset == 0x0a || offset == 0x0b)
+            continue;
+        if (bytes[offset] != snap[offset]) return false;
+    }
+    const auto *desc = reinterpret_cast<const std::uint8_t *>(kGfxDefaultDepthDescriptor);
+    for (std::size_t offset = 0; offset < sizeof kGfxDefaultDepthDescriptor; ++offset) {
+        if (offset == 0x01 || offset == 0x02 || offset == 0x03 ||
+            offset == 0x0d || offset == 0x0e || offset == 0x0f)
+            continue;
+        if (bytes[kGfxDepthDescriptorOffset + offset] != desc[offset]) return false;
+    }
+    return true;
 }
 
 bool gfx_is_default_raster_state(const void *header) noexcept {
-    if (header == nullptr) return false;
     const auto *bytes = static_cast<const std::uint8_t *>(header);
-    return std::memcmp(bytes, kGfxDefaultRasterSnapshot,
-                       sizeof kGfxDefaultRasterSnapshot) == 0 &&
-           std::memcmp(bytes + kGfxRasterDescriptorOffset,
-                       kGfxDefaultRasterDescriptor,
-                       sizeof kGfxDefaultRasterDescriptor) == 0;
+    if (bytes == nullptr) return false;
+    const auto *snap = reinterpret_cast<const std::uint8_t *>(kGfxDefaultRasterSnapshot);
+    for (std::size_t offset = 0; offset < sizeof kGfxDefaultRasterSnapshot; ++offset) {
+        if (offset == 0x0e || offset == 0x0f) continue;
+        if (bytes[offset] != snap[offset]) return false;
+    }
+    const auto *desc = reinterpret_cast<const std::uint8_t *>(kGfxDefaultRasterDescriptor);
+    for (std::size_t offset = 0; offset < sizeof kGfxDefaultRasterDescriptor; ++offset) {
+        if (offset == 0x09 || offset == 0x0a || offset == 0x0b) continue;
+        if (bytes[kGfxRasterDescriptorOffset + offset] != desc[offset]) return false;
+    }
+    return true;
 }
 
 void gfx_destroy_state(void *header) noexcept { ::operator delete(header); }

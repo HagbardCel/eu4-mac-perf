@@ -1150,6 +1150,11 @@ bool compare_master(const uint8_t *o_master, const char *kind_reason) {
             const std::size_t field = kGfxDrawVertexBuffer0Offset + slot * 8u;
             if (i >= field && i < field + sizeof(void *)) pointer_field = true;
         }
+        // State-header padding bytes are unwritten by the original Init and
+        // setter; the state contracts exclude them from comparison.
+        if (i == 0x0f || i == 0x32 || i == 0x33 || i == 0x39 || i == 0x3a ||
+            i == 0x3b || i == 0x62 || i == 0x63)
+            pointer_field = true;
         if (!pointer_field && o_bytes[i] != g_bytes[i]) {
             offset = i;
             goto mismatch;
@@ -4169,6 +4174,18 @@ extern "C" int eu4_gl_shadow_test_default_state_setter(void) {
     void *o_depth = gfx_create_default_depth_state();
     void *o_raster = gfx_create_default_raster_state();
     if (o_blend == nullptr || o_depth == nullptr || o_raster == nullptr) return 0;
+    // Original operator-new state objects leave these padding bytes unwritten;
+    // the shared default-state recognizer must ignore them.
+    static_cast<uint8_t *>(o_blend)[0x03] = 0xaa;
+    static_cast<uint8_t *>(o_blend)[kGfxBlendDescriptorOffset + 0x02] = 0xbb;
+    static_cast<uint8_t *>(o_blend)[kGfxBlendDescriptorOffset + 0x03] = 0xcc;
+    static_cast<uint8_t *>(o_depth)[0x02] = 0xaa;
+    static_cast<uint8_t *>(o_depth)[0x09] = 0xbb;
+    static_cast<uint8_t *>(o_depth)[kGfxDepthDescriptorOffset + 0x01] = 0xcc;
+    static_cast<uint8_t *>(o_depth)[kGfxDepthDescriptorOffset + 0x0e] = 0xdd;
+    static_cast<uint8_t *>(o_raster)[0x0e] = 0xaa;
+    static_cast<uint8_t *>(o_raster)[0x0f] = 0xbb;
+    static_cast<uint8_t *>(o_raster)[kGfxRasterDescriptorOffset + 0x09] = 0xcc;
     std::memcpy(o_master.data() + 0x80, &o_blend, sizeof o_blend);
     std::memcpy(o_master.data() + 0x88, &o_depth, sizeof o_depth);
     std::memcpy(o_master.data() + 0x90, &o_raster, sizeof o_raster);
