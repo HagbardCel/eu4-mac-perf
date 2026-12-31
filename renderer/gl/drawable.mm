@@ -192,7 +192,6 @@ Eu4Status eu4_gl_native_drawable_open(const Eu4GlDrawableSpec *desired,
     [window setSharingType:NSWindowSharingNone];
     [window setCollectionBehavior:NSWindowCollectionBehaviorTransient |
                                   NSWindowCollectionBehaviorIgnoresCycle];
-    [window orderBack:nil];
     [context setView:view];
     [context makeCurrentContext];
     CGLContextObj cgl = (CGLContextObj)[context CGLContextObj];
