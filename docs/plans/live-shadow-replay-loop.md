@@ -1,252 +1,259 @@
-# Hard-Coded Live-Shadow to Replay Migration Loop
+# G-first live shadow and offline replay
 
-**Status:** Target-design architectural roadmap only. Merging this document
-authorizes no implementation, source-budget increase, live EU4 session,
-validator revision, or execution-model change under
-[AGENTS.md](../../AGENTS.md#8-growth-approval). Each phase below requires a
-separate §8 approval before code changes begin. Permanent operating policy stays
-in [AGENTS.md](../../AGENTS.md), the architecture summary is in
-[docs/architecture.md](../architecture.md#intended-live-shadow-to-replay-loop),
-and sibling plans are indexed in [docs/plans/README.md](README.md).
+**Target design only.** This roadmap grants no implementation, budget,
+live-session, validator or cutover approval. The [current operating rules](../../AGENTS.md)
+remain in force. Each phase requires prior [§8 approval](../../AGENTS.md#8-growth-approval).
 
-## Core Architectural Invariants
+Build the smallest loop that can discover a real rendering defect, reproduce
+it offline, correct it and verify the correction in EU4. Add capabilities
+when a measured limitation or observed failure calls for them. Preserve
+isolation, evidence integrity and candidate-produced state from the first
+experiment.
 
-1. **Single fixed mode per run.** Each session is launched as either a **G run**
-   or an **M run**—never both in the same run.
-2. **In-process live shadow with O as the sole live authority (for both G and M).**
-   One live EU4 process runs authentic **O** while shadowing calls into candidate
-   G or candidate M, eliminating cross-run timing, RNG and animation
-   non-determinism. **G** exists to make reverse-engineered semantics explicit,
-   readable and verified against O as read-only semantic input for M (and
-   optional offline functional equality checks); for the live shadow renderer,
-   **O is the only authority**. In-process shadowing alongside O is strictly
-   migration-time instrumentation per [AGENTS.md](../../AGENTS.md#1-objective);
-   final production M remains exclusive Metal with zero operational GL
-   dependency.
-3. **Explicit in-scope function boundary.** The shadowed and replayed boundary
-   is an explicit, harness-owned **in-scope function list** (initially all
-   functions that directly interact with the OpenGL framework—not hard-coded to
-   a `_Gfx*` naming prefix).
-4. **Uniform completed-frame capture on discrepancy or unimplemented stub.**
-   - **G run triggers:** unimplemented in-scope function hit, compared
-     memory-state mismatch vs. O, or frame-pixel mismatch vs. O.
-   - **M run triggers:** unimplemented in-scope function hit or frame-pixel
-     mismatch vs. O (memory state is not a live trigger for M).
-   - **In both G and M runs**, when an unimplemented in-scope function or
-     mid-frame discrepancy is hit, **O finishes the current frame** and its
-     frame pixels are captured; for **G runs**, O's respective exit memory and
-     registers at that call are also captured.
-5. **Strict loop separation.**
-   - The **Outer Loop** runs **live EU4 only** (across configured saves and
-     situations, including pause and unpause) and **never runs replay
-     scenarios**.
-   - The **Inner Loop** runs **offline replay scenarios only** (strictly
-     focused on failures detected by the Outer Loop plus prior passed failure
-     scenarios as regression) and **never launches live EU4**.
-6. **Two self-contained candidate trees (`renderer/g/` and `renderer/m/`).**
-   All live-shadow, hook, patching, scenario, replay and controller plumbing
-   lives outside both trees and is invisible to the local agent.
-   - **G run:** `renderer/g/` is visible and editable; `renderer/m/` is hidden.
-   - **M run:** `renderer/g/` is **visible read-only** (`renderer/m/` may
-     `#include` and reuse verified pure headers and helpers from `renderer/g/`);
-     only `renderer/m/` (M boundary functions, Metal backend and shader
-     translation) is editable.
-7. **M-vs-G-bug non-blocking rule and escalation.** Because O is M's live
-   authority, if M suspects a bug in read-only `renderer/g/`, M does not
-   block—it implements O-faithful behavior inside `renderer/m/` and logs a
-   non-blocking diagnostic note. `outer_controller` halts, checkpoints and
-   escalates to the operator on:
-   - a scenario failing to reproduce the live discrepancy before handoff,
-   - an immediate repeat of the same live discrepancy after an Inner Loop pass,
-   - Inner Loop attempt/time budget exhaustion or explicit agent `escalate`, or
-   - an operational or harness failure.
-8. **Controller lifecycle.** An explicit small controller in code drives both
-   loops (invoking a constrained local agent session per scenario by reusing
-   DSH's model/tool runtime or a minimal CLI agent runner), designed to
-   eventually **retire** DSH's open-ended `/goal` and `eu4_progress`
-   orchestration rather than running two parallel agent controllers.
+## Migration order
 
-## Architecture Flow
+The [G completion criteria](../architecture.md#complete-g-before-resuming-metal-migration)
+govern both loops. The phases below deliver the harness. Completing a harness
+phase never authorizes Metal migration.
+
+1. **Reconstruct G first.** Run authentic original OpenGL (O) with reconstructed
+   OpenGL (G) as the shadow. Preserve the existing Metal (M) implementation
+   and controls. Adapt their integration only as needed. Review every rendering
+   boundary, exact O/G proof for all required replacements and clean cumulative
+   execution across the agreed situations before opening M work.
+2. **Resume M after that review.** Reuse the loop with M as the shadow. O
+   remains the live reference. Use verified G read-only to understand and
+   localize differences. Establish applicable G/M and direct O/M agreement.
+   Investigate suspected G defects against O. A confirmed G gap suspends
+   affected M work until a separate G run corrects it and the affected
+   evidence has been revalidated and reviewed.
+
+Bind one mode per session. A clean shadow run covers the exercised situations.
+Exclusive M execution and [independent qualification](../architecture.md#qualification)
+remain separate requirements.
+
+## Architecture flow
 
 ```mermaid
 flowchart TD
-  subgraph outer["Outer Loop: Live EU4 + In-Process Shadow (fixed mode: G or M; authority: O)"]
-    live["Run live EU4 across configured save(s) / pause & unpause"]
-    disc{"First discrepancy?"}
-    done["Outer loop clean (all configured live runs passed; not qualification)"]
-    repeat{"Same live discrepancy immediately repeated?"}
-    build_sc["Finish frame on O & build replay scenario (O pixels; + O memory/registers for G)"]
-    repro{"Scenario reproduces failure?"}
-    invoke["Invoke Inner Loop with verified failing scenario"]
-    check_res{"Inner loop returned trusted passed?"}
-    esc["Stop, checkpoint & escalate to operator"]
-
-    live --> disc
-    disc -- "No" --> done
-    disc -- "Yes" --> repeat
-    repeat -- "Yes (incomplete capture)" --> esc
-    repeat -- "No" --> build_sc --> repro
-    repro -- "No" --> esc
-    repro -- "Yes" --> invoke --> check_res
-    check_res -- "Yes" --> live
-    check_res -- "No" --> esc
+  subgraph outer["Outer Loop · live EU4"]
+    live["O drives EU4 alongside the selected shadow"] --> issue{"Discrepancy detected?"}
+    issue -->|Yes| retain["Retain the first trigger and finish the O frame if possible"]
+    issue -->|No| settle["Settle the launch and verify restoration"]
+    retain --> settle
+    settle -->|Verified clean run| more{"More configured situations?"}
+    more -->|Yes| live
+    more -->|No| clean["Report observed coverage"]
   end
-
-  subgraph inner["Inner Loop: Offline Replay Only (constrained local agent, no bash)"]
-    agent["Agent investigates & edits (G: g/ RW; M: g/ RO + m/ RW)"]
-    val["Replay validator (check_scenario): build + active scenario -> prior scenarios"]
-    store[("Trusted receipt store (uneditable by agent)")]
-    inner_done{"Trusted outcome == passed?"}
-    ret_pass["Return passed"]
-    ret_esc["Return escalated / budget exhausted"]
-
-    agent --> val --> store --> inner_done
-    inner_done -- "No (within budget)" --> agent
-    inner_done -- "Yes" --> ret_pass
-    agent -- "escalate / budget exhausted" --> ret_esc
+  settle -->|Failed restoration or incomplete evidence| halt["Checkpoint and escalate"]
+  settle -->|Verified discrepancy| repeatQ{"Immediate repeat after a pass?"}
+  repeatQ -->|Yes| halt
+  repeatQ -->|No| build["Build the scenario from the recorded prefix"]
+  build --> repro{"Offline executor reproduces the same failure?"}
+  repro -->|No| halt
+  subgraph inner["Inner Loop · offline only"]
+    edit["Inspect and edit the candidate"] --> check["Replay the active scenario"]
+    check -->|Build failure or unresolved effect| edit
+    check -->|Pass| regression["Replay prior passed scenarios for this mode"]
+    regression -->|Regression| edit
+    regression -->|Pass| receipt["Record trusted pass for this build"]
   end
-
-  invoke -. "calls" .-> agent
-  ret_pass -. "returns" .-> check_res
-  ret_esc -. "returns" .-> check_res
+  repro -->|Yes| edit
+  edit -->|Blocked or budget exhausted| halt
+  receipt --> live
 ```
 
-## Replay Scenario Contract
+The Outer Loop detects missing implementations and frame differences in
+both modes. In G it also checks selected memory effects against O. Compare
+consequential engine-visible and GPU effects in either mode as needed.
+Stop shadow execution at the first discrepancy and let O continue recording.
 
-- **Boundary:** Explicit harness-owned in-scope function list. The offline
-  replay host invokes the candidate's actual compiled G or M boundary functions
-  directly—no EU4 process and no artificial state-hydration path.
-- **Temporal scope and inputs:** Prefix boundary-call stream from init through
-  the failing frame, containing:
-  - ordered in-scope calls (exact function RVA, normalized symbol, scalar and
-    register arguments, and O-to-candidate handle/pointer mappings),
-  - content-addressed, deduplicated binary blobs (vertex/index buffers, texture
-    payloads and shader sources),
-  - per-call entry memory deltas for engine-owned structs mutated outside the
-    boundary between calls, and
-  - optional dependency pruning of dead prior-frame draws for deep frames,
-    always gated by the mandatory pre-handoff reproduction check.
-- **Immutable expected O observation (sole pass/fail authority):**
-  - G memory or stub trigger → O's exit registers and compared memory regions
-    (with pointer/handle identity normalization) plus O's frame pixels at the
-    completed frame boundary.
-  - G or M pixel trigger (and M stub trigger) → O's exact frame pixels at the
-    completed frame boundary.
-- **Pre-handoff self-verification:** `scenario_builder` must replay the
-  constructed scenario against the current candidate and confirm it reproduces
-  the detected live discrepancy before handoff; otherwise `outer_controller`
-  escalates immediately.
-- **Diagnostic localization (`inspect_scenario`):** Exposes call, input and diff
-  inspection, plus free offline **G-vs-M intermediate draw/target bisection** in
-  M runs (diagnostic aid only; O's frame pixels remain the sole pass/fail
-  authority) and optional failing-frame O target/draw snapshots in G runs.
+The controller owns the deadline, checkpoints and escalation. A terminal
+operational failure at any step stops execution and invokes the existing
+cleanup and reporting rules. A clean run requires all requested observations
+and verified settlement. The controller accepts a trusted pass only for the
+current source and bound scenarios. It then verifies continued live
+execution without repeating offline validation.
 
-## Tool and Component Capabilities
+## Reuse and ownership
 
-### Outer Loop Components (Harness-Owned Only — Never Exposed to Local Agent)
+Start with the existing [implementation owners](../architecture.md#owners).
+Separate candidate code from trusted instrumentation only where a function
+needs an independent execution context or a narrower edit boundary.
 
-| Component | Responsibility | Inputs / Scope | Outputs & Trust Boundary |
-| --- | --- | --- | --- |
-| `live_shadow_runner` | Runs live authentic EU4 in-process with O as sole authority and candidate G or M shadowing the explicit in-scope function list across configured live situations/saves (including pause and unpause). Reuses `tools/live_session.py` and `tools/original_process.py` for host lease, BetterDisplay isolation, focus guard, settings/save restoration and process cleanup. | Fixed mode (`g` or `m`), configured save/situation sequence, compiled `x86_64` candidate live library, pinned EU4 binary and in-scope function table. | Returns `clean` (all configured live runs completed with zero discrepancies), `discrepancy` (first trigger metadata + recorded call/memory/blob stream through completed O frame + O frame pixels [+ O exit memory/registers for G]), or `operational_failure`. Stops immediately on isolation or cleanup failure. |
-| `stub_scaffolder` | Pre-generates or auto-scaffolds declarative stubs and shadow hooks for in-scope functions that have not yet been reconstructed, outside the agent's editable tree (placing only the stub function body inside `renderer/g/` or `renderer/m/`). | Explicit in-scope function list (RVA, signature, normalized symbol) and detected unimplemented call. | Ready-to-edit stub file in the active candidate tree plus wired shadow hook in harness plumbing; agent never edits hook/patch tables. |
-| `scenario_builder` | Packages a detected live failure into an immutable boundary-call-stream replay scenario (content-addressed blobs, handle mappings, entry memory deltas, optional dead-draw pruning, immutable O expected observation) and runs a mandatory pre-handoff reproduction check against the current candidate. | Raw live-shadow discrepancy capture plus current candidate replay binary. | Verified failing `S_active` bundle stored in harness-owned read-only storage, or `reproduction_failed` (causing immediate Outer Loop escalation). |
-| `outer_controller` | Hard-coded outer state machine owning mode selection, live-shadow invocation, repeat-discrepancy detection (halting if the exact same live discrepancy recurs immediately after an Inner Loop pass), Inner Loop invocation/timeout/budget enforcement, Git checkpointing and operator escalation reports. | Launch bindings (mode, saves, deadline, budgets), `live_shadow_runner`, `scenario_builder` and trusted receipt store. | Deterministic transitions: invokes Inner Loop on verified failing scenario; re-runs `live_shadow_runner` only when Inner Loop returns trusted `passed` (never re-runs replay itself); stops cleanly with structured report on `clean`, `escalated` or operational failure. |
+| Existing implementation | Adaptation |
+| --- | --- |
+| `renderer/live/eu4_gl_live.cpp` and `eu4_metal_live.mm` | Reuse reconstructed function bodies. Separate access to process state, patch installation, window handling and process termination from callable rendering behavior as needed. |
+| `renderer/engine/`, `renderer/gl/` and `renderer/metal/` | Maintain one implementation of shared recovered semantics. Reuse each backend's native resources, shaders, synchronization and submission strategy. |
+| Live patcher, `tools/capture/` and trace observations | Reuse admitted sites, ABI knowledge and GPU readback to observe boundary inputs and original effects. |
+| `tools/live_session.py` and `tools/original_process.py` | Keep lease, display and focus isolation, owned process cleanup, settings and save restoration, and receipts with their current owners. |
+| `validation/live_host.mm` and the existing replay host | Extend direct calls to compiled candidate functions for boundary replay. Keep canonical workload replay for backend and shader diagnosis. |
+| Shared observation schedule, `tools/compare.py` and `validation/function_compare.py` | Reuse logical resource identities, normalized pixels, effect contracts, provenance and regression controls across both modes. |
+| DSH and existing research tools | Reuse model execution, confinement, pinned research, session history, deadlines, cancellation and checkpoints. |
 
-### Inner Loop Tools (Constrained Local Agent Surface — Strictly Offline, No `bash`)
+The harness inventories direct GL callers, then accounts for indirect
+dependencies, initialization, lifetimes and shutdown. Classify observed
+behavior as retained, partially replaced or fully reconstructed. Preserve
+compatible original work. Scaffold a missing replacement only after its ABI
+and scope are established. Keep hooks and patch tables harness-owned.
 
-| Tool | Purpose & Capabilities | Confinement & Trust Boundary |
-| --- | --- | --- |
-| Mode-confined file tools (`read`, `grep`, `glob`, `edit`, `write`) | Inspect and edit reconstructed candidate source files. | **G run:** `renderer/g/` RW; `renderer/m/` and all harness/plumbing/tests/validation/docs hidden. **M run:** `renderer/g/` **RO** (M may `#include` pure verified headers/helpers from `renderer/g/`); `renderer/m/` RW; everything else hidden. Rejects symlinks escaping allowed roots, `.git` paths and trusted scenario/receipt storage. |
-| `eu4_research` | Read-only static reverse engineering over the pinned original EU4 executable: indexed Ghidra pseudocode operations (`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`) **plus a new read-only `disassemble` operation** (bounded address/function disassembly of the pinned EU4 binary, replacing ad-hoc `bash` `llvm-objdump`). | Strictly read-only; executable and corpus identity pinned by the harness (agent cannot select binaries, paths or databases). |
-| `inspect_scenario` | Read-only inspection of active failing scenario `S_active` and latest `check_scenario` failure diagnostics: trigger metadata, hit unimplemented stubs, bounded boundary-call/argument/struct/shader/resource inspection, differing registers and memory offsets/bytes (G), pixel diff stats/bounding boxes/diff PNG viewing (bounded image inspection). **Pixel localization:** free offline **G-vs-M intermediate draw/target bisection** in M runs (diagnostic only; O's frame pixels remain pass/fail authority), and optional failing-frame O target/draw snapshots in G runs. | Strictly read-only; cannot modify `S_active`, expected O observations or trusted receipts. |
-| `check_scenario` *(Replay Scenario Validator)* | Takes no trust-sensitive arguments (always targets controller-bound `S_active` and current editable tree). Runs: (1) source hash of editable tree; (2) harness-owned build of offline replay host (plus `x86_64` live shadow dylib on pass); (3) replay of `S_active` directly against compiled candidate boundary functions (no EU4 process, no state-hydration path) checked against immutable O expected output; (4) **two-stage regression gate:** only when `S_active` passes, replays previously passed failure scenarios for the same mode (`S_1 … S_{k-1}`) against the same build; (5) writes an immutable source-bound receipt (`build_failed`, `failed`, `inconclusive`, `regression_failed` or `passed`) to the **trusted receipt store**. | Harness-owned execution and storage; receipt store is strictly uneditable by the agent. When `passed` is recorded for the current source hash, the Inner Loop terminates and returns `passed` to the Outer Loop (no redundant replay in the Outer Loop). |
-| `escalate` | Terminates the Inner Loop early with a structured blocker report (`harness_limitation`, `insufficient_scenario_data`, `blocked`). Also supports a non-blocking diagnostic note option in M runs when M suspects a bug in read-only `renderer/g/` while implementing O-faithful behavior in `renderer/m/`. | Returns `escalated` to `outer_controller` for clean checkpoint and operator report; cannot weaken, skip or modify any gate. |
+### Live isolation
 
-**Explicitly removed from the local agent:** `bash`, `eu4_capture`, `eu4_trace`,
-`eu4_live_compare`, `eu4_progress`, `eu4_qualify`, `eu4_emulate`, `eu4_inspect`
-(evidence-root inventory), `eu4_replay`, `eu4_compare`, `eu4_translate`,
-`eu4_function_compare` and DSH `/goal` management tools.
+Start with in-process shadowing. O alone controls game state, the window and
+presentation. Give the shadow independent mutable storage, resource lifetimes
+and offscreen rendering, including a separate GL context for G. Preserve O's
+context and bindings. Keep exclusive-M initialization and global GL traps out
+of O's execution. Report a candidate refusal without terminating O.
 
-## Phased Implementation Roadmap
+If controls show interference, stop crediting affected observations. Evaluate
+isolated candidate execution on the same recorded inputs before expanding the
+in-process machinery. A shared process alone cannot establish equal inputs.
 
-Each phase is a separate PR track requiring prior operator approval under
-[AGENTS.md](../../AGENTS.md#8-growth-approval) (including the §7 harness
-budget accounting where applicable) before code changes begin.
+## Replay scenario contract
 
-### Phase 1 — Candidate G/M Tree Separation & In-Scope Auto-Stubbing
+- **Record before the failure.** Retain a bounded prefix from initialization
+  through the failing frame. Package it only for a detected issue. Include
+  ordered calls, nesting, entry and caller RVAs, occurrence, arguments,
+  external memory changes, resource lifetimes and required payloads.
+  Track logical objects across pointer or handle reuse. Execute each nested
+  effect exactly once.
+- **Preserve causality.** Apply only demonstrated external changes to mixed
+  structures. Preserve candidate writes, allocations and GPU contents across
+  calls. Recreate predecessor state by executing the candidate. Keep original
+  outputs out of candidate execution. Missing dependencies or exhausted
+  capture bounds make the scenario incomplete.
+- **Retain immutable O expectations.** Capture O frame pixels for each
+  discrepancy. For a stub or mid-frame mismatch, also retain the first trigger,
+  relevant O exit registers and memory for G, and applicable resource observations.
+  Continue recording O through frame completion when safe. If the frame never
+  completes, preserve bounded partial evidence and report the missing frame.
+  Never award a frame pass for partial evidence.
+- **Verify reproduction.** One offline executor calls the actual compiled
+  functions without launching EU4. Before handoff, check the original failing
+  candidate, corresponding inputs and predecessor execution, then match the
+  logical boundary, occurrence, failure type and deterministic observations.
+  A different mismatch or insufficient evidence requires escalation.
+- **Continue within the scenario.** Once a correction exposes another missing
+  function in the same frame, advance to that boundary using the retained
+  inputs. Keep the scenario open until all required effects and regressions
+  pass. An immediate recurrence of the same live failure after a trusted pass
+  requires checkpointing and escalation using the same reproduction criteria.
 
-- **Scope:** Extract reconstructed G functions and helpers (`renderer/g/`) and
-  reconstructed M functions plus Metal backend and shader translation
-  (`renderer/m/`) out of `renderer/live/eu4_gl_live.cpp`,
-  `renderer/live/eu4_metal_live.mm` and `renderer/engine/`. Keep hook, patching
-  and shadow plumbing outside both trees. Allow `renderer/m/` to `#include`
-  verified pure headers and helpers from `renderer/g/` read-only. Introduce the
-  explicit harness-owned in-scope function list and `stub_scaffolder` so newly
-  reached unimplemented calls enter the loop without the agent editing hook
-  tables.
-- **Verification:** Both Release architectures (`arm64` and `x86_64`) build;
-  existing `eu4-live-host`, `tests.test_trace` and `tests.test_capture` remain
-  green; zero behavioral change to independent qualification.
-- **Gate:** §8 approval for tree layout and stub-scaffolding enabling code.
+### Evidence and decisions
 
-### Phase 2 — In-Process O-Authority Live Shadow & Self-Verifying Scenario Builder
+Keep acquisition, corresponding inputs, measured agreement and proof scope
+distinct. Use exact comparisons for each applicable effect.
 
-- **Scope:** Implement `live_shadow_runner` (single fixed mode G or M,
-  multi-save plus pause/unpause sequences, completed-frame O pixel capture and
-  G exit memory/register capture) reusing `tools/capture/`,
-  `tools/live_session.py` and `tools/original_process.py`. Implement
-  `scenario_builder` (prefix boundary-call-stream capture, content-addressed
-  blobs, O-to-candidate handle mappings, per-call entry memory deltas, optional
-  dead-prior-frame draw pruning, immutable O expected observation and mandatory
-  pre-handoff reproduction check).
-- **Verification:** Positive and negative native and Python controls proving
-  deterministic first-discrepancy stop, completed-frame capture on stub and
-  mid-frame triggers, O-only expected observations, non-reproduction refusal and
-  preservation of display/focus/settings/save restoration.
-- **Gate:** §8 approval for shadow detector, scenario schema and acquisition
-  changes.
+| Evidence | Claim supported |
+| --- | --- |
+| CPU transition | Observed ABI, return values and engine-visible memory changes |
+| Graphics operation | Observed API behavior where the operation itself matters |
+| GPU resource | Contents of the corresponding resource at the required point, before later mutation |
+| Frame | Full pixels of the corresponding completed presentation |
 
-### Phase 3 — Replay Validator (`check_scenario`), Read-Only Disassembly & No-`bash` Agent Surface
+Start with the cheapest detector that exposes the issue. Add observations
+when a consequential effect remains unverified. A later matching frame cannot
+prove an earlier resolve. A local CPU result remains valid within its scope.
+M can implement the same observable behavior with different internal storage
+and native commands. Unresolved differences stay visible and block the
+affected claim.
 
-- **Scope:** Implement `check_scenario` (source hash, harness build, direct
-  boundary-call-stream replay, two-stage active + prior-scenario regression and
-  immutable trusted receipt store with source-change invalidation),
-  `inspect_scenario` (including free offline G-vs-M intermediate draw/target
-  bisection in M runs and optional failing-frame O snapshots in G runs),
-  read-only `disassemble` in `tools/research.py` and mode-confined no-`bash`
-  tool enforcement.
-- **Verification:** Confinement negative controls verifying that writes to
-  `renderer/g/` in M mode are refused, reads or symlinks outside allowed trees
-  are refused, receipt tampering is refused and `bash` is absent; plus
-  two-stage regression pass/fail and source-hash receipt-invalidation controls.
-- **Gate:** §8 approval for new validator/tool surface and confinement policy.
+## Inner Loop tools and trust
 
-### Phase 4 — Hard-Coded `outer_controller` & Retirement of DSH `/goal` + `eu4_progress`
+The offline agent receives one verified failing scenario, the relevant source
+and bounded diagnostics. Expose only the following tools.
 
-- **Scope:** Implement `outer_controller` (outer live-only loop,
-  repeat-discrepancy guard, Inner Loop invocation, timeout/attempt bounds,
-  Git checkpointing and structured operator escalation). Validate end-to-end
-  against real G and M discrepancies under separate operator live-session
-  approval. Upon cutover approval, retire DSH's open-ended `/goal` and
-  `eu4_progress` orchestration and update `AGENTS.md` §§6/12,
-  `AGENTS.migration.md` and `dsh/README.md`, recovering superseded harness LOC
-  under [AGENTS.md](../../AGENTS.md#7-source-budget).
-- **Verification:** Controller state-machine controls (clean pass, single fix
-  and re-run, immediate repeat escalation, non-repro escalation, budget
-  exhaustion, explicit `escalate`, operational failure) plus approved live G
-  and M end-to-end runs.
-- **Gate:** §8 approval for execution-model cutover, live validation sessions
-  and retirement of legacy DSH orchestration.
+| Tool | Responsibility |
+| --- | --- |
+| `read`, `grep`, `glob`, `edit`, `write` | G runs can edit G and recovered shared semantics, with M hidden. M runs can edit M and read G and shared semantics. Expose required public contracts read-only. Confine access by responsibility without moving whole trees. |
+| `eu4_research` | Use pinned indexed research and bounded read-only disassembly of the original executable. |
+| `inspect_scenario` | Show call inputs, state differences, resource history, shaders and pixel differences. Use retained O observations in either mode and offline G/M bisection where available. |
+| `check_scenario` | Build the bound candidate, replay the active scenario, then run previously passed failure scenarios for that mode on the same build. Return diagnostics or a trusted receipt. |
+| `escalate` | Report missing data, unsupported behavior, a suspected G defect or a blocker with its evidence. |
 
-## Deferred Phase-Level Engineering Decisions
+The agent cannot launch a shell or EU4, change hooks or validation rules,
+or write expectations or receipts. Confine compiled candidate execution
+separately from file tools. The trusted executor writes immutable receipts
+bound to the candidate and shared dependencies, harness and
+validator revisions, build environment, executed artifacts, scenario and
+expectation digests, regression set and comparison rules. Reject stale or
+tampered results. A development pass establishes only the tested correction.
 
-These details are intentionally left to their respective phase implementation
-plans rather than fixed prematurely here:
+## Phased implementation roadmap
 
-1. **Exact G compared-memory scope** (which engine struct ranges and indirect
-   allocations are included in G live shadow snapshots; Phase 2).
-2. **Binary wire format for boundary-call-stream scenarios** (chunking, blob
-   deduplication layout, delta encoding and pruning rules; Phase 2).
-3. **Inner Loop local agent host binding** (whether the constrained agent runner
-   reuses DSH's model/tool core or uses a minimal standalone CLI wrapper;
-   Phase 3–4).
+For each phase, document reuse, adaptations, additions and retirements,
+including expected and actual [source costs](../budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18)
+and temporary overlap. Keep existing controls until their replacements
+demonstrate the same protections. Use approved live sessions for authentic
+checks.
+
+### Phase 0 — Minimal Outer Loop
+
+Start with one authentic situation and existing G functions. Reuse the
+launch envelope and live patching. Detect a missing boundary or observed
+mismatch, retain its identity and applicable O evidence, then settle safely.
+
+**Exit check.** Detect a deliberate G defect. Verify O can finish the frame
+without interference and the launch owner restores settings and saves,
+preserves display isolation and reaps the process.
+
+### Phase 1 — Capture and replay a failing scenario
+
+Record the bounded prefix, package it on detection and reproduce the failure
+through the shared offline executor. Start with straightforward storage and
+full predecessor execution.
+
+**Exit check.** Reproduce the same authentic failure offline. Show a correct
+candidate passes. Reject a different failure, missing input and any attempt
+to overwrite a candidate-produced effect with O state.
+
+### Phase 2 — Verify one manual correction
+
+Use an existing boundary such as `_GfxClear` or `_GfxResolve`. Inspect the
+scenario, fix the candidate manually and rerun the same offline check.
+This is an integration exercise using Phases 0 and 1.
+
+**Exit check.** Demonstrate detection, reproduction and correction without
+another live acquisition during editing. Re-enter EU4 and verify execution
+continues beyond the original failure.
+
+### Phase 3 — Minimal Inner Loop
+
+Connect the constrained agent to that same correction path. Enforce active
+scenario and regression checks, trusted outcomes, attempt and time limits,
+and automatic return to live execution after a pass.
+
+**Exit check.** The agent corrects a controlled G defect offline and passes
+authentic revalidation. Verify a regression, stale receipt, prohibited write
+or exhausted budget prevents advancement.
+
+### Phase 4 — Test, expand and refine
+
+Use observed problems to expand boundary coverage, scaffolding and GPU
+observations. Exercise multiple pinned saves and paused and running gameplay
+through admitted background-safe controls. Test multiple missing functions,
+resource reuse, later mutation, repeated failures, cancellation, isolation
+and restoration. Preserve M regression coverage while G reconstruction
+continues.
+
+Measure recording overhead, retained bytes, build and replay latency,
+regression cost and verified progress per hour. Consider compression, pruning,
+checkpoints or scheduling changes only after measurements show a need.
+Recheck causality and reproduction after each optimization.
+
+**Exit check.** Demonstrate reliable autonomous G progress across representative
+situations, fail-closed evidence controls and bounded operational recovery.
+
+### Phase 5 — Cut over and remove redundant functionality
+
+After separate cutover approval, retire DSH's open-ended `/goal` orchestration
+and manual `eu4_progress` interactions. Preserve applicable effect checks,
+evidence invalidation, paired observation identities, operator CLIs and
+independent qualification. Update `AGENTS.md`, `AGENTS.migration.md` and the
+DSH operating guide, remove duplicate paths and reconcile source costs and
+overlap.
+
+**Exit check.** Demonstrate a single controller and shared scenario executor.
+Name the surviving control for each retired obligation. Confirm checkpoints,
+cancellation, scientific safeguards and restoration still work. Continue G
+until its separate completion review permits M migration.

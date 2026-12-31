@@ -601,99 +601,62 @@ Model-supplied filesystem paths are always relative to the bound candidate.
 
 ### Intended live-shadow to replay loop
 
-**Status:** target design, not yet implemented or available as an operating mode.
-It does not replace the current O → G → M procedure, evidence rules or
-independent qualification. Implementing it changes the execution model and
-requires prior operator approval under
-[AGENTS.md](../AGENTS.md#8-growth-approval); once implemented, it is intended
-to retire DSH's open-ended `/goal` and `eu4_progress` orchestration rather than
-running two parallel agent controllers. The phased roadmap, flow diagram and
-tool specifications are in
-[live-shadow-replay-loop.md](plans/live-shadow-replay-loop.md).
+**Target design only.** The current [reconstruction procedure](#reconstruction-methodology)
+and [native agent integration](#native-agent-integration) remain in force.
+The [phased roadmap](plans/live-shadow-replay-loop.md) requires separate
+[operator approvals](../AGENTS.md#8-growth-approval) for implementation and
+cutover.
 
-#### Single fixed mode and O-only live authority
+#### Complete G before resuming Metal migration
 
-Each session is fixed up front as either a **G run** or an **M run** (never both
-in one run). One live EU4 process runs authentic **O** as the **sole live
-authority** for both G and M, shadowing an explicit, harness-owned **in-scope
-function list** (initially all functions that directly interact with the OpenGL
-framework, not restricted to `_Gfx*` by name) into candidate G or candidate M.
-**G** provides explicit, verified reverse-engineered semantics as read-only
-input for M (and optional offline functional equality checks); for the live
-shadow renderer, **O** is the only authority. In-process shadowing alongside O
-is strictly migration-time instrumentation per
-[AGENTS.md](../AGENTS.md#1-objective); final production M remains exclusive
-Metal with zero operational GL dependency.
+First reconstruct the full EU4 OpenGL rendering path in **G**, with authentic
+**O** as the live reference. Keep existing **M** functions and regression
+controls working. Limit M changes to necessary harness adaptations during
+this stage. A verified G function or a clean run through one save cannot
+unlock M development.
 
-#### Strict two-loop separation
+Before resuming M migration, review the candidate revision against all three
+conditions and record the decision with the existing dossiers and evidence.
 
-- **Outer Loop (live EU4 only; never runs replay scenarios).** A hard-coded
-  `outer_controller` runs `live_shadow_runner` across configured live saves and
-  situations (including pause and unpause) under the existing
-  display/isolation/lease/restoration owners (`tools/live_session.py`,
-  `tools/original_process.py`). It stops at the first recognized discrepancy:
-  an unimplemented in-scope function hit (handled by `stub_scaffolder` outside
-  the agent's editable tree), a compared memory-state mismatch vs. O (G runs
-  only), or a frame-pixel mismatch vs. O (G and M runs; memory state is not a
-  live trigger for M). On any mid-frame discrepancy or unimplemented stub hit
-  in **both G and M runs**, **O** finishes the current frame and its frame
-  pixels are captured; for **G runs**, O's respective exit memory and registers
-  at that call are also captured. `scenario_builder` packages a prefix
-  boundary-call-stream replay scenario (content-addressed blobs, O-to-candidate
-  handle mappings, per-call entry memory deltas, optional dead-prior-frame draw
-  pruning and immutable O expected observations) and verifies that it
-  reproduces the detected failure before handoff. Only on verified reproduction
-  does the Outer Loop invoke the Inner Loop; when the Inner Loop returns a
-  trusted `passed` outcome, the Outer Loop re-runs `live_shadow_runner` without
-  re-running replay itself.
-- **Inner Loop (offline replay only; never launches live EU4).** Invokes a
-  constrained, no-`bash` local agent confined to two self-contained candidate
-  trees (`renderer/g/` and `renderer/m/`), separated from all shadow, hook,
-  scenario and replay plumbing. In a **G run**, only `renderer/g/` is visible
-  and editable (`renderer/m/` is hidden). In an **M run**, `renderer/g/` is
-  **read-only** (`renderer/m/` may `#include` verified pure headers and helpers
-  from `renderer/g/`) and only `renderer/m/` (M boundary functions, Metal
-  backend and shader translation) is editable. Agent tools are strictly limited
-  to mode-confined file tools (`read`, `grep`, `glob`, `edit`, `write`),
-  `eu4_research` (indexed Ghidra pseudocode plus read-only `disassemble` over
-  the pinned EU4 binary), `inspect_scenario` (call, input and diff inspection;
-  free offline G-vs-M intermediate draw/target bisection in M runs as a
-  diagnostic aid only; optional failing-frame O snapshots in G runs),
-  `check_scenario` (replay scenario validator: source hash, build, replay of
-  the active scenario directly against compiled candidate boundary functions,
-  two-stage regression over previously passed failure scenarios for that mode,
-  and an immutable source-bound receipt written to an agent-uneditable trusted
-  receipt store), and `escalate`. All other tools (`bash`, `eu4_capture`,
-  `eu4_trace`, `eu4_live_compare`, `eu4_progress`, `eu4_qualify`,
-  `eu4_emulate`, `eu4_inspect`, `eu4_replay`, `eu4_compare`, `eu4_translate`,
-  `eu4_function_compare` and DSH `/goal`) are omitted. Once the trusted receipt
-  store records `passed` for the current source, the Inner Loop terminates and
-  returns `passed` to the Outer Loop.
+1. Account for every rendering boundary from initialization through shutdown.
+   Document which behavior stays in EU4, which portions require substitution
+   and which functions require full replacement. Include indirect dependencies
+   and resource lifetimes.
+2. Establish actual reconstructed dispatch and exact authentic O/G agreement
+   for every required replacement and its consequential effects. Untested,
+   unsupported or unresolved required behavior blocks completion.
+3. Demonstrate clean cumulative G across the agreed situations, including
+   corresponding intermediate effects and frames. Record coverage and any
+   limits explicitly. Review requires both the inventory and the live results.
 
-The renderer and harness own detection, scenario construction, validation and
-receipt storage; the agent cannot alter expected observations, receipts or the
-gate. Changing an expected observation to obtain agreement is never a pass,
-and a clean Outer Loop neither qualifies the renderer nor proves other
-discrepancies are absent.
+After approval, use the same loop in **M** mode with verified G read-only.
+Compare M directly with O and establish applicable G/M correspondence. If a
+G defect or missing required path emerges, pause affected M work, checkpoint
+the evidence and return to G in a separate session. Correct and revalidate
+G, review the affected completion evidence and refresh dependent comparisons
+before resuming. Each session has one fixed mode.
 
-#### M-vs-G-bug rule and escalation
+#### Live discovery and offline correction
 
-Because O is M's live authority, if M suspects a bug in read-only
-`renderer/g/`, M does not block: it implements O-faithful behavior inside
-`renderer/m/` and logs a non-blocking diagnostic note. `outer_controller` halts,
-checkpoints and escalates to the operator when:
+The Outer Loop runs authentic EU4 under the existing launch and restoration
+owners. O drives the game. The shadow consumes corresponding inputs and owns
+its mutable state and GPU resources. At the first discrepancy, retain the
+failing boundary and let O complete the frame where possible.
 
-1. A constructed scenario fails to reproduce the live discrepancy before
-   handoff.
-2. The exact same live discrepancy immediately repeats after an Inner Loop pass.
-3. The Inner Loop exhausts its attempt or time budget, or the agent invokes
-   `escalate`.
-4. An operational or harness failure occurs (including isolation or restoration
-   failure).
+At handoff, one offline executor checks that the current candidate reproduces
+the same failure from the recorded inputs. The Inner Loop edits the permitted
+implementation and uses that executor for the active scenario and regressions.
+Only a trusted pass for the current build returns control to live execution.
+The [scenario contract](plans/live-shadow-replay-loop.md#replay-scenario-contract)
+defines how to distinguish a reproduced failure from missing evidence.
 
-Deferred engineering details — exact G compared-memory scope, binary scenario
-wire format and Inner Loop agent host binding — are tracked in
-[live-shadow-replay-loop.md](plans/live-shadow-replay-loop.md#deferred-phase-level-engineering-decisions).
+Both loops reuse the reconstructed functions, shared engine semantics and
+native backends. Boundary replay exercises the functions themselves. Existing
+canonical workload replay remains available to isolate backend errors.
+Matching frames alone leave unobserved CPU and GPU effects open. Shadow
+execution is migration instrumentation. Production M must separately
+demonstrate exclusive startup, rendering and shutdown without operational GL.
+[Independent qualification](#qualification) retains its own authority.
 
 ## Qualification
 
