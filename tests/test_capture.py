@@ -3871,67 +3871,34 @@ class ShadowCaptureTests(unittest.TestCase):
             for selector, row in compiled.items())
         return compiled, installed_text, hooks
 
-    def invocation(self, compiled, selector, number, outcome="dispatched", *,
-                   parent=0, thread=1, caller="0x1234", nested=False):
-        row = compiled[selector]
-        return {
-            "selector": selector,
-            "entry_rva": f"0x{row['entry']:x}",
-            "hook_rva": f"0x{row['hook']:x}",
-            "invocation": number, "parent": parent, "thread": thread,
-            "caller_rva": caller, "nested": nested, "outcome": outcome,
-        }
+    def site_id(self, compiled, selector):
+        return list(compiled).index(selector)
 
-    def post_presentation(self, compiled, number):
-        row = compiled["present"]
-        return {
-            "selector": "present",
-            "entry_rva": f"0x{row['entry']:x}",
-            "hook_rva": f"0x{row['hook']:x}",
-            "invocation": number, "parent": 0, "thread": 1,
-            "caller_rva": "0x1234", "nested": False,
+    def invocation(self, compiled, selector, outcome="dispatched", *,
+                   parent=0, thread=1, caller="0x1234", comparison=None):
+        record = {
+            "site": self.site_id(compiled, selector), "parent": parent,
+            "thread": thread, "caller_rva": caller, "outcome": outcome,
         }
+        if comparison is not None:
+            record["comparison"] = comparison
+        return record
 
-    def derive_sites(self, invocations):
-        sites = {}
-        for record in invocations:
-            selector = record["selector"]
-            site = sites.setdefault(selector, {
-                "reached": 0, "nested": 0, "dispatched": 0,
-                "dispatch_failures": 0, "unimplemented": 0,
-                "preparation_failures": 0, "missing_producers": 0,
-                "first_entry_rva": record["entry_rva"],
-                "first_hook_rva": record["hook_rva"],
-                "first_invocation": record["invocation"],
-                "first_thread": record["thread"],
-                "first_caller_rva": record["caller_rva"],
-                "first_parent": record["parent"],
-            })
-            site["reached"] += 1
-            if record["nested"]:
-                site["nested"] += 1
-            outcome = record["outcome"]
-            if outcome == "dispatched":
-                site["dispatched"] += 1
-            elif outcome == "dispatch_failed":
-                site["dispatched"] += 1
-                site["dispatch_failures"] += 1
-            elif outcome == "unimplemented":
-                site["unimplemented"] += 1
-            elif outcome == "preparation_failed":
-                site["preparation_failures"] += 1
-            elif outcome == "missing_producer":
-                site["preparation_failures"] += 1
-                site["missing_producers"] += 1
-        return sites
+    def post_record(self, compiled, selector="present", *, parent=0,
+                    thread=1, caller="0x1234"):
+        return {
+            "site": self.site_id(compiled, selector), "parent": parent,
+            "thread": thread, "caller_rva": caller,
+        }
 
     def pixels(self):
         return b"\x00\x00\x00\xff"
 
-    def issue_detail(self, args_types, inputs, expected=None, actual=None):
-        args = "0x1,0x2,0x3,0x4,0x5,0x6"
-        if any(kind == "float" for kind in args_types):
-            args = "0x1,0x2,0x3,0x4,0x3fc00000,0x6"
+    def issue_detail(self, args_types, inputs, expected=None, actual=None, args=None):
+        if args is None:
+            args = "0x1,0x2,0x3,0x4,0x5,0x6"
+            if any(kind == "float" for kind in args_types):
+                args = "0x1,0x2,0x3,0x4,0x3fc00000,0x6"
         text = f"args={args};arg_types={','.join(args_types)};inputs={inputs}"
         if expected is not None:
             text += f";expected={expected}"
@@ -3946,12 +3913,9 @@ class ShadowCaptureTests(unittest.TestCase):
         input_digest = f"4:{sha256_bytes(pixels)}"
         if kind == "frame_divergence":
             selector = "present"
-            invocations = [self.invocation(compiled, selector, 1, "dispatch_failed")]
+            invocations = [self.invocation(compiled, selector, "dispatch_failed",
+                                           comparison="mismatched")]
             post = []
-            observed_invocations = [1]
-            presentations = {"observed": 1, "compared": 1, "matched": 0,
-                             "mismatched": 1, "missing": 0,
-                             "observed_invocations": observed_invocations}
             frame_invocation = 1
             site_presentation = 1
             expected_frame = f"completed frame: frame 1x1 sha256 {sha256_bytes(pixels)}"
@@ -3971,23 +3935,21 @@ class ShadowCaptureTests(unittest.TestCase):
             elif kind == "missing_implementation":
                 other, selector = "shader", "missing_destroy_index_buffer"
                 outcome = "unimplemented"
+                args = "0x1,0x0,0x0,0x0,0x0,0x0"
                 detail = self.issue_detail(
-                    ("ptr", "none", "none", "none", "none", "none"), "8:" + "0" * 64,
-                    "implementation: reconstructed G function",
-                    "missing callable boundary for _GfxDestroyIndexBuffer")
+                    ("ptr", "none", "none", "none", "none", "none"),
+                    f"8:{sha256_bytes(bytes(8))}", args=args,
+                    expected="implementation: reconstructed G function",
+                    actual="missing callable boundary for _GfxDestroyIndexBuffer")
             else:
                 other, selector = "shader", "create_shader"
                 outcome = "dispatch_failed"
                 detail = self.issue_detail(
                     ("ptr", "none", "none", "none", "none", "none"), input_digest,
                     "original", "candidate")
-            invocations = [self.invocation(compiled, other, 1, "dispatched"),
-                           self.invocation(compiled, selector, 2, outcome)]
-            post = [self.post_presentation(compiled, 3)]
-            observed_invocations = [3]
-            presentations = {"observed": 1, "compared": 0, "matched": 0,
-                             "mismatched": 0, "missing": 0,
-                             "observed_invocations": observed_invocations}
+            invocations = [self.invocation(compiled, other),
+                           self.invocation(compiled, selector, outcome)]
+            post = [self.post_record(compiled, "present")]
             frame_invocation = 3
             site_presentation = 0
         reason = {
@@ -3998,11 +3960,8 @@ class ShadowCaptureTests(unittest.TestCase):
         report = {
             "installed": hooks,
             "engine_context": "0x2000",
-            "sites": self.derive_sites(invocations),
             "invocations": invocations,
             "invocation_truncated": False,
-            "presentations": presentations,
-            "max_invocation": invocations[-1]["invocation"],
             "outcome": "discrepancy",
             "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
                        "elapsed_ms": 500,
@@ -4010,7 +3969,7 @@ class ShadowCaptureTests(unittest.TestCase):
             "issue": {
                 "kind": kind, "selector": selector,
                 "entry_rva": f"0x{compiled[selector]['entry']:x}",
-                "invocation": invocations[-1]["invocation"], "parent": 0, "thread": 1,
+                "invocation": len(invocations), "parent": 0, "thread": 1,
                 "caller_rva": "0x1234", "reason": reason, "detail": detail,
                 "site_presentation": site_presentation, "issue_ms": 5,
                 "frame": True,
@@ -4023,10 +3982,7 @@ class ShadowCaptureTests(unittest.TestCase):
             },
         }
         if post:
-            report["post_issue"] = {
-                "invocations": post,
-                "max_invocation": post[-1]["invocation"],
-            }
+            report["post_issue"] = post
         if candidate_pixels is not None:
             report["frame"]["candidate_file"] = "frame-0-g.bgra"
             report["frame"]["candidate_sha256"] = sha256_bytes(candidate_pixels)
@@ -4034,18 +3990,13 @@ class ShadowCaptureTests(unittest.TestCase):
 
     def clean_report(self, fixture):
         compiled, _installed_text, hooks = self.records(fixture)
-        invocations = [self.invocation(compiled, "present", 1),
-                       self.invocation(compiled, "present", 2)]
+        invocations = [self.invocation(compiled, "present", comparison="matched"),
+                       self.invocation(compiled, "present", comparison="matched")]
         return {
             "installed": hooks,
             "engine_context": "0x2000",
-            "sites": self.derive_sites(invocations),
             "invocations": invocations,
             "invocation_truncated": False,
-            "presentations": {"observed": 2, "compared": 2, "matched": 2,
-                              "mismatched": 0, "missing": 0,
-                              "observed_invocations": [1, 2]},
-            "max_invocation": 2,
             "outcome": "clean_coverage",
             "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
                        "elapsed_ms": 1000, "retained_bytes": 0},
@@ -4054,18 +4005,13 @@ class ShadowCaptureTests(unittest.TestCase):
     def incomplete_present_report(self, fixture):
         compiled, _installed_text, hooks = self.records(fixture)
         pixels = self.pixels()
-        invocations = [self.invocation(compiled, "present", 1, "dispatch_failed")]
+        invocations = [self.invocation(compiled, "present", "dispatch_failed")]
         row = compiled["present"]
         return {
             "installed": hooks,
             "engine_context": "0x2000",
-            "sites": self.derive_sites(invocations),
             "invocations": invocations,
             "invocation_truncated": False,
-            "presentations": {"observed": 1, "compared": 0, "matched": 0,
-                              "mismatched": 0, "missing": 0,
-                              "observed_invocations": [1]},
-            "max_invocation": 1,
             "outcome": "incomplete",
             "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
                        "elapsed_ms": 500, "retained_bytes": 4},
@@ -4085,6 +4031,40 @@ class ShadowCaptureTests(unittest.TestCase):
                 "origin": "lower_left", "presentation_invocation": 1,
             },
         }, pixels
+
+    def presentation_report(self, fixture, comparisons=("matched", "matched")):
+        compiled, _installed_text, hooks = self.records(fixture)
+        invocations = [self.invocation(compiled, "present", comparison=value)
+                       for value in comparisons]
+        invocations.append(self.invocation(compiled, "create_shader", "dispatch_failed"))
+        post = [self.post_record(compiled, "present")]
+        pixel = self.pixels()
+        detail = self.issue_detail(
+            ("ptr", "none", "none", "none", "none", "none"),
+            f"4:{sha256_bytes(pixel)}", "original", "candidate")
+        report = {
+            "installed": hooks, "engine_context": "0x2000",
+            "invocations": invocations, "invocation_truncated": False,
+            "outcome": "discrepancy",
+            "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                       "elapsed_ms": 500, "retained_bytes": 4},
+            "issue": {
+                "kind": "resource_divergence", "selector": "create_shader",
+                "entry_rva": f"0x{compiled['create_shader']['entry']:x}",
+                "invocation": len(invocations), "parent": 0, "thread": 1,
+                "caller_rva": "0x1234", "reason": "resource divergence",
+                "detail": detail, "site_presentation": len(comparisons),
+                "issue_ms": 5, "frame": True,
+            },
+            "frame": {
+                "file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixel),
+                "width": 1, "height": 1, "layout": "BGRA8",
+                "origin": "lower_left",
+                "presentation_invocation": len(invocations) + 1,
+            },
+            "post_issue": post,
+        }
+        return report, pixel
 
     def acquire(self, fixture, *, report, pixels, candidate_pixels=None,
                 mutate=None, mutate_receipt=None):
@@ -4256,11 +4236,8 @@ class ShadowCaptureTests(unittest.TestCase):
                  "compiled shadow inventory"),
                 (lambda obs: obs["gl_shadow"].update(installed="bad\n"),
                  "shadow hook record"),
-                (lambda obs: obs["gl_shadow"].update(sites={}),
-                 "reached set"),
-                (lambda obs: obs["gl_shadow"]["sites"]["create_shader"].update(
-                    reached=2),
-                 "site counters disagree"),
+                (lambda obs: obs["gl_shadow"]["invocations"].pop(),
+                 "issue attribution is malformed"),
                 (lambda obs: obs["gl_shadow"].update(outcome="clean_coverage"),
                  "shadow issue is present"),
                 (lambda obs: obs["gl_shadow"]["limits"].update(retained_bytes=10**12),
@@ -4268,23 +4245,19 @@ class ShadowCaptureTests(unittest.TestCase):
                 (lambda obs: obs["gl_shadow"]["limits"].update(duration_ms=1001),
                  "limits report disagrees"),
                 (lambda obs: obs["gl_shadow"]["issue"].update(frame=False),
-                 "completed issue anchor"),
+                 "no completed O frame"),
                 (lambda obs: obs["gl_shadow"]["issue"].update(
                     detail="args=0x1,0x2,0x3,0x4,0x5,0x6"),
                  "input or effect evidence"),
                 (lambda obs: obs["gl_shadow"]["issue"].update(invocation=4),
-                 "post-issue coverage does not follow"),
+                 "issue attribution is malformed"),
                 (lambda obs: obs["gl_shadow"]["issue"].update(caller_rva="0x5678"),
                  "contradicts its invocation record"),
-                (lambda obs: obs["gl_shadow"].update(max_invocation=1),
-                 "invocation extent disagrees"),
-                (lambda obs: obs["gl_shadow"]["presentations"].update(
-                    observed=0, compared=0, observed_invocations=[]),
-                 "authoritative presentation identity"),
-                (lambda obs: obs["gl_shadow"]["presentations"].update(
-                    observed=2, compared=1, matched=1, mismatched=0,
-                    observed_invocations=[1, 3]),
-                 "lacks an invocation record")):
+                (lambda obs: obs["gl_shadow"]["invocations"][0].update(thread=0),
+                 "attribution is malformed"),
+                (lambda obs: obs["gl_shadow"]["invocations"][0].update(
+                    selector="create_shader"),
+                 "unexpected format")):
             verdict = mutate_observation(mutate)
             self.assertFalse(verdict["ok"], verdict)
             self.assertIn(fragment, " ".join(all_problems(verdict)))
@@ -4310,15 +4283,16 @@ class ShadowCaptureTests(unittest.TestCase):
             return capture.verify(raw)
 
         for mutate, fragment in (
-                (lambda obs: obs["gl_shadow"]["presentations"].update(
-                    observed=0, compared=0, matched=0, observed_invocations=[]),
-                 "present dispatch lacks its O presentation"),
+                (lambda obs: obs["gl_shadow"]["invocations"][0].pop("comparison"),
+                 "clean coverage presentation lacks a matching O/G comparison"),
+                (lambda obs: obs["gl_shadow"]["invocations"][1].update(
+                    comparison="missing"),
+                 "clean coverage presentation lacks a matching O/G comparison"),
                 (lambda obs: obs["gl_shadow"]["limits"].update(elapsed_ms=500),
                  "clean bounded run"),
-                (lambda obs: obs["gl_shadow"]["sites"].pop("present", None),
-                 "reached set"),
-                (lambda obs: obs["gl_shadow"]["sites"]["present"].update(reached=1),
-                 "site counters disagree")):
+                (lambda obs: obs["gl_shadow"].update(post_issue=[
+                    self.post_record(self.records(fixture)[0], "present")]),
+                 "post-issue shadow coverage is malformed")):
             verdict = mutate_clean(mutate)
             self.assertFalse(verdict["ok"], verdict)
             self.assertIn(fragment, " ".join(all_problems(verdict)))
@@ -4340,7 +4314,6 @@ class ShadowCaptureTests(unittest.TestCase):
         fixture = self.fixture()
         report, pixels = self.report(fixture, kind="missing_producer")
         report["invocations"][1]["outcome"] = "preparation_failed"
-        report["sites"] = self.derive_sites(report["invocations"])
         result, _ = self.acquire(fixture, report=report, pixels=pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("issue outcome contradicts its invocation",
@@ -4364,33 +4337,41 @@ class ShadowCaptureTests(unittest.TestCase):
         del report["frame"]
         result, _ = self.acquire(fixture, report=report, pixels=pixels)
         self.assertFalse(result["ok"], result)
-        self.assertIn("claims a completed O frame that was not retained", " ".join(all_problems(result)))
+        self.assertIn("the first shadow issue has no completed O frame", " ".join(all_problems(result)))
 
     def test_shadow_acquisition_rejects_unrelated_or_ambiguous_presentations(self):
         fixture = self.fixture()
-        report, pixels = self.report(fixture)
+        report, pixels = self.presentation_report(fixture)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertTrue(result["ok"], result)
 
         def acquire_mutated(mutate):
-            report, _ = self.report(fixture)
-            mutate(report)
-            return self.acquire(fixture, report=report, pixels=pixels)[0]
+            item, image = self.presentation_report(fixture)
+            mutate(item)
+            return self.acquire(fixture, report=item, pixels=image)[0]
 
-        result = acquire_mutated(lambda item: item["presentations"].update(
-            observed=2, observed_invocations=[3, 3]))
+        result = acquire_mutated(lambda item: item["invocations"][0].update(
+            comparison="missing"))
         self.assertFalse(result["ok"], result)
-        self.assertIn("presentation correspondence", " ".join(all_problems(result)))
-        result = acquire_mutated(lambda item: item["presentations"].update(
-            observed_invocations=[2]))
+        self.assertIn("presentation before the first issue lacks its matching comparison",
+                      " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["invocations"][1].update(
+            comparison="mismatched"))
         self.assertFalse(result["ok"], result)
-        self.assertIn("lacks an invocation record", " ".join(all_problems(result)))
+        self.assertIn("presentation before the first issue lacks its matching comparison",
+                      " ".join(all_problems(result)))
         result = acquire_mutated(lambda item: item["frame"].update(
-            presentation_invocation=2))
+            presentation_invocation=3))
         self.assertFalse(result["ok"], result)
-        self.assertIn("authoritative presentation identity", " ".join(all_problems(result)))
-        result = acquire_mutated(lambda item: item["presentations"].update(
-            observed=2, observed_invocations=[3, 4]))
+        self.assertIn("does not name a present invocation", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["post_issue"].append(
+            self.post_record(self.records(fixture)[0], "present")))
         self.assertFalse(result["ok"], result)
-        self.assertIn("lacks an invocation record", " ".join(all_problems(result)))
+        self.assertIn("next completed presentation", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["frame"].update(
+            presentation_invocation=1))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("not the issue invocation", " ".join(all_problems(result)))
 
     def test_shadow_verifier_rejects_broken_prefix_and_unsupported_work(self):
         fixture = self.fixture()
@@ -4405,33 +4386,76 @@ class ShadowCaptureTests(unittest.TestCase):
                 fixture, report=item, pixels=image, mutate=mutate_observation)
             return result
 
-        def rebuild_sites(item):
-            item["sites"] = self.derive_sites(item["invocations"])
-            item["max_invocation"] = item["invocations"][-1]["invocation"]
-
         def failed_prefix(item):
             item["invocations"][0]["outcome"] = "dispatch_failed"
-            rebuild_sites(item)
 
         result = acquire_report(failed_prefix)
         self.assertFalse(result["ok"], result)
         self.assertIn("pre-issue top-level invocation did not complete successfully",
                       " ".join(all_problems(result)))
 
-        def invalid_nested(item):
-            item["invocations"][0].update(nested=True, parent=1, outcome="nested")
-            rebuild_sites(item)
+        def deleted_startup(item):
+            item["invocations"].pop(0)
 
-        result = acquire_report(invalid_nested)
+        result = acquire_report(deleted_startup)
         self.assertFalse(result["ok"], result)
-        self.assertIn("nested shadow invocation", " ".join(all_problems(result)))
+        self.assertIn("issue attribution is malformed", " ".join(all_problems(result)))
 
-        def inflated_extent(item):
-            item["max_invocation"] = 5
+        def self_parent(item):
+            item["invocations"][0]["parent"] = 1
 
-        result = acquire_report(inflated_extent)
+        result = acquire_report(self_parent)
         self.assertFalse(result["ok"], result)
-        self.assertIn("invocation extent disagrees", " ".join(all_problems(result)))
+        self.assertIn("attribution is malformed", " ".join(all_problems(result)))
+
+        def nested_parent_report(mutate):
+            pixel = self.pixels()
+            invocations = [
+                self.invocation(compiled, "shader"),
+                self.invocation(compiled, "shader"),
+                self.invocation(compiled, "shader", "nested", parent=2),
+                self.invocation(compiled, "create_shader", "dispatch_failed"),
+            ]
+            post = [self.post_record(compiled, "present")]
+            detail = self.issue_detail(
+                ("ptr", "none", "none", "none", "none", "none"),
+                f"4:{sha256_bytes(pixel)}", "original", "candidate")
+            item = {
+                "installed": self.records(fixture)[2],
+                "engine_context": "0x2000",
+                "invocations": invocations, "invocation_truncated": False,
+                "outcome": "discrepancy",
+                "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                           "elapsed_ms": 500, "retained_bytes": 4},
+                "issue": {"kind": "resource_divergence", "selector": "create_shader",
+                          "entry_rva": f"0x{compiled['create_shader']['entry']:x}",
+                          "invocation": 4, "parent": 0, "thread": 1,
+                          "caller_rva": "0x1234", "reason": "resource divergence",
+                          "detail": detail, "site_presentation": 0,
+                          "issue_ms": 5, "frame": True},
+                "frame": {"file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixel),
+                          "width": 1, "height": 1, "layout": "BGRA8",
+                          "origin": "lower_left", "presentation_invocation": 5},
+                "post_issue": post,
+            }
+            mutate(item)
+            return item, pixel
+
+        valid_nested, nested_pixels = nested_parent_report(lambda _item: None)
+        result, _ = self.acquire(fixture, report=valid_nested, pixels=nested_pixels)
+        self.assertTrue(result["ok"], result)
+
+        other_thread, pixels = nested_parent_report(
+            lambda item: item["invocations"][2].update(thread=2))
+        result, _ = self.acquire(fixture, report=other_thread, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("active same-thread parent", " ".join(all_problems(result)))
+
+        completed_parent, pixels = nested_parent_report(
+            lambda item: item["invocations"][2].update(parent=1))
+        result, _ = self.acquire(fixture, report=completed_parent, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("parent is not the active call", " ".join(all_problems(result)))
 
         def unsupported_submission(observation):
             observation["submissions"].append({
@@ -4532,40 +4556,29 @@ class ShadowCaptureTests(unittest.TestCase):
         fixture = self.fixture()
         compiled, _installed_text, hooks = self.records(fixture)
 
-        def boundary_report(selector, *, arg_types, args="0x1,0x2,0x3,0x4,0x3fc00000,0x6"):
+        def boundary_report(selector, *, arg_types, args, inputs):
             invocations = [
-                self.invocation(compiled, "shader", 1),
-                self.invocation(compiled, selector, 2, "unimplemented"),
+                self.invocation(compiled, "shader"),
+                self.invocation(compiled, selector, "unimplemented"),
             ]
-            post = [self.post_presentation(compiled, 3)]
+            post = [self.post_record(compiled, "present")]
             pixels = self.pixels()
             symbol = compiled[selector]["symbol"]
-            detail = (f"args={args};arg_types={arg_types};"
-                      f"inputs=12:{sha256_bytes(bytes(12))},16:{sha256_bytes(bytes(16))},"
-                      f"8:{sha256_bytes(bytes(8))},0x0:0;"
-                      "expected=implementation: reconstructed G function;"
-                      f"actual=missing callable boundary for {symbol}")
-            # Four bounded input snapshots are valid too; use real digest lengths.
-            detail = (f"args={args};arg_types={arg_types};"
-                      f"inputs=12:{sha256_bytes(bytes(12))},16:{sha256_bytes(bytes(16))},"
-                      f"8:{sha256_bytes(bytes(8))},24:{sha256_bytes(bytes(24))};"
+            detail = (f"args={args};arg_types={arg_types};inputs={inputs};"
                       "expected=implementation: reconstructed G function;"
                       f"actual=missing callable boundary for {symbol}")
             report = {
                 "installed": hooks, "engine_context": "0x2000",
-                "sites": self.derive_sites(invocations),
                 "invocations": invocations, "invocation_truncated": False,
-                "presentations": {"observed": 1, "compared": 0, "matched": 0,
-                                  "mismatched": 0, "missing": 0,
-                                  "observed_invocations": [3]},
-                "max_invocation": 2, "outcome": "discrepancy",
+                "outcome": "discrepancy",
                 "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
                            "elapsed_ms": 500, "retained_bytes": 4},
                 "issue": {
                     "kind": "missing_implementation", "selector": selector,
                     "entry_rva": f"0x{compiled[selector]['entry']:x}",
                     "invocation": 2, "parent": 0, "thread": 1,
-                    "caller_rva": "0x1234", "reason": "missing reconstructed implementation",
+                    "caller_rva": "0x1234",
+                    "reason": "missing reconstructed implementation",
                     "detail": detail, "site_presentation": 0, "issue_ms": 5,
                     "frame": True,
                 },
@@ -4574,28 +4587,52 @@ class ShadowCaptureTests(unittest.TestCase):
                     "width": 1, "height": 1, "layout": "BGRA8",
                     "origin": "lower_left", "presentation_invocation": 3,
                 },
-                "post_issue": {"invocations": post, "max_invocation": 3},
+                "post_issue": post,
             }
             return report, pixels
 
+        line_args = "0x1,0x5,0x2,0x3,0x3fc00000,0x0"
+        line_inputs = (f"408:{sha256_bytes(bytes(408))},16:{sha256_bytes(bytes(16))},"
+                       f"40:{sha256_bytes(bytes(40))},120:{sha256_bytes(bytes(120))}")
         report, pixels = boundary_report(
-            "missing_draw_2d_lines",
-            arg_types="ptr,signed,ptr,ptr,float,none")
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_inputs)
         result, _ = self.acquire(fixture, report=report, pixels=pixels)
         self.assertTrue(result["ok"], result)
 
         report, pixels = boundary_report(
-            "missing_draw_2d_lines",
-            arg_types="ptr,signed,ptr,ptr,unsigned,none")
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,unsigned,none",
+            args=line_args, inputs=line_inputs)
         result, _ = self.acquire(fixture, report=report, pixels=pixels)
         self.assertFalse(result["ok"], result)
-        self.assertIn("width argument", " ".join(all_problems(result)))
+        self.assertIn("argument types disagree with its ABI", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=f"1:{sha256_bytes(b'x')}")
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
+
+        update_args = "0x1,0x2,0x3,0x4,0x1,0x0"
+        update_inputs = (f"408:{sha256_bytes(bytes(408))},12:{sha256_bytes(bytes(12))},"
+                         f"4:{sha256_bytes(bytes(4))},24:{sha256_bytes(bytes(24))}")
+        report, pixels = boundary_report(
+            "missing_update_vertex_buffer_multiple",
+            arg_types="ptr,ptr,ptr,ptr,signed,none",
+            args=update_args, inputs=update_inputs)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertTrue(result["ok"], result)
 
         report, pixels = boundary_report(
             "missing_update_vertex_buffer_multiple",
-            arg_types="ptr,ptr,ptr,ptr,signed,none")
+            arg_types="ptr,ptr,ptr,ptr,signed,none",
+            args=update_args, inputs=update_inputs.rsplit(",", 1)[0])
         result, _ = self.acquire(fixture, report=report, pixels=pixels)
-        self.assertTrue(result["ok"], result)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
 
     def test_shadow_request_native_identity_receipt(self):
         fixture = self.fixture()

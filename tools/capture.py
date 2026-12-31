@@ -1267,10 +1267,6 @@ SHADOW_ISSUE_KINDS = SHADOW_DISCREPANCY_KINDS | {
     "missing_harness_input", "unsupported_observation",
     "unsupported_dependency", "isolation_failure", "restoration_failure",
 }
-SHADOW_SITE_COUNTERS = (
-    "reached", "nested", "dispatched", "dispatch_failures",
-    "unimplemented", "preparation_failures", "missing_producers",
-)
 SHADOW_OUTCOMES = {
     "dispatched", "dispatch_failed", "nested", "unimplemented",
     "preparation_failed", "missing_producer", "pending",
@@ -1313,6 +1309,101 @@ def _shadow_detail(detail: object) -> dict[str, str] | None:
     return fields
 
 
+SHADOW_MISSING_BOUNDARY_TYPES = {
+    "missing_destroy_index_buffer": "ptr,none,none,none,none,none",
+    "missing_generate_mipmaps": "ptr,ptr,none,none,none,none",
+    "missing_set_scissor": "ptr,ptr,none,none,none,none",
+    "missing_draw_indexed_instanced": "ptr,signed,signed,none,none,none",
+    "missing_draw_2d_lines": "ptr,signed,ptr,ptr,float,none",
+    "missing_update_vertex_buffer_multiple": "ptr,ptr,ptr,ptr,signed,none",
+}
+SHADOW_BOUNDARY_INPUT_LIMIT = 16 * 1024 * 1024
+
+
+def _shadow_signed32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+def _shadow_input_extents(fields: dict[str, str]) -> list[int]:
+    inputs = fields.get("inputs", "none")
+    if inputs == "none":
+        return []
+    return [int(part.split(":", 1)[0]) for part in inputs.split(",")]
+
+
+def _verify_shadow_missing_boundary(selector: str, fields: dict[str, str],
+                                    integrity: list[str]) -> bool:
+    expected_types = SHADOW_MISSING_BOUNDARY_TYPES.get(selector)
+    if expected_types is None:
+        return True
+    if fields.get("arg_types") != expected_types:
+        integrity.append(
+            f"the callable boundary {selector} argument types disagree with its ABI")
+        return False
+    values = [int(item, 16) for item in fields["args"].split(",")]
+    sizes = _shadow_input_extents(fields)
+    valid = True
+    if selector == "missing_destroy_index_buffer":
+        valid = values[0] != 0 and sizes == [8]
+    elif selector == "missing_generate_mipmaps":
+        valid = values[1] != 0 and sizes == [0x44]
+    elif selector == "missing_set_scissor":
+        valid = values[1] != 0 and sizes == [8]
+    elif selector == "missing_draw_indexed_instanced":
+        valid = (values[0] != 0 and 1 <= len(sizes) <= 3 and sizes[0] == 0x198 and
+                 (len(sizes) < 2 or sizes[1] == 0x78) and
+                 (len(sizes) < 3 or (sizes[2] > 0 and sizes[2] % 0x28 == 0)))
+    elif selector == "missing_draw_2d_lines":
+        count = _shadow_signed32(values[1])
+        valid = (values[0] != 0 and values[3] != 0 and len(sizes) >= 2 and
+                 sizes[0] == 0x198 and sizes[1] == 16)
+        if valid and count > 0:
+            valid = (values[2] != 0 and count * 8 <= SHADOW_BOUNDARY_INPUT_LIMIT and
+                     len(sizes) >= 3 and sizes[2] == count * 8 and
+                     (len(sizes) == 3 or (len(sizes) == 4 and sizes[3] == 0x78)))
+        elif valid:
+            valid = len(sizes) in (2, 3) and (len(sizes) == 2 or sizes[2] == 0x78)
+        if len(sizes) > 4:
+            valid = False
+    elif selector == "missing_update_vertex_buffer_multiple":
+        valid = values[1] != 0 and len(sizes) in (1, 2, 4)
+        if valid and len(sizes) == 1:
+            valid = sizes[0] == 12
+        elif valid and len(sizes) == 2:
+            valid = values[0] != 0 and sizes[0] == 0x198 and sizes[1] == 12
+        elif valid:
+            range_count = _shadow_signed32(values[4])
+            valid = (values[0] != 0 and range_count > 0 and sizes[0] == 0x198 and
+                     sizes[1] == 12 and sizes[2] == range_count * 4 and
+                     sizes[3] >= range_count * 8 and
+                     sizes[3] <= SHADOW_BOUNDARY_INPUT_LIMIT)
+    if not valid:
+        integrity.append(
+            f"the callable boundary {selector} lacks its complete typed input evidence")
+        return False
+    return True
+
+
+def _shadow_active_parent(record_id: int, parent: int, thread: int,
+                          by_id: dict[int, dict],
+                          stacks: dict[int, list[int]]) -> str | None:
+    stack = stacks.setdefault(thread, [])
+    if parent == 0:
+        stack.clear()
+        stack.append(record_id)
+        return None
+    parent_record = by_id.get(parent)
+    if parent_record is None or parent_record["thread"] != thread:
+        return "a nested shadow invocation has no active same-thread parent"
+    while stack and stack[-1] != parent:
+        stack.pop()
+    if not stack or stack[-1] != parent:
+        return "a nested shadow invocation parent is not the active call"
+    stack.append(record_id)
+    return None
+
+
 def _verify_shadow_observation(request: dict, observation: dict, integrity: list[str],
                                scientific: list[str], directory: Path | None) -> None:
     """Validate compiled coverage, corresponding presentations and the first issue."""
@@ -1341,6 +1432,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
     if compiled != expected_shadow:
         integrity.append("the compiled shadow inventory disagrees with the authoritative rows")
         return
+    if list(compiled) != list(expected_shadow):
+        integrity.append("the compiled shadow inventory order disagrees with the authoritative rows")
+        return
     if live_index != expected_live:
         integrity.append("the compiled replacement inventory disagrees with the authoritative rows")
         return
@@ -1366,6 +1460,11 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         hooks = artifacts.gl_shadow_hooks(report.get("installed"), compiled)
     except ValueError as error:
         integrity.append(str(error))
+        return
+    hook_order = [line.split()[0] for line in report.get("installed", "").splitlines()
+                  if line.split()]
+    if hook_order != list(compiled):
+        integrity.append("the committed hook table order disagrees with the compiled index")
         return
     if observation.get("projection") != "not_requested":
         integrity.append("a shadow acquisition cannot claim a workload projection")
@@ -1416,9 +1515,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
     if outcome not in ("clean_coverage", "discrepancy", "incomplete"):
         integrity.append("the shadow outcome is missing or unsupported")
         return
-    max_invocation = report.get("max_invocation")
-    if not _integer(max_invocation) or max_invocation < 1:
-        integrity.append("the shadow invocation extent is missing or malformed")
+    engine_context = _address(report.get("engine_context"))
+    if outcome in ("clean_coverage", "discrepancy") and engine_context in (None, 0):
+        integrity.append("the shadow report has no engine context witness")
         return
     if report.get("invocation_truncated") is True:
         integrity.append("the shadow invocation sequence was truncated")
@@ -1429,158 +1528,89 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         integrity.append("the shadow invocation sequence is missing, empty or unbounded")
         return
     sequence: list[dict] = []
-    by_invocation: dict[int, dict] = {}
-    previous = 0
-    for raw in raw_invocations:
+    by_id: dict[int, dict] = {}
+    stacks: dict[int, list[int]] = {}
+    for index, raw in enumerate(raw_invocations):
+        record_id = index + 1
         if not isinstance(raw, dict):
             integrity.append("the shadow invocation record is malformed")
             return
-        selector = raw.get("selector")
-        if selector not in compiled:
-            integrity.append("the shadow invocation sequence names an uninstalled site")
+        allowed = {"site", "parent", "thread", "caller_rva", "outcome"}
+        if not allowed <= set(raw) or set(raw) - allowed - {"comparison"}:
+            integrity.append("a shadow invocation record has an unexpected format")
             return
-        entry = compiled[selector]["entry"]
-        hook = compiled[selector]["hook"]
-        if raw.get("entry_rva") != f"0x{entry:x}" or \
-                raw.get("hook_rva") != f"0x{hook:x}":
-            integrity.append("a shadow invocation identity disagrees with its hook")
-            return
-        invocation = raw.get("invocation")
+        site = raw.get("site")
         parent = raw.get("parent")
         thread = raw.get("thread")
         caller = raw.get("caller_rva")
-        nested = raw.get("nested")
-        if not _integer(invocation) or invocation < 1 or invocation <= previous or \
-                not _integer(parent) or parent < 0 or \
+        record_outcome = raw.get("outcome")
+        if not _integer(site) or not 0 <= site < len(hook_order) or \
+                not _integer(parent) or parent < 0 or parent >= record_id or \
                 not _integer(thread) or thread < 1 or \
                 _address(caller) is None or \
-                type(nested) is not bool or \
-                raw.get("outcome") not in SHADOW_OUTCOMES or \
-                raw.get("outcome_conflict") is not None:
+                record_outcome not in SHADOW_OUTCOMES or \
+                (record_outcome == "pending" and outcome != "incomplete"):
             integrity.append("a shadow invocation attribution is malformed")
             return
-        if nested:
-            if parent < 1 or parent >= invocation or raw["outcome"] != "nested":
-                integrity.append("a nested shadow invocation has an invalid parent or outcome")
-                return
-        elif parent != 0 or raw["outcome"] == "nested":
-            integrity.append("a top-level shadow invocation has an invalid parent or outcome")
-            return
-        if not nested and _address(caller) == 0:
+        selector = hook_order[site]
+        if parent == 0 and _address(caller) == 0:
             integrity.append("a top-level shadow invocation has no caller identity")
             return
+        comparison = raw.get("comparison")
+        if "comparison" in raw and (
+                selector != "present" or
+                comparison not in {"matched", "mismatched", "missing"}):
+            integrity.append("a shadow presentation comparison result is malformed")
+            return
+        error = _shadow_active_parent(record_id, parent, thread, by_id, stacks)
+        if error is not None:
+            integrity.append(error)
+            return
         record = {
-            "selector": selector, "invocation": invocation, "parent": parent,
-            "thread": thread, "caller": caller, "nested": nested,
-            "outcome": raw["outcome"], "raw": raw,
-            "entry": raw["entry_rva"], "hook": raw["hook_rva"],
+            "id": record_id, "site": site, "selector": selector,
+            "parent": parent, "thread": thread, "caller": caller,
+            "outcome": record_outcome, "comparison": comparison,
+            "raw": raw, "nested": parent != 0, "post": False,
         }
         sequence.append(record)
-        by_invocation[invocation] = record
-        previous = invocation
-    if sequence[-1]["invocation"] != max_invocation:
-        integrity.append("the shadow invocation extent disagrees with the sequence")
-        return
-    for record in sequence:
-        if not record["nested"]:
-            continue
-        parent = by_invocation.get(record["parent"])
-        if parent is None or parent["invocation"] >= record["invocation"]:
-            integrity.append("a nested shadow invocation has no prior parent")
-            return
-        if parent["outcome"] == "pending":
-            integrity.append("a nested shadow invocation has an unsettled parent")
-            return
-    # Derive the site counters from the ordered invocation outcomes.
-    derived_sites: dict[str, dict] = {}
-    for record in sequence:
-        selector = record["selector"]
-        site = derived_sites.get(selector)
-        if site is None:
-            raw = record["raw"]
-            site = {
-                "reached": 0, "nested": 0, "dispatched": 0,
-                "dispatch_failures": 0, "unimplemented": 0,
-                "preparation_failures": 0, "missing_producers": 0,
-                "first_entry_rva": raw["entry_rva"],
-                "first_hook_rva": raw["hook_rva"],
-                "first_invocation": raw["invocation"],
-                "first_thread": raw["thread"],
-                "first_caller_rva": raw["caller_rva"],
-                "first_parent": raw["parent"],
-            }
-            derived_sites[selector] = site
-        site["reached"] += 1
-        if record["nested"]:
-            site["nested"] += 1
-        value = record["outcome"]
-        if value == "dispatched":
-            site["dispatched"] += 1
-        elif value == "dispatch_failed":
-            site["dispatched"] += 1
-            site["dispatch_failures"] += 1
-        elif value == "nested":
-            pass
-        elif value == "unimplemented":
-            site["unimplemented"] += 1
-        elif value == "preparation_failed":
-            site["preparation_failures"] += 1
-        elif value == "missing_producer":
-            site["preparation_failures"] += 1
-            site["missing_producers"] += 1
-    sites = report.get("sites")
-    if not isinstance(sites, dict) or not sites or set(sites) != set(derived_sites):
-        integrity.append("the shadow reached set disagrees with the invocation sequence")
-        return
-    for selector, record in derived_sites.items():
-        observed = sites.get(selector)
-        if not isinstance(observed, dict) or any(
-                observed.get(key) != value for key, value in record.items()):
-            integrity.append("the shadow site counters disagree with the invocation sequence")
-            return
-    # Validate post-issue O coverage separately from the pre-issue sequence.
-    post_records: list[dict] = []
-    post = report.get("post_issue")
-    if post is not None:
-        if not isinstance(post, dict):
+        by_id[record_id] = record
+    post: list[dict] = []
+    raw_post = report.get("post_issue")
+    if raw_post is not None:
+        if issue is None or not isinstance(raw_post, list) or not raw_post or \
+                len(raw_post) > 65536:
             integrity.append("the post-issue shadow coverage is malformed")
             return
-        raw_post = post.get("invocations")
-        if not isinstance(raw_post, list) or not raw_post or len(raw_post) > 65536:
-            integrity.append("the post-issue shadow coverage is missing or unbounded")
-            return
-        previous_post = 0
-        for raw in raw_post:
-            if not isinstance(raw, dict):
+        for index, raw in enumerate(raw_post):
+            record_id = len(sequence) + index + 1
+            if not isinstance(raw, dict) or \
+                    set(raw) != {"site", "parent", "thread", "caller_rva"}:
                 integrity.append("a post-issue shadow invocation is malformed")
                 return
-            selector = raw.get("selector")
-            if selector not in compiled or raw.get("nested") is not False or \
-                    raw.get("parent") != 0 or "outcome" in raw:
+            site = raw.get("site")
+            parent = raw.get("parent")
+            thread = raw.get("thread")
+            caller = raw.get("caller_rva")
+            if not _integer(site) or not 0 <= site < len(hook_order) or \
+                    not _integer(parent) or parent < 0 or parent >= record_id or \
+                    not _integer(thread) or thread < 1 or \
+                    _address(caller) is None:
                 integrity.append("a post-issue shadow invocation is malformed")
                 return
-            if raw.get("entry_rva") != f"0x{compiled[selector]['entry']:x}" or \
-                    raw.get("hook_rva") != f"0x{compiled[selector]['hook']:x}":
-                integrity.append("a post-issue invocation identity disagrees with its hook")
+            error = _shadow_active_parent(record_id, parent, thread, by_id, stacks)
+            if error is not None:
+                integrity.append(error)
                 return
-            invocation = raw.get("invocation")
-            if not _integer(invocation) or invocation < 1 or invocation <= previous_post or \
-                    not _integer(raw.get("thread")) or raw["thread"] < 1 or \
-                    _address(raw.get("caller_rva")) is None:
-                integrity.append("a post-issue shadow invocation is malformed")
-                return
-            if issue is None or invocation <= issue.get("invocation", 0):
-                integrity.append("post-issue coverage does not follow the first issue")
-                return
-            post_records.append({"selector": selector, "invocation": invocation,
-                                 "raw": raw})
-            previous_post = invocation
-        if post.get("max_invocation") != previous_post:
-            integrity.append("the post-issue invocation extent is inconsistent")
-            return
-    elif issue is not None:
-        post_records = []
-    # The first issue and its exact invocation record.
+            record = {
+                "id": record_id, "site": site, "selector": hook_order[site],
+                "parent": parent, "thread": thread, "caller": caller,
+                "outcome": None, "comparison": None, "raw": raw,
+                "nested": parent != 0, "post": True,
+            }
+            post.append(record)
+            by_id[record_id] = record
+    issue_id = None
+    issue_record = None
     detail_fields = None
     expected_issue_outcome = None
     if issue is not None:
@@ -1599,25 +1629,24 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             integrity.append("the first shadow issue names an uninstalled site")
             return
         detail_fields = _shadow_detail(issue.get("detail"))
+        invocation = issue.get("invocation")
         if issue.get("entry_rva") != f"0x{expected_entry:x}" or \
-                not _integer(issue.get("invocation")) or \
-                not 1 <= issue["invocation"] <= max_invocation or \
+                not _integer(invocation) or not 1 <= invocation <= len(sequence) or \
                 not _integer(issue.get("parent")) or issue["parent"] < 0 or \
-                (issue.get("parent") != 0 and
-                 issue.get("parent") >= issue.get("invocation")) or \
                 not _integer(issue.get("thread")) or issue["thread"] < 1 or \
                 _address(issue.get("caller_rva")) in (None, 0) or \
                 not isinstance(issue.get("reason"), str) or \
                 not 1 <= len(issue["reason"]) <= 511 or \
                 not _integer(issue.get("site_presentation")) or issue["site_presentation"] < 0 or \
                 not _integer(issue.get("issue_ms")) or issue["issue_ms"] < 0 or \
-                issue["issue_ms"] > limits["elapsed_ms"] + 1000:
+                issue["issue_ms"] > limits["elapsed_ms"] + 1000 or \
+                type(issue.get("frame")) is not bool:
             integrity.append("the first shadow issue attribution is malformed")
             return
         if detail_fields is None:
             integrity.append("the first shadow issue lacks input or effect evidence")
             return
-        if issue.get("kind") in SHADOW_DISCREPANCY_KINDS and (
+        if issue["kind"] in SHADOW_DISCREPANCY_KINDS and (
                 "expected" not in detail_fields or not detail_fields["expected"] or
                 "actual" not in detail_fields or not detail_fields["actual"]):
             integrity.append("the first shadow issue lacks effect evidence")
@@ -1629,22 +1658,19 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     detail_fields.get("actual") != actual:
                 integrity.append("a missing-implementation issue lacks its callable boundary evidence")
                 return
-        if selector == "missing_draw_2d_lines":
-            arg_types = detail_fields.get("arg_types", "").split(",")
-            if len(arg_types) != 6 or arg_types[4] != "float":
-                integrity.append("the draw2d-lines width argument was not retained as IEEE float")
+            if not _verify_shadow_missing_boundary(selector, detail_fields, integrity):
                 return
-        if issue.get("kind") in SHADOW_DISCREPANCY_KINDS and \
+        if issue["kind"] in SHADOW_DISCREPANCY_KINDS and \
                 detail_fields.get("inputs") == "none":
             integrity.append("a shadow discrepancy has no retained input evidence")
             return
         if selector in hooks:
-            record = by_invocation.get(issue["invocation"])
-            if record is None or record["selector"] != selector or \
-                    record["entry"] != issue["entry_rva"] or \
-                    record["parent"] != issue["parent"] or \
-                    record["thread"] != issue["thread"] or \
-                    record["caller"] != issue["caller_rva"]:
+            issue_id = invocation
+            issue_record = sequence[issue_id - 1]
+            if issue_record["selector"] != selector or \
+                    issue_record["parent"] != issue["parent"] or \
+                    issue_record["thread"] != issue["thread"] or \
+                    issue_record["caller"] != issue["caller_rva"]:
                 integrity.append("the first shadow issue contradicts its invocation record")
                 return
             kind = issue["kind"]
@@ -1655,47 +1681,62 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             elif kind in SHADOW_DISCREPANCY_KINDS:
                 expected_issue_outcome = "dispatch_failed"
             if expected_issue_outcome is not None and \
-                    record["outcome"] != expected_issue_outcome:
+                    issue_record["outcome"] != expected_issue_outcome:
                 integrity.append("the first shadow issue outcome contradicts its invocation")
                 return
-            if expected_issue_outcome is None and record["outcome"] in (
+            if expected_issue_outcome is None and issue_record["outcome"] in (
                     "dispatched", "nested", "pending"):
                 integrity.append("the first shadow issue has no settled disposition")
                 return
-        if sequence[-1]["invocation"] != issue["invocation"]:
-            integrity.append("the invocation sequence extends past the first issue")
-            return
-    # Every invocation before the first issue must have succeeded as a top-level
-    # dispatch, and nested invocations must be tied to a successful parent.
-    for record in sequence:
-        if issue is not None and record["invocation"] < issue["invocation"]:
-            if record["nested"]:
-                if record["outcome"] != "nested" or \
-                        by_invocation[record["parent"]]["outcome"] not in {
-                            "dispatched", "nested"}:
-                    integrity.append("a pre-issue nested invocation has no successful disposition")
+    if issue is not None:
+        for record in sequence:
+            if issue_record is not None and record["id"] < issue_id:
+                if record["nested"]:
+                    if record["outcome"] != "nested":
+                        integrity.append("a pre-issue nested invocation has no nested disposition")
+                        return
+                elif record["outcome"] != "dispatched":
+                    integrity.append("a pre-issue top-level invocation did not complete successfully")
                     return
-            elif record["outcome"] != "dispatched":
-                integrity.append("a pre-issue top-level invocation did not complete successfully")
+            elif issue_record is not None and record["id"] == issue_id:
+                if record["selector"] != issue_record["selector"]:
+                    integrity.append("the first shadow issue record changed selector")
+                    return
+            elif issue_record is not None:
+                if not record["nested"] or record["outcome"] != "nested":
+                    integrity.append("an invocation after the issue invocation is not nested under it")
+                    return
+                ancestor = record["parent"]
+                seen: set[int] = set()
+                while ancestor != 0 and ancestor not in seen:
+                    if ancestor == issue_id:
+                        break
+                    seen.add(ancestor)
+                    ancestor = by_id.get(ancestor, {}).get("parent", 0)
+                if ancestor != issue_id:
+                    integrity.append("an invocation after the issue invocation is not its descendant")
+                    return
+            elif not record["nested"] and record["outcome"] != "dispatched":
+                integrity.append("an invocation before the issue invocation did not complete successfully")
                 return
-    if issue is None:
+        if post and issue_record is None:
+            integrity.append("post-issue coverage has no issue invocation")
+            return
+    else:
         for record in sequence:
             if record["nested"]:
-                if record["outcome"] != "nested" or \
-                        by_invocation[record["parent"]]["outcome"] != "nested" and \
-                        by_invocation[record["parent"]]["outcome"] != "dispatched":
+                if record["outcome"] != "nested":
                     integrity.append("a nested invocation in the coverage has no valid disposition")
                     return
-            elif record["outcome"] not in ({"dispatched"} if outcome == "clean_coverage"
-                                           else {"dispatched", "pending"}):
+            elif record["outcome"] not in (
+                    {"dispatched"} if outcome == "clean_coverage"
+                    else {"dispatched", "pending"}):
                 integrity.append("a coverage invocation did not complete successfully")
                 return
-    # Unsupported O work is rejected unless pinned research establishes that
-    # it belongs to the pre-engine SDL splash or graphics-settings probe path.
-    engine_context = _address(report.get("engine_context"))
-    if outcome in ("clean_coverage", "discrepancy") and engine_context in (None, 0):
-        integrity.append("the shadow report has no engine context witness")
-        return
+        if post:
+            integrity.append("post-issue coverage is present without a first issue")
+            return
+    # Unsupported O work is rejected unless pinned research establishes it.
     submissions = observation.get("submissions", [])
     if not isinstance(submissions, list):
         integrity.append("the shadow submission evidence is malformed")
@@ -1717,6 +1758,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             if not isinstance(issue, dict) or issue.get("kind") != "missing_implementation" or \
                     issue.get("selector") != boundary or \
                     issue.get("invocation") != boundary_invocation or \
+                    issue_record is None or issue_record["outcome"] != "unimplemented" or \
                     caller in (None, 0) or context in (None, 0) or \
                     engine_context in (None, 0) or context != engine_context or \
                     not _integer(event.get("thread")) or event["thread"] != issue.get("thread"):
@@ -1734,44 +1776,77 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     not event.get("startup_unobserved"):
                 integrity.append("unclassified startup O work is not an independent pinned path")
                 return
-    # Presentation records come from the pre-issue sequence and post-issue
-    # coverage separately; the frame anchor is checked against both.
-    present_sequence = [record for record in sequence
-                        if record["selector"] == "present" and not record["nested"]]
-    present_post = [record for record in post_records
-                    if record["selector"] == "present"]
-    present_by_invocation = {record["invocation"]: record
-                             for record in present_sequence + present_post}
-    presentations = report.get("presentations")
-    keys = ("observed", "compared", "matched", "mismatched", "missing")
-    if not isinstance(presentations, dict) or any(
-            not _integer(presentations.get(key)) or presentations[key] < 0 for key in keys) or \
-            presentations["matched"] + presentations["mismatched"] != presentations["compared"] or \
-            presentations["compared"] > presentations["observed"]:
-        integrity.append("the shadow presentation accounting is malformed")
+    if outcome == "clean_coverage" and issue is not None:
+        integrity.append("a shadow issue is present without a discrepancy or incomplete outcome")
         return
-    observed_invocations = presentations.get("observed_invocations")
-    if not isinstance(observed_invocations, list) or \
-            len(observed_invocations) != presentations["observed"] or any(
-                not _integer(value) or value < 1 for value in observed_invocations) or \
-            any(b <= a for a, b in zip(observed_invocations, observed_invocations[1:])):
-        integrity.append("the shadow presentation correspondence is inconsistent")
-        return
-    for value in observed_invocations:
-        if value not in present_by_invocation:
-            integrity.append("an observed shadow presentation lacks an invocation record")
+    # Derive presentation coverage from the invocation comparison results.
+    present_sequence = [record for record in sequence if record["selector"] == "present"]
+    present_post = [record for record in post if record["selector"] == "present"]
+    mismatched = [record for record in present_sequence
+                  if record["comparison"] == "mismatched"]
+    missing_comparisons = [record for record in present_sequence
+                           if record["comparison"] == "missing"]
+    matched_present = [record for record in present_sequence
+                       if record["comparison"] == "matched"]
+    if outcome == "clean_coverage":
+        for record in present_sequence:
+            if record["outcome"] != "dispatched" or record["comparison"] != "matched":
+                integrity.append("a clean coverage presentation lacks a matching O/G comparison")
+                return
+        if not present_sequence:
+            integrity.append("the clean coverage has no compared presentation")
             return
-    present_dispatched = [record for record in present_sequence
-                          if record["outcome"] in ("dispatched", "dispatch_failed")]
-    present_reached = len(present_sequence)
-    if presentations["compared"] > len(present_dispatched):
-        integrity.append("the shadow presentation comparison exceeds its dispatches")
+    if outcome == "discrepancy":
+        if not isinstance(issue, dict) or issue_id is None or issue_record is None or \
+                not isinstance(frame, dict) or issue.get("kind") not in SHADOW_DISCREPANCY_KINDS or \
+                issue.get("frame") is not True:
+            integrity.append("the first shadow issue has no completed O frame")
+            return
+        for record in present_sequence:
+            if record["id"] < issue_id and record["comparison"] != "matched":
+                integrity.append("a presentation before the first issue lacks its matching comparison")
+                return
+            if record["id"] > issue_id and record["comparison"] == "mismatched":
+                integrity.append("a presentation after the first issue reports a failed comparison")
+                return
+        if issue["kind"] == "frame_divergence":
+            if len(mismatched) != 1 or mismatched[0]["id"] != issue_id or \
+                    issue["selector"] != "present" or \
+                    issue_record["outcome"] != "dispatch_failed":
+                integrity.append("a frame discrepancy is not the failed comparison at its issue")
+                return
+        elif mismatched:
+            integrity.append("a mismatching presentation has no frame discrepancy issue")
+            return
+        if missing_comparisons:
+            integrity.append("a presentation before the credited issue has a missing observation")
+            return
+        matched_before = sum(1 for record in matched_present if record["id"] < issue_id)
+        if issue["selector"] == "present":
+            required_presentations = matched_before + 1
+        else:
+            required_presentations = matched_before
+        if issue.get("site_presentation") != required_presentations:
+            integrity.append("the issue presentation count disagrees with its compared presentations")
+            return
+        if issue["selector"] != "present":
+            for record in present_sequence:
+                if record["comparison"] != "matched":
+                    integrity.append("a pre-issue presentation lacks its matching comparison")
+                    return
+    elif outcome == "incomplete":
+        scientific.append("the shadow acquisition outcome is incomplete")
+    elif issue is not None:
+        integrity.append("a shadow issue is present without a discrepancy or incomplete outcome")
         return
-    if outcome in ("clean_coverage", "discrepancy") and \
-            any(record["invocation"] not in observed_invocations
-                for record in present_dispatched):
-        integrity.append("a recorded present dispatch lacks its O presentation")
-        return
+    if outcome == "clean_coverage":
+        if issue is not None or observation.get("status") != "complete" or \
+                observation.get("stop") != "shadow_duration" or \
+                limits["elapsed_ms"] < limits["duration_ms"] or \
+                post or frame is not None or report.get("invocation_truncated") is True:
+            scientific.append("the shadow coverage report does not establish a clean bounded run")
+            return
+    # Frame anchor and artifact validation.
     if frame is not None:
         if not isinstance(frame, dict) or frame.get("file") != "frame-0-pre.bgra" or \
                 not _digest(frame.get("sha256")) or not _integer(frame.get("width")) or \
@@ -1787,46 +1862,60 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             if limits["retained_bytes"] < size:
                 integrity.append("the retained shadow frame exceeds the retained byte report")
                 return
-            if not _integer(frame.get("presentation_invocation")) or \
-                    frame.get("presentation_invocation") not in present_by_invocation or \
-                    frame.get("presentation_invocation") not in observed_invocations:
-                integrity.append("the retained shadow frame has no authoritative presentation identity")
-                return
-            if issue is None or issue.get("frame") is not True:
+            if not isinstance(issue, dict) or issue.get("frame") is not True:
                 integrity.append("the retained shadow frame has no completed issue anchor")
                 return
-            frame_invocation = frame["presentation_invocation"]
-            index = observed_invocations.index(frame_invocation)
-            if frame_invocation == issue.get("invocation"):
-                if issue.get("selector") != "present" or \
-                        index + 1 != issue.get("site_presentation") or \
-                        index != len(observed_invocations) - 1:
-                    integrity.append("the retained shadow frame does not correspond to its issue invocation")
-                    return
-            elif frame_invocation < issue.get("invocation", 0):
-                integrity.append("the retained shadow frame precedes the first issue")
+            frame_invocation = frame.get("presentation_invocation")
+            if not _integer(frame_invocation) or frame_invocation <= 0:
+                integrity.append("the retained shadow frame has no authoritative presentation identity")
                 return
+            if issue_id is None:
+                integrity.append("the retained shadow frame has no first issue invocation")
+                return
+            if frame_invocation <= len(sequence):
+                anchor = sequence[frame_invocation - 1]
+                if anchor["selector"] != "present":
+                    integrity.append("the retained shadow frame does not name a present invocation")
+                    return
+                if frame_invocation == issue_id:
+                    if issue.get("selector") != "present":
+                        integrity.append("the retained shadow frame does not correspond to its issue invocation")
+                        return
+                    matched_before = sum(1 for record in matched_present
+                                         if record["id"] < issue_id)
+                    if issue.get("site_presentation") != matched_before + 1:
+                        integrity.append("the retained shadow frame does not correspond to its issue")
+                        return
+                else:
+                    integrity.append("the retained shadow frame is not the issue invocation")
+                    return
             else:
-                if index != issue.get("site_presentation") or \
-                        any(issue["invocation"] < value < frame_invocation
-                            for value in observed_invocations) or \
-                        frame_invocation not in {record["invocation"] for record in present_post}:
+                frame_index = frame_invocation - len(sequence) - 1
+                if frame_index < 0 or frame_index >= len(post):
+                    integrity.append("the retained shadow frame precedes the first issue")
+                    return
+                anchor = post[frame_index]
+                if anchor["selector"] != "present" or issue.get("selector") == "present":
                     integrity.append("the retained shadow frame does not correspond to its issue")
                     return
+                if present_post != [anchor] or not post or post[-1]["id"] != frame_invocation:
+                    integrity.append("the retained shadow frame is not the next completed presentation")
+                    return
+                if frame_invocation <= issue_id:
+                    integrity.append("the retained shadow frame precedes the first issue")
+                    return
+                matched_before = sum(1 for record in matched_present
+                                     if record["id"] < issue_id)
+                if issue.get("site_presentation") != matched_before:
+                    integrity.append("the retained shadow frame does not follow the compared prefix")
+                    return
             if issue.get("kind") == "frame_divergence":
-                if issue.get("selector") != "present" or \
-                        issue["invocation"] != frame_invocation or \
-                        not present_sequence or \
-                        present_sequence[-1]["invocation"] != frame_invocation or \
-                        present_sequence[-1]["outcome"] != "dispatch_failed":
+                if frame_invocation != issue_id or \
+                        issue.get("selector") != "present":
                     integrity.append("a frame discrepancy has no corresponding presentation")
                     return
-            candidate_file = frame.get("candidate_file")
-            candidate_digest = frame.get("candidate_sha256")
-            if candidate_file is not None and (
-                    candidate_file != "frame-0-g.bgra" or not _digest(candidate_digest)):
-                scientific.append("the candidate shadow issue frame is malformed")
-            if issue.get("kind") == "frame_divergence":
+                candidate_file = frame.get("candidate_file")
+                candidate_digest = frame.get("candidate_sha256")
                 if candidate_file != "frame-0-g.bgra" or not _digest(candidate_digest):
                     integrity.append("a frame discrepancy has no retained candidate frame")
                     return
@@ -1848,8 +1937,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                         scientific.append("the retained shadow issue frame has no artifact record")
                     if not payload:
                         scientific.append("the retained shadow issue frame is empty")
-                    candidate_payload = None
-                    if candidate_file is not None:
+                    if issue.get("kind") == "frame_divergence":
+                        candidate_file = frame.get("candidate_file")
+                        candidate_digest = frame.get("candidate_sha256")
                         candidate_payload = verified_file(directory, candidate_file, size,
                                                           candidate_digest)
                         if not any(isinstance(row, dict) and row.get("path") == candidate_file and
@@ -1858,10 +1948,6 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                             scientific.append("the candidate shadow issue frame has no artifact record")
                         if not candidate_payload:
                             scientific.append("the candidate shadow issue frame is empty")
-                    if issue.get("kind") == "frame_divergence":
-                        if candidate_payload is None:
-                            integrity.append("a frame discrepancy has no retained candidate frame")
-                            return
                         from tools.compare import compare_pixels
                         comparison = compare_pixels(
                             payload, candidate_payload, width=frame["width"],
@@ -1873,56 +1959,10 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                             return
                 except (EvidenceError, OSError, ValueError) as error:
                     scientific.append(f"the retained shadow issue frame is unreadable: {error}")
-    elif issue is not None and issue.get("frame") is True:
+    elif isinstance(issue, dict) and issue.get("frame") is True:
         integrity.append("the shadow issue claims a completed O frame that was not retained")
         return
-    if presentations["mismatched"] and (
-            not isinstance(issue, dict) or issue.get("kind") != "frame_divergence"):
-        integrity.append("a mismatching shadow presentation has no frame discrepancy issue")
-        return
-    if outcome == "discrepancy":
-        if not isinstance(issue, dict) or not isinstance(frame, dict) or \
-                issue.get("kind") not in SHADOW_DISCREPANCY_KINDS or \
-                issue.get("frame") is not True or presentations["observed"] < 1:
-            integrity.append("the first shadow issue has no completed O frame")
-            return
-        if issue.get("kind") == "frame_divergence" and (
-                presentations["mismatched"] < 1 or presentations["compared"] < 1 or
-                not _integer(frame.get("presentation_invocation")) or
-                frame.get("presentation_invocation") != issue.get("invocation")):
-            integrity.append("a frame discrepancy has no corresponding presentation")
-            return
-        if issue.get("kind") not in ("frame_divergence", "missing_producer",
-                                      "missing_implementation") and \
-                (not isinstance(issue, dict) or issue.get("frame") is not True):
-            integrity.append("a shadow discrepancy lacks its issue anchor")
-            return
-    elif outcome == "incomplete":
-        scientific.append("the shadow acquisition outcome is incomplete")
-    elif issue is not None:
-        integrity.append("a shadow issue is present without a discrepancy or incomplete outcome")
-        return
-    if outcome == "clean_coverage":
-        total_reached = sum(record["reached"] for record in derived_sites.values())
-        total_dispatched = sum(record["dispatched"] for record in derived_sites.values())
-        total_failures = sum(record["dispatch_failures"] for record in derived_sites.values())
-        total_unimplemented = sum(record["unimplemented"] for record in derived_sites.values())
-        total_preparation = sum(record["preparation_failures"] for record in derived_sites.values())
-        if issue is not None or observation.get("status") != "complete" or \
-                observation.get("stop") != "shadow_duration" or \
-                presentations["mismatched"] or presentations["missing"] or \
-                presentations["observed"] == 0 or \
-                presentations["compared"] != presentations["observed"] or \
-                presentations["matched"] != presentations["compared"] or \
-                total_reached == 0 or total_dispatched == 0 or total_failures != 0 or \
-                total_unimplemented or total_preparation or \
-                present_reached < 1 or len(present_dispatched) < 1 or \
-                presentations["observed"] != present_reached or \
-                presentations["compared"] != len(present_dispatched) or \
-                sorted(observed_invocations) != [record["invocation"] for record in present_sequence] or \
-                post_records or frame is not None or report.get("invocation_truncated") is True or \
-                limits["elapsed_ms"] < limits["duration_ms"]:
-            scientific.append("the shadow coverage report does not establish a clean bounded run")
+
 
 def _verify_continuity_pair(before_continuity: dict, after: dict,
                             selection: dict, problems: list[str], *,

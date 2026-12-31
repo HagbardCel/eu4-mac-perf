@@ -599,8 +599,9 @@ static uint64_t monotonic_ms() {
 static char g_shadow_hooks_record[8192];
 static char g_shadow_installed_record[8192];
 static NSMutableArray *g_shadow_invocations;
-static NSMutableDictionary *g_shadow_invocation_index;
 static NSMutableArray *g_shadow_post_issue_invocations;
+static NSMutableArray *g_shadow_site_selectors;
+static int g_shadow_present_site = -1;
 static const NSUInteger kShadowInvocationBound = 65536;
 static bool g_shadow_invocation_overflow;
 static bool g_shadow_issue_set;
@@ -634,12 +635,10 @@ static NSData *g_shadow_last_frame;
 static char g_shadow_last_digest[65];
 static int32_t g_shadow_last_width, g_shadow_last_height;
 static bool g_shadow_last_valid;
-static uint64_t g_shadow_presentation_count, g_shadow_compared, g_shadow_matched;
-static uint64_t g_shadow_mismatched, g_shadow_missing;
+static uint64_t g_shadow_presentation_count, g_shadow_missing;
 static bool g_shadow_duration_reached;
 static double g_shadow_issue_ms;
 static uint64_t g_shadow_issue_presentation;
-static NSMutableArray *g_shadow_presentation_invocations;
 static uint64_t g_shadow_present_invocation;
 static uint64_t g_shadow_present_thread;
 static CGLContextObj g_shadow_present_context;
@@ -763,20 +762,35 @@ static const char *shadow_outcome_text(int outcome) {
 }
 
 static NSMutableDictionary *shadow_invocation_record(
-        const char *selector, uint32_t entry_rva, uint32_t hook_rva,
-        uint64_t invocation, uint64_t thread, uint64_t caller, int nested,
-        uint64_t parent) {
+        int site, uint64_t thread, uint64_t caller, uint64_t parent) {
     return [@{
-        @"selector": selector != nullptr ? text(selector) : @"unknown",
-        @"entry_rva": [NSString stringWithFormat:@"0x%x", entry_rva],
-        @"hook_rva": [NSString stringWithFormat:@"0x%x", hook_rva],
-        @"invocation": @(invocation),
+        @"site": @(site),
         @"parent": @(parent),
         @"thread": @(thread),
         @"caller_rva": [NSString stringWithFormat:@"0x%llx",
                         (unsigned long long)caller],
-        @"nested": @(nested ? YES : NO),
     } mutableCopy];
+}
+
+static NSString *shadow_site_selector(int site) {
+    if (site < 0 || g_shadow_site_selectors == nil ||
+        (NSUInteger)site >= g_shadow_site_selectors.count)
+        return nil;
+    return g_shadow_site_selectors[(NSUInteger)site];
+}
+
+static NSMutableDictionary *shadow_sequence_record(uint64_t invocation) {
+    if (invocation == 0 || invocation > g_shadow_invocations.count) return nil;
+    id record = g_shadow_invocations[(NSUInteger)(invocation - 1)];
+    return [record isKindOfClass:NSMutableDictionary.class] ? record : nil;
+}
+
+static void shadow_set_present_comparison(uint64_t invocation,
+                                          NSString *comparison) {
+    NSMutableDictionary *record = shadow_sequence_record(invocation);
+    if (record == nil || [record[@"site"] intValue] != g_shadow_present_site)
+        return;
+    if (record[@"comparison"] == nil) record[@"comparison"] = comparison;
 }
 
 static void shadow_mark_incomplete(Transaction *tx, NSString *reason) {
@@ -883,12 +897,18 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
                            hooks != nullptr ? hooks : "");
         g_shadow_active_depth = 0;
         if (g_shadow_invocations == nil) g_shadow_invocations = [NSMutableArray array];
-        if (g_shadow_invocation_index == nil)
-            g_shadow_invocation_index = [NSMutableDictionary dictionary];
         if (g_shadow_post_issue_invocations == nil)
             g_shadow_post_issue_invocations = [NSMutableArray array];
-        if (g_shadow_presentation_invocations == nil)
-            g_shadow_presentation_invocations = [NSMutableArray array];
+        g_shadow_site_selectors = [NSMutableArray array];
+        g_shadow_present_site = -1;
+        for (NSString *line in [text(g_shadow_hooks_record) componentsSeparatedByString:@"\n"]) {
+            if (line.length == 0) continue;
+            NSString *selector = [[line componentsSeparatedByString:@" "] firstObject];
+            if (selector.length == 0) continue;
+            if ([selector isEqualToString:@"present"])
+                g_shadow_present_site = (int)g_shadow_site_selectors.count;
+            [g_shadow_site_selectors addObject:selector];
+        }
         if (g_acquisition == nullptr && !g_finished)
             begin_transaction(nullptr, @"shadow_start");
         Transaction *tx = g_acquisition.load();
@@ -904,8 +924,7 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
 }
 
 extern "C" __attribute__((visibility("default")))
-void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
-                                   uint32_t hook_rva, uint64_t invocation,
+void eu4_gl_capture_shadow_entered(int site, uint64_t invocation,
                                    uint64_t thread, uint64_t caller,
                                    int nested, uint64_t parent) {
     if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
@@ -920,19 +939,31 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
                 shadow_adopt_transaction_context(*active, current, thread);
             }
         }
-        if (selector != nullptr && g_shadow_active_depth < 64) {
+        NSString *selector = shadow_site_selector(site);
+        if (selector == nil) {
+            shadow_mark_incomplete(active, @"shadow_site_id_unavailable");
+            selector = @"unknown";
+        }
+        const char *selector_text = selector.UTF8String;
+        const NSUInteger expected = g_shadow_invocations.count +
+            (g_shadow_issue_set ? g_shadow_post_issue_invocations.count : 0) + 1;
+        if (invocation != expected)
+            shadow_mark_incomplete(active, @"shadow_invocation_noncontiguous");
+        if (g_shadow_active_depth < 64) {
             ShadowActiveFrame &frame = g_shadow_active_frames[g_shadow_active_depth];
             frame.invocation = invocation;
             frame.thread = thread;
-            shadow_copy_string(frame.selector, sizeof frame.selector, selector);
+            shadow_copy_string(frame.selector, sizeof frame.selector, selector_text);
             ++g_shadow_active_depth;
-        } else if (selector != nullptr) {
+        } else {
             shadow_mark_incomplete(active, @"shadow_active_depth_overflow");
         }
-        if (!nested && selector != nullptr && strcmp(selector, "present") == 0) {
+        bool present_unavailable = false;
+        if (!nested && site == g_shadow_present_site) {
             if (g_shadow_present_active) {
                 ++g_shadow_missing;
                 shadow_mark_incomplete(active, @"shadow_presentation_ambiguous");
+                present_unavailable = true;
             } else {
                 g_shadow_present_active = true;
                 g_shadow_present_observed = false;
@@ -944,12 +975,13 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
                     ++g_shadow_missing;
                     shadow_mark_incomplete(active, @"shadow_presentation_context_unavailable");
                     g_shadow_present_active = false;
+                    present_unavailable = true;
                 }
             }
         }
         if (active != nullptr) {
             NSMutableDictionary *record = shadow_invocation_record(
-                selector, entry_rva, hook_rva, invocation, thread, caller, nested, parent);
+                site, thread, caller, parent);
             NSMutableArray *target = g_shadow_issue_set
                 ? g_shadow_post_issue_invocations : g_shadow_invocations;
             if (target == nil) target = [NSMutableArray array];
@@ -957,18 +989,15 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
                 g_shadow_invocation_overflow = true;
                 shadow_mark_incomplete(active, @"shadow_invocation_overflow");
             } else {
-                if (!g_shadow_issue_set) {
-                    record[@"outcome"] = @"pending";
-                    if (g_shadow_invocation_index == nil)
-                        g_shadow_invocation_index = [NSMutableDictionary dictionary];
-                    g_shadow_invocation_index[@(invocation)] = record;
-                }
+                if (!g_shadow_issue_set) record[@"outcome"] = @"pending";
                 [target addObject:record];
+                if (!g_shadow_issue_set && g_shadow_invocations == nil)
+                    g_shadow_invocations = target;
+                if (g_shadow_issue_set && g_shadow_post_issue_invocations == nil)
+                    g_shadow_post_issue_invocations = target;
+                if (present_unavailable && !g_shadow_issue_set)
+                    record[@"comparison"] = @"missing";
             }
-            if (!g_shadow_issue_set && g_shadow_invocations == nil)
-                g_shadow_invocations = target;
-            if (g_shadow_issue_set && g_shadow_post_issue_invocations == nil)
-                g_shadow_post_issue_invocations = target;
         }
         pthread_mutex_unlock(&g_transaction_lock);
     }
@@ -990,6 +1019,7 @@ void eu4_gl_capture_shadow_left(const char *selector, uint64_t invocation) {
                 ++g_shadow_missing;
                 shadow_mark_incomplete(g_acquisition.load(),
                                        @"shadow_presentation_missing");
+                shadow_set_present_comparison(invocation, @"missing");
             }
             g_shadow_present_active = false;
             g_shadow_present_observed = false;
@@ -1003,21 +1033,15 @@ void eu4_gl_capture_shadow_left(const char *selector, uint64_t invocation) {
 }
 
 extern "C" __attribute__((visibility("default")))
-void eu4_gl_capture_shadow_outcome(const char *selector, uint32_t entry_rva,
-                                   uint64_t invocation, int outcome) {
-    (void)entry_rva;
+void eu4_gl_capture_shadow_outcome(uint64_t invocation, int outcome) {
     if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
     pthread_once(&g_once, initialise);
     if (!g_config.gl_shadow) return;
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
-        NSMutableDictionary *record = g_shadow_invocation_index != nil
-            ? g_shadow_invocation_index[@(invocation)] : nil;
-        if (record != nil) {
+        NSMutableDictionary *record = shadow_sequence_record(invocation);
+        if (record != nil && record[@"outcome"] != nil)
             record[@"outcome"] = text(shadow_outcome_text(outcome));
-            if (selector != nullptr && ![record[@"selector"] isEqual:text(selector)])
-                record[@"outcome_conflict"] = @YES;
-        }
         if (g_shadow_close_after_dispatch) {
             g_shadow_close_after_dispatch = false;
             if (g_acquisition.load() != nullptr) close_transaction();
@@ -1110,13 +1134,9 @@ int eu4_gl_capture_shadow_presented(const void *g_pixels, size_t g_size,
             if (g_shadow_last_width == (int32_t)width &&
                 g_shadow_last_height == (int32_t)height &&
                 digest != nullptr && strcmp(g_shadow_last_digest, digest) == 0) {
-                ++g_shadow_compared;
-                ++g_shadow_matched;
                 g_shadow_last_g_frame = nil;
                 result = 0;
             } else {
-                ++g_shadow_compared;
-                ++g_shadow_mismatched;
                 if (g_pixels != nullptr && g_size ==
                     (size_t)width * (size_t)height * 4u) {
                     g_shadow_last_g_frame = [NSData dataWithBytes:g_pixels length:g_size];
@@ -1132,6 +1152,12 @@ int eu4_gl_capture_shadow_presented(const void *g_pixels, size_t g_size,
             ++g_shadow_missing;
             result = -1;
         }
+        if (result == 0)
+            shadow_set_present_comparison(invocation, @"matched");
+        else if (result == 1)
+            shadow_set_present_comparison(invocation, @"mismatched");
+        else
+            shadow_set_present_comparison(invocation, @"missing");
         pthread_mutex_unlock(&g_transaction_lock);
     }
     return result;
@@ -1274,84 +1300,10 @@ static NSDictionary *shadow_report(const Transaction &tx) {
     report[@"installed"] = text(g_shadow_hooks_record);
     report[@"engine_context"] = tx.context != nullptr
         ? [NSString stringWithFormat:@"%p", tx.context] : @"";
-    NSMutableDictionary *sites = [NSMutableDictionary dictionary];
-    uint64_t max_invocation = 0;
-    bool all_successful = true;
-    for (NSDictionary *record in g_shadow_invocations ?: @[]) {
-        NSString *selector = record[@"selector"];
-        NSMutableDictionary *site = sites[selector];
-        if (site == nil) {
-            site = [@{
-                @"reached": @0, @"nested": @0, @"dispatched": @0,
-                @"dispatch_failures": @0, @"unimplemented": @0,
-                @"preparation_failures": @0, @"missing_producers": @0,
-                @"first_entry_rva": record[@"entry_rva"],
-                @"first_hook_rva": record[@"hook_rva"],
-                @"first_invocation": record[@"invocation"],
-                @"first_thread": record[@"thread"],
-                @"first_caller_rva": record[@"caller_rva"],
-                @"first_parent": record[@"parent"],
-            } mutableCopy];
-            sites[selector] = site;
-        }
-        const uint64_t invocation = [record[@"invocation"] unsignedLongLongValue];
-        if (invocation > max_invocation) max_invocation = invocation;
-        site[@"reached"] = @([site[@"reached"] unsignedLongLongValue] + 1);
-        if ([record[@"nested"] boolValue])
-            site[@"nested"] = @([site[@"nested"] unsignedLongLongValue] + 1);
-        const char *outcome = [record[@"outcome"] UTF8String];
-        if (outcome != nullptr && strcmp(outcome, "dispatched") == 0) {
-            site[@"dispatched"] = @([site[@"dispatched"] unsignedLongLongValue] + 1);
-        } else if (outcome != nullptr && strcmp(outcome, "dispatch_failed") == 0) {
-            site[@"dispatched"] = @([site[@"dispatched"] unsignedLongLongValue] + 1);
-            site[@"dispatch_failures"] =
-                @([site[@"dispatch_failures"] unsignedLongLongValue] + 1);
-            all_successful = false;
-        } else if (outcome != nullptr && strcmp(outcome, "nested") == 0) {
-            // nested disposition already counted from the entry record
-        } else if (outcome != nullptr && strcmp(outcome, "unimplemented") == 0) {
-            site[@"unimplemented"] =
-                @([site[@"unimplemented"] unsignedLongLongValue] + 1);
-            all_successful = false;
-        } else if (outcome != nullptr && strcmp(outcome, "preparation_failed") == 0) {
-            site[@"preparation_failures"] =
-                @([site[@"preparation_failures"] unsignedLongLongValue] + 1);
-            all_successful = false;
-        } else if (outcome != nullptr && strcmp(outcome, "missing_producer") == 0) {
-            site[@"preparation_failures"] =
-                @([site[@"preparation_failures"] unsignedLongLongValue] + 1);
-            site[@"missing_producers"] =
-                @([site[@"missing_producers"] unsignedLongLongValue] + 1);
-            all_successful = false;
-        } else {
-            all_successful = false;
-        }
-        if (record[@"outcome_conflict"] != nil) all_successful = false;
-    }
-    report[@"sites"] = sites;
-    report[@"presentations"] = @{
-        @"observed": @(g_shadow_presentation_count),
-        @"compared": @(g_shadow_compared),
-        @"matched": @(g_shadow_matched),
-        @"mismatched": @(g_shadow_mismatched),
-        @"missing": @(g_shadow_missing),
-        @"observed_invocations": g_shadow_presentation_invocations
-            ? [g_shadow_presentation_invocations copy] : @[],
-    };
     report[@"invocations"] = shadow_invocation_copy(g_shadow_invocations);
-    report[@"max_invocation"] = @(max_invocation);
     report[@"invocation_truncated"] = @(g_shadow_invocation_overflow ? YES : NO);
-    if (g_shadow_post_issue_invocations.count > 0) {
-        uint64_t post_max = 0;
-        for (NSDictionary *record in g_shadow_post_issue_invocations) {
-            const uint64_t invocation = [record[@"invocation"] unsignedLongLongValue];
-            if (invocation > post_max) post_max = invocation;
-        }
-        report[@"post_issue"] = @{
-            @"invocations": shadow_invocation_copy(g_shadow_post_issue_invocations),
-            @"max_invocation": @(post_max),
-        };
-    }
+    if (g_shadow_post_issue_invocations.count > 0)
+        report[@"post_issue"] = shadow_invocation_copy(g_shadow_post_issue_invocations);
     if (g_shadow_issue_set) {
         report[@"issue"] = @{
             @"kind": text(g_shadow_issue_kind),
@@ -1384,18 +1336,36 @@ static NSDictionary *shadow_report(const Transaction &tx) {
         }
         report[@"frame"] = frame;
     }
+    bool clean_prefix = true;
+    NSUInteger present_records = 0, matched_presents = 0;
+    for (NSDictionary *record in g_shadow_invocations ?: @[]) {
+        const char *outcome = [record[@"outcome"] UTF8String];
+        const bool nested = [record[@"parent"] unsignedLongLongValue] != 0;
+        const bool site_present = [record[@"site"] intValue] == g_shadow_present_site;
+        if (site_present) {
+            present_records++;
+            if ([record[@"comparison"] isEqual:@"matched"]) matched_presents++;
+            if (outcome == nullptr || strcmp(outcome, "dispatched") != 0 ||
+                ![record[@"comparison"] isEqual:@"matched"])
+                clean_prefix = false;
+        } else if (nested) {
+            if (outcome == nullptr || strcmp(outcome, "nested") != 0)
+                clean_prefix = false;
+        } else if (outcome == nullptr || strcmp(outcome, "dispatched") != 0) {
+            clean_prefix = false;
+        }
+    }
     NSString *outcome = @"incomplete";
     bool attributed = false;
     if (g_shadow_issue_set) {
-        NSDictionary *site = sites[text(g_shadow_issue_selector)];
-        if ([site isKindOfClass:NSDictionary.class]) {
-            if (strcmp(g_shadow_issue_kind, "missing_producer") == 0)
-                attributed = [site[@"missing_producers"] unsignedLongLongValue] > 0;
-            else if (strcmp(g_shadow_issue_kind, "missing_implementation") == 0)
-                attributed = [site[@"unimplemented"] unsignedLongLongValue] > 0;
-            else
-                attributed = [site[@"dispatched"] unsignedLongLongValue] > 0;
-        }
+        NSMutableDictionary *record = shadow_sequence_record(g_shadow_issue_invocation);
+        NSString *issue_outcome = record != nil ? record[@"outcome"] : nil;
+        if (strcmp(g_shadow_issue_kind, "missing_producer") == 0)
+            attributed = [issue_outcome isEqual:@"missing_producer"];
+        else if (strcmp(g_shadow_issue_kind, "missing_implementation") == 0)
+            attributed = [issue_outcome isEqual:@"unimplemented"];
+        else
+            attributed = [issue_outcome isEqual:@"dispatch_failed"];
     }
     const bool discrepancy_kind = g_shadow_issue_set && attributed &&
         (strcmp(g_shadow_issue_kind, "missing_producer") == 0 ||
@@ -1407,10 +1377,9 @@ static NSDictionary *shadow_report(const Transaction &tx) {
     if (g_shadow_issue_set && g_shadow_issue_frame_seen && discrepancy_kind)
         outcome = @"discrepancy";
     else if (!g_shadow_issue_set && g_shadow_duration_reached && !tx.failure &&
-             !g_shadow_invocation_overflow && all_successful &&
-             g_shadow_missing == 0 && g_shadow_presentation_count > 0 &&
-             g_shadow_compared == g_shadow_presentation_count &&
-             g_shadow_matched == g_shadow_compared) outcome = @"clean_coverage";
+             !g_shadow_invocation_overflow && clean_prefix &&
+             present_records > 0 && matched_presents == present_records &&
+             g_shadow_missing == 0) outcome = @"clean_coverage";
     report[@"outcome"] = outcome;
     const uint64_t retained = shadow_retained_bytes(tx);
     report[@"limits"] = @{
@@ -1624,10 +1593,6 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                             g_shadow_last_present_invocation = g_shadow_present_invocation;
                             g_shadow_present_observed = true;
                             ++g_shadow_presentation_count;
-                            if (g_shadow_presentation_invocations == nil)
-                                g_shadow_presentation_invocations = [NSMutableArray array];
-                            [g_shadow_presentation_invocations
-                                addObject:@(g_shadow_present_invocation)];
                             if (g_shadow_issue_set && !g_shadow_issue_frame_seen &&
                                 strcmp(g_shadow_issue_selector, "present") != 0) {
                                 shadow_write_issue_frame(*tx);

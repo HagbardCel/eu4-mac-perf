@@ -67,6 +67,7 @@ int eu4_gl_shadow_test_default_state_setter(void);
 int eu4_gl_shadow_test_constant_buffer_aliases(void);
 int eu4_gl_shadow_test_index_lifecycle(void);
 int eu4_gl_shadow_test_single_sample_present(void);
+int eu4_gl_shadow_test_drawable_change(void);
 int eu4_gl_shadow_test_restoration_failure(void);
 int eu4_gl_shadow_test_isolation_failure(void);
 int eu4_gl_shadow_test_missing_boundary(void);
@@ -3406,6 +3407,8 @@ void control_shadow_execution_controls() {
           c, "shadow index-buffer lifecycle did not replace a recycled mapping");
     check(eu4_gl_shadow_test_single_sample_present(),
           c, "shadow single-sample clear/present did not retain the reconstructed frame");
+    check(eu4_gl_shadow_test_drawable_change(),
+          c, "shadow drawable update destroyed live G resources or failed lifecycle handling");
     check(eu4_gl_shadow_test_missing_boundary(),
           c, "callable missing boundary did not report missing implementation without a dispatch");
     check(eu4_gl_shadow_test_missing_2d_line_width(),
@@ -3731,6 +3734,140 @@ static bool render_native_drawable_frame(bool g_side, NSOpenGLContext *o_context
     if (g_side) eu4_gl_native_drawable_flush(g_drawable);
     else [o_context flushBuffer];
     return error == GL_NO_ERROR;
+}
+
+void control_texture_readback_helpers() {
+    const char *c = "texture_readback_helpers";
+    const int base = g_failures;
+    char reason[256] = {};
+    Eu4GlTextureLevel level = {};
+    Eu4Status status = eu4_gl_bound_texture_level(
+        0x83F1u, 8, 8, 64, true, &level, reason, sizeof reason);
+    check(status == EU4_UNSUPPORTED &&
+              std::strstr(reason, "compressed_texture_extent_mismatch") != nullptr,
+          c, "compressed format extent mismatch was not rejected");
+    status = eu4_gl_bound_texture_level(0x83F1u, 8, 8, 32, true, &level,
+                                        reason, sizeof reason);
+    check(status == EU4_OK && level.payload == 32 && level.compressed,
+          c, "matching compressed level bounds were rejected");
+    NSWindow *window = nil;
+    NSOpenGLContext *context = nil;
+    check(fixture_make_gl(4, 4, false, &window, &context),
+          c, "native readback test drawable could not be created");
+    if (window == nil || context == nil) return;
+    [context makeCurrentContext];
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    uint8_t rgba[4 * 4 * 4];
+    for (std::size_t i = 0; i < sizeof rgba; i += 4) {
+        rgba[i] = (uint8_t)(i / 4);
+        rgba[i + 1] = 0x44;
+        rgba[i + 2] = 0x88;
+        rgba[i + 3] = 0xff;
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, rgba);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    status = eu4_gl_query_texture_level(GL_TEXTURE_2D, 0, &level, reason,
+                                        sizeof reason);
+    check(status == EU4_OK && level.width == 4 && level.height == 4 &&
+              level.payload == sizeof rgba,
+          c, "2D texture level bounds were not observed");
+    std::vector<uint8_t> read_pixels(level.payload);
+    GLuint pbo = 0;
+    glGenBuffers(1, &pbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+    glBufferData(GL_PIXEL_PACK_BUFFER, 4096, nullptr, GL_STREAM_READ);
+    glPixelStorei(GL_PACK_ALIGNMENT, 8);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 7);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 3);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 2);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 1);
+    status = eu4_gl_read_texture_level(GL_TEXTURE_2D, 0, &level,
+                                       read_pixels.data(), nullptr, reason,
+                                       sizeof reason);
+    bool pack_restored = false;
+    if (status == EU4_OK) {
+        GLint binding = 0, alignment = 0, row_length = 0, skip_pixels = 0,
+              skip_rows = 0, swap = 0;
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &binding);
+        glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_PACK_ROW_LENGTH, &row_length);
+        glGetIntegerv(GL_PACK_SKIP_PIXELS, &skip_pixels);
+        glGetIntegerv(GL_PACK_SKIP_ROWS, &skip_rows);
+        glGetIntegerv(GL_PACK_SWAP_BYTES, &swap);
+        pack_restored = binding == (GLint)pbo && alignment == 8 &&
+                        row_length == 7 && skip_pixels == 3 && skip_rows == 2 &&
+                        swap == 1 && glGetError() == GL_NO_ERROR &&
+                        read_pixels.size() == sizeof rgba &&
+                        std::memcmp(read_pixels.data(), rgba, sizeof rgba) == 0;
+    }
+    check(pack_restored, c, "bound pixel-pack state was not preserved by readback");
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glDeleteBuffers(1, &pbo);
+    glDeleteTextures(1, &texture);
+    GLuint cube = 0;
+    glGenTextures(1, &cube);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cube);
+    uint8_t faces[6][4 * 4 * 4];
+    for (int face = 0; face < 6; ++face) {
+        for (std::size_t i = 0; i < sizeof faces[face]; i += 4) {
+            faces[face][i] = (uint8_t)(face * 37);
+            faces[face][i + 1] = (uint8_t)(i / 4);
+            faces[face][i + 2] = 0x5a;
+            faces[face][i + 3] = 0xff;
+        }
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA8,
+                     4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, faces[face]);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    const GLenum face_target = GL_TEXTURE_CUBE_MAP_POSITIVE_X + 3;
+    status = eu4_gl_query_texture_level(face_target, 0, &level, reason,
+                                        sizeof reason);
+    if (status == EU4_OK) {
+        std::vector<uint8_t> face_pixels(level.payload);
+        status = eu4_gl_read_texture_level(face_target, 0, &level,
+                                           face_pixels.data(), nullptr, reason,
+                                           sizeof reason);
+        check(status == EU4_OK && face_pixels.size() == sizeof faces[3] &&
+                  std::memcmp(face_pixels.data(), faces[3], sizeof faces[3]) == 0,
+              c, "cubemap face readback did not preserve its face identity");
+    } else {
+        check(false, c, reason[0] ? reason : "cubemap face bounds were not observed");
+    }
+    glDeleteTextures(1, &cube);
+    GLuint compressed = 0;
+    glGenTextures(1, &compressed);
+    glBindTexture(GL_TEXTURE_2D, compressed);
+    uint8_t blocks[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    glCompressedTexImage2D(GL_TEXTURE_2D, 0, 0x83F1u, 4, 4, 0,
+                           sizeof blocks, blocks);
+    status = eu4_gl_query_texture_level(GL_TEXTURE_2D, 0, &level, reason,
+                                        sizeof reason);
+    if (status == EU4_OK && level.compressed) {
+        std::vector<uint8_t> compressed_pixels(level.payload);
+        status = eu4_gl_read_texture_level(GL_TEXTURE_2D, 0, &level,
+                                           compressed_pixels.data(),
+                                           glGetCompressedTexImage, reason,
+                                           sizeof reason);
+        check(status == EU4_OK && compressed_pixels.size() == sizeof blocks &&
+                  std::memcmp(compressed_pixels.data(), blocks, sizeof blocks) == 0,
+              c, "compressed texture readback did not preserve its payload");
+    } else {
+        check(false, c, reason[0] ? reason : "compressed texture bounds were not observed");
+    }
+    glDeleteTextures(1, &compressed);
+    [NSOpenGLContext clearCurrentContext];
+    [window orderOut:nil];
+    if (g_failures == base) pass(c);
 }
 
 void control_shared_drawable_equivalence() {
@@ -4503,6 +4640,7 @@ int main() {
         control_reconstructed_gl_entry();
         control_shadow_execution_controls();
         control_shared_drawable_equivalence();
+        control_texture_readback_helpers();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

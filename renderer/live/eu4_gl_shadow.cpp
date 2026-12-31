@@ -131,12 +131,10 @@ struct Site {
 
 struct ObserverApi {
     int (*started)(const char *installed, const char *hooks) = nullptr;
-    void (*entered)(const char *selector, uint32_t entry_rva, uint32_t hook_rva,
-                    uint64_t invocation, uint64_t thread, uint64_t caller,
-                    int nested, uint64_t parent) = nullptr;
+    void (*entered)(int site, uint64_t invocation, uint64_t thread,
+                    uint64_t caller, int nested, uint64_t parent) = nullptr;
     void (*left)(const char *selector, uint64_t invocation) = nullptr;
-    void (*outcome)(const char *selector, uint32_t entry_rva, uint64_t invocation,
-                    int outcome) = nullptr;
+    void (*outcome)(uint64_t invocation, int outcome) = nullptr;
     void (*issue)(const char *kind, const char *selector, uint32_t entry_rva,
                   uint64_t invocation, uint64_t parent, uint64_t thread,
                   uint64_t caller, const char *reason, const char *detail) = nullptr;
@@ -1140,22 +1138,41 @@ Eu4GlDrawableSpec drawable_spec_from(const Eu4GlShadowDrawable &drawable) {
     return spec;
 }
 
-bool close_shadow_drawable() {
-    if (g_shadow_drawable == nullptr) {
-        g_shadow_context = nullptr;
-        return true;
-    }
-    eu4_gl_native_drawable_close(&g_shadow_drawable);
-    g_shadow_context = nullptr;
-    g_shadow_drawable_spec = {};
-    g_shadow_width = 0;
-    g_shadow_height = 0;
-    g_shadow_samples = 1;
+bool same_drawable_configuration(const Eu4GlDrawableSpec &a,
+                                 const Eu4GlDrawableSpec &b) {
+    if (a.width != b.width || a.height != b.height || a.samples != b.samples ||
+        a.internal_format != b.internal_format || a.srgb != b.srgb ||
+        a.color_encoding != b.color_encoding ||
+        a.encoding_observed != b.encoding_observed ||
+        a.depth_bits != b.depth_bits || a.stencil_bits != b.stencil_bits ||
+        a.depth_format != b.depth_format || a.stencil_format != b.stencil_format)
+        return false;
+    for (int i = 0; i < 4; ++i)
+        if (a.color_bits[i] != b.color_bits[i]) return false;
+    return true;
+}
+
+bool apply_shadow_framebuffer_srgb(Call &call, bool enabled) {
+    CGLContextObj previous = CGLGetCurrentContext();
+    if (previous == nullptr)
+        stop_isolation_failure("isolation_failure", call.site,
+                               "original context unavailable for drawable state");
+    if (!set_current_context(g_shadow_context))
+        stop_restoration_failure(call.site, "shadow context activation failed");
+    if (enabled) glEnable(GL_FRAMEBUFFER_SRGB);
+    else glDisable(GL_FRAMEBUFFER_SRGB);
+    if (!set_current_context(previous))
+        stop_restoration_failure(call.site, "original context restoration failed");
     return true;
 }
 
 bool open_shadow_drawable(const Eu4GlShadowDrawable &drawable) {
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    if (g_shadow_drawable != nullptr) {
+        stop_shadow("unsupported_observation", site,
+                    "shadow drawable replacement is not supported after context creation");
+        return false;
+    }
     const CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr)
         stop_isolation_failure("isolation_failure", site, "original context unavailable");
@@ -1176,7 +1193,6 @@ bool open_shadow_drawable(const Eu4GlShadowDrawable &drawable) {
         eu4_gl_native_drawable_close(&opened);
         stop_restoration_failure(site, "original context restoration failed");
     }
-    close_shadow_drawable();
     g_shadow_drawable = opened;
     g_shadow_context = static_cast<CGLContextObj>(eu4_gl_native_drawable_context(opened));
     g_shadow_drawable_spec = desired;
@@ -1210,8 +1226,45 @@ bool drawable_extent_changed() {
     return true;
 }
 
+bool drawable_attachment_changed() {
+    if (g_shadow_drawable == nullptr) return true;
+    GLint samples = 0;
+    glGetIntegerv(GL_SAMPLES, &samples);
+    const int normalized_samples = samples > 1 ? samples : 1;
+    if (normalized_samples != g_shadow_drawable_spec.samples) return true;
+    const GLenum bit_names[4] = {GL_RED_BITS, GL_GREEN_BITS, GL_BLUE_BITS,
+                                 GL_ALPHA_BITS};
+    for (int i = 0; i < 4; ++i) {
+        GLint bits = 0;
+        glGetIntegerv(bit_names[i], &bits);
+        if (bits != g_shadow_drawable_spec.color_bits[i]) return true;
+    }
+    GLint depth = 0, stencil = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &depth);
+    glGetIntegerv(GL_STENCIL_BITS, &stencil);
+    if (depth != g_shadow_drawable_spec.depth_bits ||
+        stencil != g_shadow_drawable_spec.stencil_bits)
+        return true;
+    GLint encoding = GL_LINEAR;
+    glGetFramebufferAttachmentParameteriv(
+        GL_DRAW_FRAMEBUFFER, GL_BACK_LEFT,
+        GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+    const bool encoding_ok = glGetError() == GL_NO_ERROR;
+    if (encoding_ok && encoding != g_shadow_drawable_spec.color_encoding)
+        return true;
+    return false;
+}
+
 bool require_shadow_drawable(Call &call, bool force = false) {
-    if (g_shadow_drawable != nullptr && !force && !drawable_extent_changed()) return true;
+    if (g_shadow_drawable != nullptr && !force && !drawable_extent_changed() &&
+        !drawable_attachment_changed()) {
+        const bool srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
+        if ((srgb ? 1 : 0) != g_shadow_drawable_spec.framebuffer_srgb) {
+            if (!apply_shadow_framebuffer_srgb(call, srgb)) return false;
+            g_shadow_drawable_spec.framebuffer_srgb = srgb ? 1 : 0;
+        }
+        return true;
+    }
     Eu4GlShadowDrawable drawable = {};
     if (!query_drawable(&drawable)) {
         stop_shadow("unsupported_observation", call.site,
@@ -1219,10 +1272,18 @@ bool require_shadow_drawable(Call &call, bool force = false) {
         return false;
     }
     const Eu4GlDrawableSpec wanted = drawable_spec_from(drawable);
-    if (g_shadow_drawable != nullptr &&
-        std::memcmp(&wanted, &g_shadow_drawable_spec, sizeof wanted) == 0)
-        return true;
-    if (!open_shadow_drawable(drawable)) return false;
+    if (g_shadow_drawable == nullptr) return open_shadow_drawable(drawable);
+    if (!same_drawable_configuration(wanted, g_shadow_drawable_spec)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "original drawable extent or attachment format changed; "
+                    "G context resources cannot be preserved by in-place update");
+        return false;
+    }
+    if (wanted.framebuffer_srgb != g_shadow_drawable_spec.framebuffer_srgb) {
+        if (!apply_shadow_framebuffer_srgb(call, wanted.framebuffer_srgb != 0))
+            return false;
+        g_shadow_drawable_spec.framebuffer_srgb = wanted.framebuffer_srgb;
+    }
     return true;
 }
 
@@ -1254,24 +1315,21 @@ void begin_call(Call &call, int site, uint64_t caller, bool nested) {
         g_thread_token = thread_id;
     }
     call.thread = g_thread_token;
-    Site &entry = g_sites[site];
     if (nested && g_active_call != nullptr) {
         g_active_call->nested_invocation = call.invocation;
         g_active_call->nested_parent = call.parent;
     }
     if (g_observer.entered != nullptr) {
-        g_observer.entered(entry.selector, entry.entry_rva, entry.hook_rva,
-                           call.invocation, call.thread, call.caller_rva,
-                           nested ? 1 : 0, call.parent);
+        g_observer.entered(call.site, call.invocation, call.thread,
+                           call.caller_rva, nested ? 1 : 0, call.parent);
     }
 }
 
 void report_outcome(Call &call, int outcome) {
     if (call.outcome_reported) return;
     call.outcome_reported = true;
-    Site &entry = g_sites[call.site];
     if (g_observer.outcome != nullptr)
-        g_observer.outcome(entry.selector, entry.entry_rva, call.invocation, outcome);
+        g_observer.outcome(call.invocation, outcome);
 }
 
 void report_dispatch(Call &call) {
@@ -1983,43 +2041,20 @@ bool prepare_initialize_texture(Call &call, void *header, const void *descriptio
     return true;
 }
 
-bool texture_format_compressed(uint32_t format) {
-    return format >= 1u && format <= 6u;
-}
-
-bool texture_readback_supported(const uint8_t *header) {
-    const uint32_t format = load_u32(header, 0x30);
-    return format != 0;
-}
-
-bool read_compressed_texture_level(GLenum target, GLint level, std::size_t bytes,
-                                   void *pixels, const char **why) {
-    (void)bytes;
-    using GetCompressed = void (*)(GLenum, GLint, void *);
-    GetCompressed get = nullptr;
+Eu4GlCompressedRead compressed_texture_read_entry() {
     if (g_image_base != 0) {
         static constexpr std::uint64_t kRvaGlewGetCompressedTexImage = 0x2251ed0;
-        get = *reinterpret_cast<GetCompressed *>(
+        auto get = *reinterpret_cast<Eu4GlCompressedRead *>(
             g_image_base + kRvaGlewGetCompressedTexImage);
+        if (get != nullptr) return get;
     }
-    if (get == nullptr) {
-        void *symbol = dlsym(RTLD_DEFAULT, "___glewGetCompressedTexImage");
-        if (symbol != nullptr)
-            get = *reinterpret_cast<GetCompressed *>(symbol);
+    void *symbol = dlsym(RTLD_DEFAULT, "___glewGetCompressedTexImage");
+    if (symbol != nullptr) {
+        auto get = *reinterpret_cast<Eu4GlCompressedRead *>(symbol);
+        if (get != nullptr) return get;
     }
-    if (get == nullptr) {
-        if (why != nullptr) *why = "compressed readback entry unavailable";
-        return false;
-    }
-    (void)glGetError();
-    get(target, level, pixels);
-    if (glGetError() != GL_NO_ERROR) {
-        if (why != nullptr) *why = "compressed readback failed";
-        return false;
-    }
-    return true;
+    return reinterpret_cast<Eu4GlCompressedRead>(&glGetCompressedTexImage);
 }
-
 
 bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
                         std::vector<uint8_t> &out) {
@@ -2049,26 +2084,15 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
 
 bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum target,
                           uint32_t level, uint32_t width, uint32_t height,
-                          std::vector<uint8_t> &out, const char **why = nullptr) {
-    const uint32_t format = load_u32(header, 0x30);
-    const bool compressed = texture_format_compressed(format);
-    const std::uint64_t blocks =
-        (static_cast<std::uint64_t>(width) + 3u) / 4u *
-        ((static_cast<std::uint64_t>(height) + 3u) / 4u);
-    const std::uint64_t bytes64 = compressed
-        ? blocks * (format <= 2u ? 8u : 16u)
-        : static_cast<std::uint64_t>(width) * height * 4u;
-    if (bytes64 > SIZE_MAX || width == 0 || height == 0) {
-        if (why != nullptr) *why = "texture extent is unavailable";
-        return false;
-    }
-    if (!texture_readback_supported(header)) {
-        if (why != nullptr) *why = "texture format is unsupported";
-        return false;
-    }
+                          std::vector<uint8_t> &out, char *why, size_t why_size) {
+    if (why != nullptr && why_size != 0) why[0] = '\0';
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
     CGLContextObj previous = CGLGetCurrentContext();
-    if (previous == nullptr) return false;
+    if (previous == nullptr) {
+        if (why != nullptr && why_size != 0)
+            std::snprintf(why, why_size, "original context is unavailable");
+        return false;
+    }
     if (context != previous && !enter_context(context, site, &previous)) return false;
     GLint active = 0, old = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
@@ -2078,26 +2102,32 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     glGetIntegerv(bind_target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D
                                                : GL_TEXTURE_BINDING_CUBE_MAP, &old);
     glBindTexture(bind_target, load_u32(header, 4));
-    GLint actual_width = 0, actual_height = 0;
-    glGetTexLevelParameteriv(target, static_cast<GLint>(level), GL_TEXTURE_WIDTH,
-                             &actual_width);
-    glGetTexLevelParameteriv(target, static_cast<GLint>(level), GL_TEXTURE_HEIGHT,
-                             &actual_height);
-    bool ok = actual_width > 0 && actual_height > 0 &&
-              actual_width <= 8192 && actual_height <= 8192 &&
-              static_cast<uint32_t>(actual_width) == width &&
-              static_cast<uint32_t>(actual_height) == height;
-    if (ok) {
-        out.resize(static_cast<std::size_t>(bytes64));
-        ok = compressed
-            ? read_compressed_texture_level(target, static_cast<GLint>(level),
-                                            static_cast<std::size_t>(bytes64),
-                                            out.data(), why)
-            : read_bound_texture(target, static_cast<GLint>(level), out.data()) == GL_NO_ERROR;
-        if (!ok && why != nullptr && *why == nullptr)
-            *why = compressed ? "compressed readback failed" : "texture readback failed";
-    } else if (why != nullptr) {
-        *why = "texture level extent differs from the input record";
+    Eu4GlTextureLevel bounds = {};
+    char detail[256] = {};
+    Eu4Status status = eu4_gl_query_texture_level(
+        target, static_cast<GLint>(level), &bounds, detail, sizeof detail);
+    bool ok = status == EU4_OK && bounds.width > 0 && bounds.height > 0 &&
+              static_cast<uint32_t>(bounds.width) == width &&
+              static_cast<uint32_t>(bounds.height) == height;
+    if (!ok) {
+        if (why != nullptr && why_size != 0) {
+            if (status == EU4_OK)
+                std::snprintf(why, why_size,
+                              "texture level extent differs from the input record");
+            else
+                std::snprintf(why, why_size, "%s", detail);
+        }
+    } else {
+        out.resize(static_cast<std::size_t>(bounds.payload));
+        status = eu4_gl_read_texture_level(
+            target, static_cast<GLint>(level), &bounds, out.data(),
+            compressed_texture_read_entry(), detail, sizeof detail);
+        if (status != EU4_OK) {
+            out.clear();
+            ok = false;
+            if (why != nullptr && why_size != 0)
+                std::snprintf(why, why_size, "%s", detail);
+        }
     }
     glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
@@ -2109,22 +2139,20 @@ bool compare_texture_level(Call &call, const uint8_t *o_header, const uint8_t *g
                            GLenum target, uint32_t level, uint32_t width, uint32_t height,
                            const char *what) {
     std::vector<uint8_t> o_pixels, g_pixels;
-    const char *o_why = nullptr;
-    const char *g_why = nullptr;
+    char o_why[256] = {}, g_why[256] = {};
     const bool o_ok = read_texture_content(g_original_context, o_header, target, level,
-                                           width, height, o_pixels, &o_why);
+                                           width, height, o_pixels, o_why, sizeof o_why);
     const bool g_ok = o_ok
         ? read_texture_content(g_shadow_context, g_header, target, level, width, height,
-                               g_pixels, &g_why)
+                               g_pixels, g_why, sizeof g_why)
         : false;
     if (!o_ok || !g_ok) {
-        char reason[256] = {};
+        char reason[512] = {};
         std::snprintf(reason, sizeof reason,
-                      "texture readback is unsupported for this observation: %s %s (format %u)",
+                      "texture readback is unsupported for this observation: %s %s",
                       o_ok ? "candidate" : "original",
-                      o_ok ? (g_why != nullptr ? g_why : "unknown")
-                           : (o_why != nullptr ? o_why : "unknown"),
-                      load_u32(o_header, 0x30));
+                      o_ok ? (g_why[0] ? g_why : "unknown")
+                           : (o_why[0] ? o_why : "unknown"));
         stop_shadow("unsupported_observation", call.site, reason);
         return false;
     }
@@ -2143,11 +2171,6 @@ bool compare_texture_level(Call &call, const uint8_t *o_header, const uint8_t *g
 bool compare_initialized_textures(Call &call, const uint8_t *o_header,
                                   const uint8_t *g_header, const uint8_t *records,
                                   uint32_t count) {
-    if (!texture_readback_supported(o_header)) {
-        stop_shadow("unsupported_observation", call.site,
-                    "uploaded texture format readback is unsupported");
-        return false;
-    }
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t *record = records + static_cast<std::size_t>(i) * 0x20u;
         const uint32_t level = load_u32(record, 0);
@@ -4131,11 +4154,13 @@ extern "C" void eu4_gl_shadow_missing_destroy_index_buffer(void *header) {
         original_for(SITE_MISSING_DESTROY_INDEX_BUFFER));
     call_site(SITE_MISSING_DESTROY_INDEX_BUFFER, caller,
         [&](Call &c) {
-            if (header != nullptr)
-                return snapshot_boundary_input(c, 0, header, kIndexExtent,
-                    "missing-boundary index-buffer header is unreadable");
-            snapshot_bytes(c, 0, nullptr, 0);
-            return true;
+            if (header == nullptr) {
+                stop_shadow("missing_harness_input", c.site,
+                            "missing-boundary index-buffer header is unavailable");
+                return false;
+            }
+            return snapshot_boundary_input(c, 0, header, kIndexExtent,
+                "missing-boundary index-buffer header is unreadable");
         },
         [&](Call &c) {
             report_unimplemented(c);
@@ -4153,11 +4178,13 @@ extern "C" void eu4_gl_shadow_missing_generate_mipmaps(void *master, void *heade
     call_site(SITE_MISSING_GENERATE_MIPMAPS, caller,
         [&](Call &c) {
             (void)master;
-            if (header != nullptr)
-                return snapshot_boundary_input(c, 0, header, kTextureExtent,
-                    "missing-boundary texture header is unreadable");
-            snapshot_bytes(c, 0, nullptr, 0);
-            return true;
+            if (header == nullptr) {
+                stop_shadow("missing_harness_input", c.site,
+                            "missing-boundary texture header is unavailable");
+                return false;
+            }
+            return snapshot_boundary_input(c, 0, header, kTextureExtent,
+                "missing-boundary texture header is unreadable");
         },
         [&](Call &c) {
             report_unimplemented(c);
@@ -4175,11 +4202,13 @@ extern "C" void eu4_gl_shadow_missing_set_scissor(void *master, const void *rect
     call_site(SITE_MISSING_SET_SCISSOR, caller,
         [&](Call &c) {
             (void)master;
-            if (rectangle != nullptr)
-                return snapshot_boundary_input(c, 0, rectangle, 8,
-                    "missing-boundary scissor rectangle is unreadable");
-            snapshot_bytes(c, 0, nullptr, 0);
-            return true;
+            if (rectangle == nullptr) {
+                stop_shadow("missing_harness_input", c.site,
+                            "missing-boundary scissor rectangle is unavailable");
+                return false;
+            }
+            return snapshot_boundary_input(c, 0, rectangle, 8,
+                "missing-boundary scissor rectangle is unreadable");
         },
         [&](Call &c) {
             report_unimplemented(c);
@@ -4508,14 +4537,13 @@ uint8_t *g_test_index_o_header = nullptr;
 
 int test_started(const char *, const char *) { return 0; }
 
-void test_entered(const char *, uint32_t, uint32_t, uint64_t, uint64_t,
-                  uint64_t, int, uint64_t) {
+void test_entered(int, uint64_t, uint64_t, uint64_t, int, uint64_t) {
     ++g_test_capture.entered;
 }
 
 void test_left(const char *, uint64_t) {}
 
-void test_outcome(const char *, uint32_t, uint64_t, int outcome) {
+void test_outcome(uint64_t, int outcome) {
     switch (outcome) {
         case EU4_GL_SHADOW_OUTCOME_DISPATCHED:
             ++g_test_capture.dispatched;
@@ -4922,6 +4950,90 @@ extern "C" int eu4_gl_shadow_test_single_sample_present(void) {
     return ok ? 1 : 0;
 }
 
+
+extern "C" int eu4_gl_shadow_test_drawable_change(void) {
+    test_reset_shadow();
+    void *context = nullptr, *format = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) != EU4_OK ||
+        context == nullptr)
+        return 0;
+    CGLContextObj original = static_cast<CGLContextObj>(context);
+    CGLSetCurrentContext(original);
+    Call call;
+    call.site = SITE_CLEAR;
+    g_active_call = &call;
+    if (!ensure_shadow_drawable()) {
+        g_active_call = nullptr;
+        CGLSetCurrentContext(nullptr);
+        eu4_gl_context_close_impl(context, format);
+        return 0;
+    }
+    CGLContextObj g_context = g_shadow_context;
+    bool ok = true;
+    GLuint texture = 0, program = 0;
+    if (!set_current_context(g_context)) {
+        ok = false;
+    } else {
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        std::uint8_t pixels[4 * 4 * 4];
+        for (std::size_t i = 0; i < sizeof pixels; ++i)
+            pixels[i] = static_cast<std::uint8_t>(i * 7u + 3u);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, pixels);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        program = glCreateProgram();
+        ok = texture != 0 && program != 0;
+    }
+    if (!set_current_context(original)) {
+        g_active_call = nullptr;
+        CGLSetCurrentContext(nullptr);
+        eu4_gl_context_close_impl(context, format);
+        return 0;
+    }
+    g_test_capture.drawable.framebuffer_srgb = 1;
+    ok = ok && require_shadow_drawable(call, true) &&
+         g_shadow_context == g_context;
+    if (ok) {
+        CGLContextObj restore = CGLGetCurrentContext();
+        if (!set_current_context(g_context)) {
+            ok = false;
+        } else {
+            ok = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE &&
+                 glIsTexture(texture) == GL_TRUE && glIsProgram(program) == GL_TRUE;
+            if (!set_current_context(restore)) ok = false;
+        }
+    }
+    g_test_capture.drawable.width = 8;
+    const bool refused = !require_shadow_drawable(call, true);
+    ok = ok && refused && g_shadow_context == g_context && g_stopped &&
+         g_test_capture.issues == 1 &&
+         std::strcmp(g_test_capture.kind, "unsupported_observation") == 0 &&
+         std::strstr(g_test_capture.reason, "drawable") != nullptr;
+    if (texture != 0 || program != 0) {
+        CGLContextObj restore = CGLGetCurrentContext();
+        if (!set_current_context(g_context)) {
+            ok = false;
+        } else {
+            if (texture != 0 && glIsTexture(texture) != GL_TRUE) ok = false;
+            if (program != 0 && glIsProgram(program) != GL_TRUE) ok = false;
+            if (texture != 0) glDeleteTextures(1, &texture);
+            if (program != 0) glDeleteProgram(program);
+            glDisable(GL_FRAMEBUFFER_SRGB);
+            if (!set_current_context(restore)) ok = false;
+        }
+    }
+    g_shadow_drawable_spec.framebuffer_srgb = 0;
+    g_test_capture.drawable.framebuffer_srgb = 0;
+    g_test_capture.drawable.width = 4;
+    g_active_call = nullptr;
+    test_reset_shadow();
+    CGLSetCurrentContext(nullptr);
+    eu4_gl_context_close_impl(context, format);
+    return ok ? 1 : 0;
+}
 
 extern "C" int eu4_gl_shadow_test_missing_boundary(void) {
     test_reset_shadow();
