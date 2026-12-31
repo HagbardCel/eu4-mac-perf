@@ -1202,15 +1202,17 @@ original and is excluded from original-only staging. The observer retains the in
 selection and explicit `duration_ms`/`max_bytes` limits (defaulting to 30 s and
 256 MiB only when omitted from the request). The launcher binds
 `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; the observer validates committed
-hook coverage against the compiled site index, retains reached/preparation/
-missing-producer/missing-boundary/dispatch outcomes, the earliest issue with
-full-width arguments, input digests and expected/actual effects, and the
-corresponding O frame (plus paired G frame on a frame discrepancy), while G
-executes against independent state in an independent context. Unrelated
-presentation flushes are excluded from comparison accounting; a context or
-thread mismatch makes the result incomplete, and isolation or context
-restoration failures terminate the run as operational failures. This is
-shadowed-original candidate evidence and is excluded from original staging.
+hook coverage against the compiled site index and the authoritative source
+inventory, retains one ordered outcome per invocation through the first issue
+with separate post-issue O coverage, the earliest issue with typed full-width
+arguments, input digests and expected/actual effects, and the corresponding O
+frame (plus paired G frame on a frame discrepancy), while G executes against
+independent state and the shared invisible native drawable with an independent
+share group. Unrelated and private-drawable presentation flushes are excluded
+from comparison accounting; a context or thread mismatch makes the result
+incomplete, and isolation or context restoration failures terminate the run as
+operational failures. This is shadowed-original candidate evidence and is
+excluded from original staging.
 
 Use authenticated function traces for actual dispatch and corresponding
 observations for active-context rendering and state comparisons. A dedicated

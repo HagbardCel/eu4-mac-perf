@@ -72,53 +72,76 @@ Use exact symbol matches to open the function that owns the current effect. For 
   the trampoline RX, verifies both mappings and rolls back all slots on
   failure.
 - **Dispatch and attribution.** Each shadow wrapper records the caller,
-  thread, invocation, parent nesting, full-width typed arguments, consumed
-  input digests and return value, runs the original body once through the
+  thread, invocation, parent nesting, full-width typed arguments (IEEE float
+  bits are preserved and tagged, not converted to integers), consumed input
+  digests and return value, runs the original body once through the
   trampoline, then executes the reconstructed body in an independent legacy
-  CGL context with its own offscreen drawable. Preparation failures, missing
-  producers, callable missing-boundary stubs, actual reconstructed dispatches
-  and dispatch failures are separate per-selector counters; a missing producer
-  or callable stub never manufactures a failed G dispatch. One checked
-  context-switch helper restores the original context on every return;
-  restoration or original-master isolation failure publishes evidence and
-  terminates the process rather than returning to O under compromised state.
-  Reconstructed refusal/error paths throw `Eu4GlLiveFailure` through the shared
-  `gl_live_runtime.h` transport.
-- **State and resources.** The shadow owns an independently initialized master
-  whose self-pointer and every consequential pointer are rebased to shadow
-  identities. The initial master and the external inputs owned by unshadowed
-  setters (primitive token, constant-buffer lengths and dirty byte, wireframe
-  byte) are classified explicitly; renderer-produced snapshots, bindings and
-  dirty state must come from G's own dispatch. Default blend/depth/raster
-  states created by the unshadowed initialization path are produced through the
-  shared backend-independent `gfx_state` rules and mapped to the coincident O
-  default objects; a genuinely absent producer remains a `missing_producer`
-  discrepancy. It owns independent state, shader (attribute storage owned and
-  freed exactly once by the shader lifecycle), texture, render-target,
-  vertex/index-buffer, constant-buffer and sampler objects, G-side GL names,
-  index-buffer count/cache and a default framebuffer matching the observed
-  drawable extent, format, observed encoding, depth/stencil precision and
-  samples. Drawable samples are normalized zero-to-one for single-sample
-  witnesses and the drawable is re-observed on extent changes and
+  CGL context using the shared invisible native drawable. One outcome per
+  invocation through the first issue is retained in an ordered bounded
+  sequence (65,536 entries): site, entry/hook identity, invocation ID, parent,
+  thread, caller, nesting and disposition. Post-issue O coverage is retained
+  in a separate record. Pre-issue per-selector counters are derived from that
+  sequence: a missing producer or callable stub never manufactures a failed G
+  dispatch, and every top-level invocation before the first issue must have
+  completed successfully while nested invocations are tied to their parent and
+  disposition. One checked context-switch helper restores the original context
+  on every return; restoration or original-master isolation failure publishes
+  evidence and terminates the process rather than returning to O under
+  compromised state. Reconstructed refusal/error paths throw
+  `Eu4GlLiveFailure` through the shared `gl_live_runtime.h` transport.
+- **State and resources.** The shadow owns an explicitly initialized master:
+  the backend-independent initial fields and default state objects come from
+  the shared `gfx_state` rules, its initial state snapshots and capability
+  flags are observed from G's own context (using the original initial-state
+  conversion entries), and only documented engine initialization inputs are
+  imported from O. After initialization, only external inputs owned by
+  unshadowed setters (primitive token, constant-buffer lengths and dirty byte,
+  wireframe byte, constant-buffer slot bindings) are imported; G's produced
+  shader, target, fallback, state and vertex bindings are never copied or
+  rebound from O, and are compared by mapped identity. Destroyed bindings are
+  removed at their destruction events; released object tombstones and stale
+  master-binding records preserve the O/G pointer pair across comparison
+  without confusing address reuse for a new binding, and a new setter
+  transition replaces them. Default blend/depth/raster states created by the
+  unshadowed initialization path are produced through the shared
+  backend-independent `gfx_state` rules and mapped to the coincident O default
+  objects; a genuinely absent producer remains a `missing_producer`
+  discrepancy. State-header layouts and padding exclusions live once in
+  `renderer/engine/gfx_state_contract.h`, consumed by native evaluators and
+  parsed by the Python live contracts. The shadow owns independent state,
+  shader (attribute storage owned and freed exactly once by the shader
+  lifecycle), texture, render-target, vertex/index-buffer, constant-buffer and
+  sampler objects, G-side GL names, index-buffer count/cache and the shared
+  invisible native drawable as its default framebuffer, created with an
+  independent share group and never ordered onscreen. O and G use the same
+  class of default framebuffer; the private drawable's flush is excluded from
+  O's presentation stream. Drawable samples are normalized zero-to-one for
+  single-sample witnesses and the drawable is re-observed on extent changes and
   presentations. Shared constant-buffer aliases are allocated to the maximum
   required extent across all slots before any slot is rebound. Allocations are
   matched by address through creation, destruction and recycled-address
-  replacement. Vertex/index buffers, uploaded textures and resolve destinations
-  are read back through the existing GL readback owners (the shared MSAA
-  resolve and state-preservation helper in `renderer/gl/readback.h`) and
-  compared O/G before later mutation; allocation-only and partial updates
-  compare only defined storage. Completed presentations pair one observing O
-  frame with the active engine-present invocation, actual context, thread and
-  drawable; unrelated flushes are excluded from comparison accounting and
-  ambiguous correspondence produces an incomplete result. The first issue
-  stops further G work while O continues to the next completed presentation.
+  replacement. Vertex/index buffers, uploaded textures (including compressed
+  formats 1–6 read through the engine's GLEW compressed-readback entry) and
+  resolve destinations are read back through the existing GL readback owners
+  (the shared MSAA resolve and state-preservation helper in
+  `renderer/gl/readback.h`) and compared O/G before later mutation;
+  allocation-only and partial updates compare only defined storage. Completed
+  presentations pair one observing O frame with the active engine-present
+  invocation, actual context, thread and drawable; unrelated flushes are
+  excluded from comparison accounting and ambiguous correspondence produces an
+  incomplete result. The first issue stops further G work while O continues to
+  the next completed presentation.
 - **Missing-boundary disposition.** The authoritative registration table in
   `gl_live_sites.h` owns the 36 live registrations and the harness boundaries.
   Six established-ABI boundaries are callable missing stubs that execute O once
   and report `missing_implementation` without claiming a G dispatch:
   `_GfxDestroyIndexBuffer`, `_GfxGenerateMipMaps`, `_GfxSetScissorRectangle`,
   `_GfxDrawIndexedInstanced`, `_GfxDraw2dLines` and
-  `_GfxUpdateVertexBufferMultiple`. Four ABI-uncertain dependencies fail closed
+  `_GfxUpdateVertexBufferMultiple`. The stubs snapshot consumed inputs before
+  O runs (including all upload pointer/count arrays and payload ranges for
+  `_GfxUpdateVertexBufferMultiple`); if a required input cannot be retained
+  within the bounded evidence limit the result is incomplete instead of
+  claiming a missing implementation. Four ABI-uncertain dependencies fail closed
   as `incomplete` (`unsupported_dependency`) gates:
   `_GfxUpdateTextureRectangle`, `_GfxWriteScreenshot`,
   `_GfxWriteTextureAsTGA` and `_GfxGetTextureBuffer`.
@@ -126,39 +149,53 @@ Use exact symbol matches to open the function that owns the current effect. For 
   callees of shadowed parent bodies and are not separate dispatch sites. Live
   mode installs only the replacement registrations.
 - **Observation report.** `observation.json["gl_shadow"]` records the committed
-  hook coverage, per-selector reached/nested/dispatch/dispatch-failure/
-  preparation-failure/missing-producer/unimplemented counts, first call
-  identity, `max_invocation`, presentation counts and ordered
+  hook coverage, ordered invocation outcomes through the first issue with
+  derived per-selector counters and first-call identity, separate post-issue O
+  coverage, engine context, presentation counts and ordered
   `observed_invocations`, earliest issue (kind, selector, entry, invocation,
-  parent, thread, caller, reason, six full-width arguments, consumed input
-  digests and expected/actual effect), bounded elapsed/retained limits with
-  exact retained-byte accounting, optional retained O frame (plus the paired G
-  frame on a frame discrepancy) carrying `presentation_invocation`, and
-  outcome (`discrepancy`, `clean_coverage` or `incomplete`). The ordinary
+  parent, thread, caller, reason, six full-width arguments with types, consumed
+  input digests and expected/actual effect), bounded elapsed/retained limits
+  with exact retained-byte accounting, optional retained O frame (plus the
+  paired G frame on a frame discrepancy) carrying `presentation_invocation`,
+  and outcome (`discrepancy`, `clean_coverage` or `incomplete`). The ordinary
   capture observer records bounded O submission summaries while excluding
-  shadow-context GL calls, and classifies unsupported or immediate-mode
-  operations instead of silently bypassing them.
-- **Authentic Phase 0 result (2026-12-31, clean `8124dd52`).** Acquisition
-  `dsh-gl-afnza30_` re-ran the pinned executable from initialization with the
-  pinned save after the review corrections. All 46 hooks installed; 22
-  selectors were reached across 105 calls with 101 dispatches (one failure),
-  and G executed through the observed startup route to `_GfxPresent`
-  invocation 105. The first issue is a verified `frame_divergence`
-  with exact presentation correspondence: O frame `69d41a88…`, paired G frame
-  `1de26c7a…`, 239 differing UI-region pixels, one present dispatch and one
-  dispatch failure. The acquisition `discrepancy` is accepted by the verifier;
-  the earlier `dsh-gl-09jv3dov` default-state issue is superseded.
+  shadow-context GL calls, admits only pinned SDL splash/probe startup work with
+  independent caller/context evidence, and binds immediate-mode work inside an
+  active callable missing boundary to that boundary's first issue instead of
+  silently bypassing or pre-empting it. Python derives the expected 46-row
+  registration inventory from the authoritative C++ rows and independently
+  compares the admitted binary's live/shadow indexes against it.
+- **Authentic Phase 0 result (2026-12-31, clean `7b6822ed`).** Acquisition
+  `dsh-gl-qnitdra8` re-ran the pinned executable from initialization with the
+  pinned save after the review corrections. All 46 hooks installed; 35
+  selectors were reached across 48,049 invocations (195 nested, 47,853
+  reconstructed dispatches, one callable missing boundary and no dispatch
+  failures, preparation failures or missing producers). The shared invisible
+  native drawable matched the first 72 engine presentations exactly (73
+  observed, 72 compared and matched, zero mismatched or missing). The first
+  attributable discrepancy is `missing_implementation` for the established
+  callable boundary `_GfxDraw2dLines` at invocation 48049
+  (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
+  to presentation 48571 and retained its 1728×1117 issue frame
+  (`frame-0-pre.bgra`, SHA-256 `3ce825d7b26ffb20d44d15f690d29c82945cd71dcf05142fae1ddd8c711a7ffc`);
+  no candidate frame exists because the boundary is unimplemented. The
+  verifier accepts the acquisition as outcome `discrepancy`. The earlier
+  `dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable artifact
+  and is superseded; intermediate diagnostics before the final clean revision
+  are not accepted.
 - **Controls.** Python mode/request/admission/verification controls live in
   `tests/test_capture.py::ShadowCaptureTests`; native trampoline, all 46-prefix
   installation, default-state production, constant-buffer aliases, recycled
   lifecycle, single-sample presentation, missing-boundary attribution and
   terminal isolation/restoration controls live in
   `validation/live_host.mm::control_patch_transaction` and
-  `control_shadow_execution_controls`. `tools.candidate.gl_shadow_hooks`
-  validates the committed hook record against the compiled
-  `__TEXT,__eu4_gl_shadow` index, while `verify_snapshot` checks each live
-  wrapper identity against its authoritative live registration and each
-  harness boundary against the pinned inventory.
+  `control_shadow_execution_controls` (including the shared native-drawable
+  single-sample/MSAA/two-presentation/G-only-change comparison, typed
+  fractional-width and upload-range evidence, and a missed G binding
+  transition). `tools.candidate.gl_shadow_hooks` validates the committed hook
+  record against the compiled `__TEXT,__eu4_gl_shadow` index, while
+  `verify_snapshot` derives the expected inventory from the authoritative C++
+  rows and independently checks each live wrapper and harness boundary.
 ## 4. Live Differential Contract (`validation/function_compare.py`)
 
 - Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (34 registered `LIVE_CONTRACTS` entries).

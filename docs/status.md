@@ -5,63 +5,75 @@
 The [Phase 0 plan](plans/live-shadow-outer-loop.md) harness is implemented in
 candidate form against the persistent candidate's **36 registered G sites**.
 The authoritative `renderer/live/gl_live_sites.h` table owns selectors,
-entry/hook identities, declarations and counts. All 36 reconstructed
-implementations, the shared `gfx_create_sampler` engine rule and the
-corresponding `LIVE_CONTRACTS` were carried forward from `b72d411`. Six
-established-ABI missing boundaries are callable stubs that execute O once and
-report `missing_implementation` without claiming a G dispatch; four
-ABI-uncertain dependencies fail closed as `unsupported_dependency` incomplete
-results; `_GfxInitializeRenderTargetTexture` and `_GfxResolveTexture` remain
-internal callees of shadowed parent bodies.
+entry/hook identities, declarations and counts; Python derives the expected
+46-row shadow inventory from those rows and compares it independently with the
+admitted binary. All 36 reconstructed implementations, the shared
+`gfx_create_sampler` engine rule and the corresponding `LIVE_CONTRACTS` were
+carried forward. Six established-ABI missing boundaries are callable stubs
+that execute O once and report `missing_implementation` without claiming a G
+dispatch; four ABI-uncertain dependencies fail closed as
+`unsupported_dependency` incomplete results; `_GfxInitializeRenderTargetTexture`
+and `_GfxResolveTexture` remain internal callees of shadowed parent bodies.
 
-The shadow produces default blend/depth/raster states through shared
-backend-independent `gfx_state` rules instead of importing O state, rebases
-typed full-width arguments and consumed inputs, separates preparation
-failures, missing producers, callable stubs and actual dispatches, bounds
-shared constant-buffer aliases to their maximum extent, applies only explicit
-external master inputs, and makes isolation/context-restoration failures
-terminal operational stops. Presentations are bound to the active engine
-invocation, actual context, thread and drawable with one frame-carried
-presentation identity; unrelated flushes are excluded and ambiguous
-correspondence makes the result incomplete. The observer validates compiled
-hook coverage, per-site outcome counters, complete issue evidence, invocation
-ordering, dispatch correspondence, exact retained bytes and authoritative
-wrapper identity, and applies those checks to discrepancy outcomes as well as
-clean coverage. DSH shadow authorization is explicit via `--live-gl-shadow`.
+The shadow now uses the shared invisible native drawable
+(`renderer/gl/drawable.mm`) with an independent share group and an offscreen
+window that is never ordered onscreen. G and O use the same class of default
+framebuffer; the shared helper checks extent, samples, color encoding and
+depth/stencil precision against O, reads `GL_BACK`, and the private drawable's
+presentation flush is excluded from O's presentation stream. The shadow owns
+an explicitly initialized master: backend-independent fields and default state
+objects come from shared `gfx_state` rules, initial snapshots and capabilities
+are observed from G's own context, and only documented engine inputs and
+unshadowed setter inputs are imported. G's produced bindings are never copied
+or rebound from O and are compared by mapped identity; destroyed bindings use
+released-object tombstones and stale-slot records so address reuse cannot
+inherit a prior mapping. State layouts and padding exclusions are shared in
+`renderer/engine/gfx_state_contract.h` with the Python live contracts.
+
+Every invocation through the first issue has one ordered outcome record (site,
+parent, thread, caller, nesting, disposition); pre-issue per-selector counters
+are derived from it, and post-issue O coverage is separate. Full-width argument
+records preserve IEEE float bits and types. Missing boundaries snapshot their
+consumed inputs including all upload ranges; compressed texture formats 1–6 are
+read back through the engine GLEW entry; callable-missing-boundary immediate
+work is bound to that boundary's issue; pinned SDL splash/probe startup work is
+admitted only with independent caller and context evidence. The verifier
+rejects duplicate/contradictory presentations, broken invocation prefixes,
+unsupported preceding work, unbound frame evidence, missing inputs, widened or
+mistyped arguments and retained-frame/issue mismatches, and applies these
+checks to discrepancy outcomes as well as clean coverage. DSH shadow
+authorization remains explicit via `--live-gl-shadow`.
 
 Verification completed locally: both Release architectures build; the full
-Python suite passes 416 tests (4 skipped in the final environment);
-`eu4-live-host` passes 427 arm64 / 434 x86-64 native checks including actual
-shadow execution, shared-buffer aliases, lifecycle recycling, single-sample
-presentation, missing-boundary/missing-producer attribution, terminal
-isolation/restoration failures and all 46 shadow prefixes; DSH plugin
+Python suite passes 419 tests (4 skipped); `eu4-live-host` passes 446 arm64 /
+453 x86-64 native checks including shared native-drawable single-sample/MSAA
+equivalence, two presentations, deliberate G-only change, typed fractional
+width, upload-range evidence and a missed G binding transition; DSH plugin
 integration passes 35/35; `git diff --check` is clean.
 
-**Authentic Phase 0 exit result (2026-12-31, clean revision `8124dd52`):**
-acquisition `/Users/fabian/eu4-science/research/dsh-gl-afnza30_/gl-shadow`
+**Authentic Phase 0 result (2026-12-31, clean revision `7b6822ed`):**
+acquisition `/Users/fabian/eu4-science/research/dsh-gl-qnitdra8/gl-shadow`
 started the pinned EU4 executable from initialization with the 60 s bounded
 shadow request and the pinned `venice_paused.eu4` save from a clean worktree
-(`worktree_dirty: false`, verified candidate and observer digests, process
-reaped, display settings and continuation restored). All 46 shadow hooks were
-installed; 22 selectors were reached across 105 calls, with 101 reconstructed
-dispatches (one failure), and the first confirmed issue is a genuine
-**frame divergence** at `_GfxPresent` invocation 105 (`caller_rva 0x149db0e`,
-`entry_rva 0x15ea6cb`). The O frame
-(`frame-0-pre.bgra`, 1728×1117 BGRA8, SHA-256
-`69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`) and the
-paired G frame (`frame-0-g.bgra`, SHA-256
-`1de26c7a35703a102ef1b1a7817b82573e964a3e25fef0248b5ceffa6afd5d2d`) differ
-on 239 pixels in the upper UI region while matching in extent and layout.
-Presentation correspondence is exact: one observed engine presentation
-(`observed_invocations: [105]`), one compared, zero matched, one mismatched;
-the present site records one reconstructed dispatch and one dispatch failure;
-retained bytes equal the two retained frames (`15,441,408`) and the verifier
-accepts the acquisition with outcome `discrepancy`. This is the first Phase 0
-discrepancy for the inner loop: reconstructed G differs from O by a bounded
-UI-region pixel set on the recorded startup frame. The earlier historical
-acquisition `dsh-gl-09jv3dov` and its default-state `missing_implementation`
-attribution are superseded by this result. The budget split, operator approval
-requirement and verification record are in the Phase 0 budget entry.
+(`worktree_dirty: false`, `build_current: true`, verified candidate and
+observer digests, process reaped, display settings and continuation restored).
+All 46 shadow hooks were installed; 35 selectors were reached across 48,049
+invocations (195 nested, 47,853 reconstructed dispatches, one callable missing
+boundary, zero dispatch failures, preparation failures or missing producers).
+The shared native drawable matched **72 consecutive engine presentations
+exactly** (73 observed, 72 compared and matched, zero mismatched or missing).
+The first attributable discrepancy is `missing_implementation` for the
+established callable boundary `_GfxDraw2dLines` at invocation 48049
+(`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
+to presentation 48571 and retained its 1728×1117 issue frame
+(`frame-0-pre.bgra`, SHA-256
+`3ce825d7b26ffb20d44d15f690d29c82945cd71dcf05142fae1ddd8c711a7ffc`,
+7,720,704 bytes); no candidate frame exists because the boundary is
+unimplemented. The verifier accepts the acquisition as outcome `discrepancy`.
+The earlier `dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable
+artifact and is superseded; intermediate diagnostics before `7b6822ed` are not
+accepted. The budget split and the outstanding operator approval requirement
+are in the Phase 0 budget entry.
 
 ## Migration orientation
 
