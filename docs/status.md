@@ -46,7 +46,8 @@ their consumed inputs including all upload ranges and the verifier enforces
 each contract's full typed ABI and named input extents; compressed texture
 formats 1–6 use the shared checked bound-level read in
 `renderer/gl/readback.h`, which verifies driver format, extent and compressed
-size before allocation and restores pixel-pack state on every return. Pinned
+size before allocation, compares admitted O/G level descriptors before payloads
+and restores pixel-pack and read-buffer state on every return. Pinned
 SDL splash/probe startup work and callable-missing-boundary immediate work are
 admitted only with their independent caller/context or issue bindings. The
 verifier rejects duplicate/contradictory presentations, non-consecutive or
@@ -57,17 +58,19 @@ mismatches, and applies these checks to discrepancy outcomes as well as clean
 coverage. DSH shadow authorization remains explicit via `--live-gl-shadow`.
 
 Verification completed locally: both Release architectures build; the full
-Python suite passes 419 tests (4 skipped); `eu4-live-host` passes 454 arm64 /
-461 x86-64 native checks including shared native-drawable single-sample/MSAA
+Python suite passes 419 tests (4 skipped); `eu4-live-host` passes 460 arm64 /
+467 x86-64 native checks including shared native-drawable single-sample/MSAA
 equivalence, two presentations, deliberate G-only change, in-place sRGB toggle
 and resize refusal after live G shader/texture creation, compressed-size
-mismatch, cubemap face identity, bound pixel-pack restoration, actual
-compressed readback, typed fractional width, upload-range evidence and a missed
-G binding transition; DSH plugin integration passes 35/35; `git diff --check`
-is clean.
+mismatch, cubemap face identity, bound pixel-pack and read-buffer restoration
+with a distinct FBO bound, linear/sRGB descriptor divergence, actual compressed
+readback, foreign-owner refusal, deadline settlement without premature
+publication, typed fractional width, upload-range evidence and a missed G
+binding transition; DSH plugin integration passes 35/35; `git diff --check` is
+clean.
 
-**Authentic Phase 0 result (2026-12-31, clean revision `25164097`):**
-acquisition `/Users/fabian/eu4-science/research/dsh-gl-hj9ln_5m/gl-shadow`
+**Authentic Phase 0 result (2026-12-31, clean revision `36b69bd6`):**
+acquisition `/Users/fabian/eu4-science/research/dsh-gl-yaemdv4_/gl-shadow`
 started the pinned EU4 executable from initialization with the 60 s bounded
 shadow request and the pinned `venice_paused.eu4` save from a clean worktree
 (`worktree_dirty: false`, `build_current: true`, verified candidate and
@@ -82,13 +85,15 @@ established callable boundary `_GfxDraw2dLines` at invocation 48049
 (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
 to presentation 48571 and retained its 1728×1117 issue frame
 (`frame-0-pre.bgra`, SHA-256
-`e97922e02178ec194a3c9413c14a5e7f97fe7df78bd23ba7e5437f0bab1e8ef5`,
+`790b415c6093abb34dc4f300d492147aaf46fd7b553023350bce3525558196e4`,
 7,720,704 bytes); no candidate frame exists because the boundary is
 unimplemented. The verifier accepts the acquisition as outcome `discrepancy`;
 the compact report is 9,320,386 bytes (shadow report 4,259,046 bytes). The
 earlier `dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable
-artifact and is superseded; intermediate diagnostics before `25164097` are not
-accepted. The budget split and the outstanding operator approval requirement
+artifact and is superseded; the earlier `dsh-gl-hj9ln_5m` acquisition from
+`25164097` remains retained but is superseded by these review-correction fixes;
+intermediate diagnostics before `36b69bd6` are not accepted. The budget split
+and the outstanding operator approval requirement
 are in the Phase 0 budget entry.
 
 ## Migration orientation

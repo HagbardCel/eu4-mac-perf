@@ -104,7 +104,7 @@ negatives, incomplete present-readback diagnostic, fractional-width and missed
 G binding transition controls. The first accepting run from clean `7b6822ed`
 matched 72 consecutive engine presentations exactly before reaching the
 established missing boundary `_GfxDraw2dLines`; the final corrected run from
-`25164097` reproduces it below.
+`36b69bd6` reproduces it below.
 
 The third review correction pass extracts the observer's bound-level texture
 descriptor and checked compressed/uncompressed read into the shared
@@ -127,6 +127,18 @@ missing-boundary contract. The authentic `observation.json` fell from
 containing 4,219,675 bytes of invocation records and 34,029 bytes of post-issue
 coverage.
 
+The fourth review correction pass restores `GL_READ_BUFFER` for the default
+framebuffer and compares admitted O/G texture level descriptors before payloads
+(format or extent divergence is a resource divergence; an unobservable
+descriptor is incomplete), derives shadow-boundary kind and ABI from the
+authoritative registration, requires the callable-missing disposition and the
+pinned `_GfxDraw2dLines` glEnd witness with full-width arguments and zero-valued
+unused slots, and enforces single-thread shadow ownership with serialized
+sequence admission and deadline settlement before publication. It deletes the
+per-thread default-FBO indirection, unused `g_started`/`g_shadow_samples`, the
+duplicate observation error drain, and the parallel Python argument-type table.
+The authentic `observation.json` remains 9,320,386 bytes.
+
 | Role / Responsibility | Added | Removed | Net |
 | --- | ---: | ---: | ---: |
 | **Transferred candidate work (prior measured, unchanged)** | **2,171** | **348** | **+1,823** |
@@ -145,19 +157,26 @@ coverage.
 | — Shared GL readback helper (`renderer/gl/readback.h`) | 148 | 0 | +148 |
 | — Harness controls (`tests/test_capture.py`) | 206 | 169 | +37 |
 | — Qualification and native controls (`validation/live_host.mm`) | 138 | 0 | +138 |
-| **Total maintained source census (transferred + incremental)** | **13,648** | **2,413** | **+11,235** |
+| **Fourth review correction pass** | **708** | **188** | **+520** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 228 | 71 | +157 |
+| — Acquisition, observer and adapter (`tools/capture*`, `tools/candidate.py`) | 331 | 102 | +229 |
+| — Shared GL readback helper (`renderer/gl/readback.h`) | 5 | 9 | -4 |
+| — Harness controls (`tests/`) | 63 | 4 | +59 |
+| — Qualification and native controls (`validation/live_host.mm`) | 77 | 0 | +77 |
+| — Build (`CMakeLists.txt`) | 4 | 2 | +2 |
+| **Total maintained source census (transferred + incremental)** | **14,356** | **2,601** | **+11,755** |
 
 The grouped census measures **88,456** maintained LOC at baseline `a2c543d7`
-and **99,691** at this candidate: **+11,235 net maintained LOC** (gross
-+13,648/−2,413). Of that increase, **1,823 net LOC** is the persistent
+and **100,211** at this candidate: **+11,755 net maintained LOC** (gross
++14,356/−2,601). Of that increase, **1,823 net LOC** is the persistent
 candidate's transferred renderer/qualification/test work listed above,
 reported separately so it is not presented as new harness design. The
-incremental Phase 0 harness is **+9,412 net harness LOC** (+11,477/−2,065):
+incremental Phase 0 harness is **+9,932 net harness LOC** (+12,185/−2,253):
 +7,084 before the review correction passes, +1,967 in the second review
-correction pass and +361 in this third pass. The plan estimate was 1,150–2,200
-net harness LOC; the measured incremental harness exceeds the estimate maximum
-by 7,212. The review correction passes
-includes edits to transferred files (`validation/function_compare.py` and
+correction pass, +361 in this third pass and +520 in this fourth pass. The plan
+estimate was 1,150–2,200 net harness LOC; the measured incremental harness
+exceeds the estimate maximum by 7,732. The review correction passes include
+edits to transferred files (`validation/function_compare.py` and
 `renderer/live/eu4_gl_live.cpp`) attributed to the harness correction rather
 than increasing the prior transfer figure; the total reconciles by
 attribution. No budget capacity is claimed by this section until approval is
@@ -169,21 +188,23 @@ the test footprint; the net increase is reported as measured, not compressed to
 fit an allowance.
 
 Verification (candidate worktree): both Release architectures build; the full
-Python suite passes 419 tests with 4 skipped; `eu4-live-host` passes 454 arm64
-/ 461 x86-64 native checks including the shared native-drawable equivalence
+Python suite passes 419 tests with 4 skipped; `eu4-live-host` passes 460 arm64
+/ 467 x86-64 native checks including the shared native-drawable equivalence
 control (single-sample and MSAA, two presentations, deliberate G-only change),
 the drawable lifecycle control (in-place sRGB toggle and resize refusal after
 creating a live G shader and texture without recreating the context), shared
 texture readback controls (compressed size mismatch, cubemap face identity,
-bound pixel-pack buffer state restoration and actual compressed readback),
-actual shadow execution, default-state production, shared constant-buffer
+bound pixel-pack buffer state restoration, default read-buffer restoration with
+a distinct FBO bound, linear/sRGB descriptor divergence and actual compressed
+readback), actual shadow execution, foreign-owner refusal, deadline settlement
+without premature publication, default-state production, shared constant-buffer
 aliases, recycled index lifecycle, single-sample presentation, typed
 fractional-width and upload-range evidence, missed G binding transition,
 missing-boundary and missing-producer attribution, master self-pointer/reset
 isolation, terminal isolation/restoration failure exits and all 46 shadow
 prefixes; DSH plugin integration passes 35/35; `git diff --check` is clean. The
-final clean-revision operator-bound acquisition at `25164097` (acquisition
-`/Users/fabian/eu4-science/research/dsh-gl-hj9ln_5m/gl-shadow`) passed with
+final clean-revision operator-bound acquisition at `36b69bd6` (acquisition
+`/Users/fabian/eu4-science/research/dsh-gl-yaemdv4_/gl-shadow`) passed with
 `worktree_dirty: false` and `build_current: true`, all 46 hooks installed, 35
 selectors reached across 48,049 invocations (195 nested, 47,853 reconstructed
 dispatches, one unimplemented callable boundary, zero dispatch failures,
@@ -193,13 +214,14 @@ first attributable discrepancy is `missing_implementation` for the established
 callable boundary `_GfxDraw2dLines` at invocation 48049 (`caller_rva
 0x149d738`, `entry_rva 0x15ead87`, presentation 72), with O continuing to
 presentation 48571 and retaining its 1728×1117 issue frame
-(`e97922e02178ec194a3c9413c14a5e7f97fe7df78bd23ba7e5437f0bab1e8ef5`,
+(`790b415c6093abb34dc4f300d492147aaf46fd7b553023350bce3525558196e4`,
 7,720,704 bytes); the verifier accepts outcome `discrepancy`, the process was
 reaped and display settings and continuation were restored. The earlier
-`dsh-gl-afnza30_` frame divergence was an offscreen-FBO drawable artifact and
-is superseded; intermediate diagnostics before `25164097` are not accepted.
-The historical acquisition `dsh-gl-09jv3dov` remains retained as historical
-diagnosis.
+`dsh-gl-hj9ln_5m` acquisition from `25164097` remains retained but is
+superseded by the review-correction fixes; the earlier `dsh-gl-afnza30_` frame
+divergence was an offscreen-FBO drawable artifact and is superseded;
+intermediate diagnostics before `36b69bd6` are not accepted. The historical
+acquisition `dsh-gl-09jv3dov` remains retained as historical diagnosis.
 
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 

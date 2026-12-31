@@ -171,9 +171,9 @@ Use exact symbol matches to open the function that owns the current effect. For 
   rows, independently compares the admitted binary's live/shadow indexes against
   it, and enforces the full typed ABI and named input extents for every
   established missing-boundary contract.
-- **Authentic Phase 0 result (2026-12-31, clean `25164097`).** Acquisition
-  `dsh-gl-hj9ln_5m` re-ran the pinned executable from initialization with the
-  pinned save after the three review correction passes. All 46 hooks installed;
+- **Authentic Phase 0 result (2026-12-31, clean `36b69bd6`).** Acquisition
+  `dsh-gl-yaemdv4_` re-ran the pinned executable from initialization with the
+  pinned save after the review correction passes. All 46 hooks installed;
   35 selectors were reached across 48,049 invocations (195 nested, 47,853
   reconstructed dispatches, one callable missing boundary and no dispatch
   failures, preparation failures or missing producers). The shared invisible
@@ -183,12 +183,14 @@ Use exact symbol matches to open the function that owns the current effect. For 
   callable boundary `_GfxDraw2dLines` at invocation 48049
   (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
   to presentation 48571 and retained its 1728×1117 issue frame
-  (`frame-0-pre.bgra`, SHA-256 `e97922e02178ec194a3c9413c14a5e7f97fe7df78bd23ba7e5437f0bab1e8ef5`);
+  (`frame-0-pre.bgra`, SHA-256 `790b415c6093abb34dc4f300d492147aaf46fd7b553023350bce3525558196e4`);
   no candidate frame exists because the boundary is unimplemented. The
   verifier accepts the acquisition as outcome `discrepancy`; the compact
-  observation is 9,320,386 bytes. The earlier `dsh-gl-afnza30_` frame
-  divergence was an offscreen-FBO drawable artifact and is superseded;
-  intermediate diagnostics before clean revision `25164097` are not accepted.
+  observation is 9,320,386 bytes. The earlier `dsh-gl-hj9ln_5m` acquisition
+  from `25164097` remains retained but is superseded by the review-correction
+  fixes; the earlier `dsh-gl-afnza30_` frame divergence was an offscreen-FBO
+  drawable artifact and is superseded; intermediate diagnostics before clean
+  revision `36b69bd6` are not accepted.
 - **Controls.** Python mode/request/admission/verification controls live in
   `tests/test_capture.py::ShadowCaptureTests`; native trampoline, all 46-prefix
   installation, default-state production, constant-buffer aliases, recycled
