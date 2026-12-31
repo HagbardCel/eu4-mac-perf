@@ -661,6 +661,40 @@ execution is migration instrumentation. Production M must separately
 demonstrate exclusive startup, rendering and shutdown without operational GL.
 [Independent qualification](#qualification) retains its own authority.
 
+## Charter operating detail
+
+### Starting and resuming
+
+Check the designated worktree, branch, revision and pending changes. Keep one persistent isolated migration candidate across sessions. Resume its last confirmed checkpoint, including unfinished work. Reconcile trusted updates [between windows](../dsh/README.md#between-windows) without reseeding from `redevelopment`. Use [status](status.md#migration-orientation) and the relevant dossier to distinguish integrated results from experiments.
+
+### Continuous migration loop
+
+Support investigation of the earliest authentic M discrepancy or guard. Check entry inputs and ownership. Decide retention first. Preserve compatible CPU-only work, even GL token handling, and demonstrate M continuation. Avoid prescribed function inventories. Prefer `_Gfx*` where direct or indirect GL dependencies or demonstrated M incompatibility require intervention. Allow local GL token conversion; move the boundary if preserving a setter requires duplicate registries or general GL emulation. O/G tests reconstruction, G/M tests translation, and O/M directly tests Metal against the original; require corresponding observations and actual dispatch. Earlier experimental M requires a documented question unsuited to normal order. Support bounded observations and evidence reuse; no launch quotas or separate planner. Candidate code cannot change trusted launch or acceptance. Integration protects host, user data, original executable, evidence, admission, isolation and cleanup. Only the validator issues verdicts.
+
+### Zero-tolerance technical debt
+
+Correct integrated debt through bounded changes preserving evidence and qualification. Report blockers and obtain approval for material expansion. Document and precisely refuse unsupported behavior. Never present workarounds as established or create a debt registry.
+
+### Legacy repository policy
+
+Consult the pinned historical revision deliberately. Extract only justified scientific semantics. Discard obsolete dependencies, interfaces, dispatch and orchestration. Never copy entire subsystems, import large dependencies for small functions or add the checkout to imports, includes, builds, runtime or mandatory qualification. Isolate one-time conversions with pinned tools and make results independently usable.
+
+### Pseudocode-first investigation checklist
+
+Keep [indexed research](#original-function-research-method) read-only without Java or Ghidra. Preserve exact-entry identity, signatures, qualifiers, module checks and normalized exports. Reuse [registration and comparison](../dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
+
+### Background isolation for original EU4 execution
+
+Every live acquisition uses the operator-bound executable, libraries, scope, durations, remaining deadline and admitted output. The agent selects scientific observations. Use [tools/live_session.py](../tools/live_session.py) for the shared host-wide installation lease, legacy lease path, offline-window markers, BetterDisplay isolation and windowed settings restoration.
+
+- Keep the physical display primary. Use qualified `EU4 Test` at 1920×1200, HiDPI off, 1728×1117 windowed, 27 px margin. Keep the entire window there. Enable the focus guard explicitly, including historical plans.
+- Refuse or terminate if isolation fails. Never activate EU4, fall back to foreground, send global input or move unrelated windows.
+- Preserve and restore settings. Clean up only owned processes. Retain actual placement, foreground activation, ownership, cleanup and restoration observations. Library presence and display availability prove no isolation.
+
+### Completion reporting
+
+Report established behavior, source reused, extracted, rewritten or removed, tests and qualification actually run, failures, skips, unsupported work, deviations, remaining duplication or temporary dependencies, added/removed/net LOC by responsibility and decisions requiring approval. Preserve the [session report and checkpoint rules](../AGENTS.migration.md#checkpoint-and-settle). Keep scientific findings separate from operational interruptions.
+
 ## Qualification
 
 Independent qualification runs from an approved, clean validator revision in a
