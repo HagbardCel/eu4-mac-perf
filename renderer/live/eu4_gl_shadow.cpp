@@ -472,6 +472,19 @@ bool has_object_identity(const void *object, ObjectKind kind) {
     return has_released_identity(object, kind);
 }
 
+void remember_stale_binding_at(std::size_t offset, ObjectKind kind, void *object,
+                               void *shadow) {
+    for (auto &entry : g_stale_bindings) {
+        if (entry.offset == offset) {
+            entry.kind = kind;
+            entry.o_object = object;
+            entry.g_shadow = shadow;
+            return;
+        }
+    }
+    g_stale_bindings.push_back({offset, kind, object, shadow});
+}
+
 void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow) {
     if (g_master.size() != kMasterExtent || g_active_call == nullptr ||
         g_active_call->original_master == nullptr)
@@ -484,15 +497,7 @@ void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow) 
         std::memcpy(&o_pointer, o + offset, sizeof o_pointer);
         std::memcpy(&g_pointer, g + offset, sizeof g_pointer);
         if (o_pointer != object || g_pointer != shadow) return;
-        for (auto &entry : g_stale_bindings) {
-            if (entry.offset == offset) {
-                entry.kind = kind;
-                entry.o_object = object;
-                entry.g_shadow = shadow;
-                return;
-            }
-        }
-        g_stale_bindings.push_back({offset, kind, object, shadow});
+        remember_stale_binding_at(offset, kind, object, shadow);
     };
     if (kind == ObjectKind::Shader) {
         remember(kGfxDrawShaderOffset);
@@ -956,6 +961,28 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
         master = g_master.data();
     }
     apply_external_master_inputs(o_bytes, master);
+    // A destroyed binding can remain in the master across calls. Remember the
+    // O/G pair while the O object is still released so address reuse by a
+    // later allocation cannot turn that stale slot into a false binding.
+    auto observe_stale = [&](std::size_t offset, ObjectKind kind) {
+        void *o_pointer = nullptr, *g_pointer = nullptr;
+        std::memcpy(&o_pointer, o_bytes + offset, sizeof o_pointer);
+        std::memcpy(&g_pointer, master + offset, sizeof g_pointer);
+        if (o_pointer == nullptr || find_mapping(o_pointer) != nullptr) return;
+        for (const auto &released : g_released) {
+            if (released.object == o_pointer && released.kind == kind &&
+                released.shadow == g_pointer) {
+                remember_stale_binding_at(offset, kind, o_pointer, g_pointer);
+                return;
+            }
+        }
+    };
+    observe_stale(kGfxDrawShaderOffset, ObjectKind::Shader);
+    observe_stale(kGfxDrawTargetOffset, ObjectKind::Target);
+    observe_stale(kGfxMasterFallbackTextureOffset, ObjectKind::Texture);
+    for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot)
+        observe_stale(kGfxDrawVertexBuffer0Offset + slot * 8u,
+                      ObjectKind::VertexBuffer);
     // Report missing producers and external constant-buffer bindings without
     // rewriting renderer-produced bindings from the original master.
     const struct { std::size_t offset; ObjectKind kind; uint32_t bit; } inputs[] = {
