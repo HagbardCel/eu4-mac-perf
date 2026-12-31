@@ -80,6 +80,13 @@ struct ReleasedObject {
     void *shadow = nullptr;
 };
 
+struct StaleBinding {
+    std::size_t offset = 0;
+    ObjectKind kind = ObjectKind::State;
+    void *o_object = nullptr;
+    void *g_shadow = nullptr;
+};
+
 enum class ArgumentType : uint8_t {
     None = 0,
     Pointer,
@@ -168,6 +175,7 @@ int32_t g_vertex_count = 0;
 
 std::vector<MappedObject> g_objects;
 std::vector<ReleasedObject> g_released;
+std::vector<StaleBinding> g_stale_bindings;
 std::vector<uint8_t> g_master;
 void *g_shadow_master = nullptr;
 CGLContextObj g_shadow_context = nullptr;
@@ -430,12 +438,15 @@ void destroy_mapping_object(void *object, bool free_shadow) {
     }
 }
 
+void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow);
+
 // A destroyed engine binding remains in the master until the next setter, so
 // keep the O/G pointer pair as a tombstone for master comparison without
 // exposing it to active producer lookups. Address reuse clears it.
 void release_mapping(void *object, bool free_shadow) {
     for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
         if (it->object != object) continue;
+        remember_stale_master_binding(object, it->kind, it->shadow);
         g_released.push_back({object, it->kind, it->shadow});
         if (free_shadow && it->shadow != nullptr && owned_shadow_object(it->kind))
             ::operator delete(it->shadow);
@@ -459,6 +470,54 @@ bool has_object_identity(const void *object, ObjectKind kind) {
         (texture_kind(kind) && texture_kind(mapping->kind))))
         return true;
     return has_released_identity(object, kind);
+}
+
+void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow) {
+    if (g_master.size() != kMasterExtent || g_active_call == nullptr ||
+        g_active_call->original_master == nullptr)
+        return;
+    const auto *o = static_cast<const uint8_t *>(g_active_call->original_master);
+    if (!eu4_live_range_readable(o, kMasterExtent)) return;
+    auto *g = g_master.data();
+    auto remember = [&](std::size_t offset) {
+        void *o_pointer = nullptr, *g_pointer = nullptr;
+        std::memcpy(&o_pointer, o + offset, sizeof o_pointer);
+        std::memcpy(&g_pointer, g + offset, sizeof g_pointer);
+        if (o_pointer != object || g_pointer != shadow) return;
+        for (auto &entry : g_stale_bindings) {
+            if (entry.offset == offset) {
+                entry.kind = kind;
+                entry.o_object = object;
+                entry.g_shadow = shadow;
+                return;
+            }
+        }
+        g_stale_bindings.push_back({offset, kind, object, shadow});
+    };
+    if (kind == ObjectKind::Shader) {
+        remember(kGfxDrawShaderOffset);
+    } else if (kind == ObjectKind::Target) {
+        remember(kGfxDrawTargetOffset);
+    } else if (texture_kind(kind)) {
+        remember(kGfxMasterFallbackTextureOffset);
+    } else if (kind == ObjectKind::VertexBuffer) {
+        for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot)
+            remember(kGfxDrawVertexBuffer0Offset + slot * 8u);
+    }
+}
+
+bool stale_master_binding(std::size_t offset, const uint8_t *o,
+                          const uint8_t *g) {
+    for (auto it = g_stale_bindings.begin(); it != g_stale_bindings.end(); ++it) {
+        if (it->offset != offset) continue;
+        void *o_pointer = nullptr, *g_pointer = nullptr;
+        std::memcpy(&o_pointer, o + offset, sizeof o_pointer);
+        std::memcpy(&g_pointer, g + offset, sizeof g_pointer);
+        if (o_pointer == it->o_object && g_pointer == it->g_shadow) return true;
+        g_stale_bindings.erase(it);
+        return false;
+    }
+    return false;
 }
 
 void record_issue_effect(const char *effect, const std::string &expected,
@@ -1294,6 +1353,7 @@ bool compare_master(const uint8_t *o_master, const char *kind_reason) {
                                 ObjectKind::State, ObjectKind::State, ObjectKind::Texture};
     for (std::size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
         const std::size_t field = fields[i];
+        if (stale_master_binding(field, o_bytes, g_bytes)) continue;
         if (!compare_pointer_field(o_bytes, g_bytes, field, kinds[i])) {
             offset = field;
             goto mismatch;
@@ -1313,6 +1373,7 @@ bool compare_master(const uint8_t *o_master, const char *kind_reason) {
     }
     for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot) {
         const std::size_t field = kGfxDrawVertexBuffer0Offset + slot * 8u;
+        if (stale_master_binding(field, o_bytes, g_bytes)) continue;
         if (!compare_pointer_field(o_bytes, g_bytes, field, ObjectKind::VertexBuffer))
             { offset = field; goto mismatch; }
     }
@@ -4504,6 +4565,7 @@ void test_reset_shadow(void) {
     }
     g_objects.clear();
     g_released.clear();
+    g_stale_bindings.clear();
     g_master.clear();
     g_shadow_master = nullptr;
     g_stopped = false;
