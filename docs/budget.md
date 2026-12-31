@@ -64,56 +64,75 @@ independent-context reconstructed-GL shadow runtime with independent state and
 shared GL readback comparisons, and DSH routing to the new mode. The persistent
 candidate's complete **36-site** renderer inventory, its shared
 `gfx_create_sampler` engine rule, the corresponding `LIVE_CONTRACTS` and their
-controls/dossiers are carried forward from `b72d411`; no missing-boundary stubs
-remain. The existing `gl-live` replacement semantics, O capture semantics,
-validator authority and evidence ownership are unchanged. Temporary overlap is
-zero. Retirement: the new shadow-only hooks and runtime remain until the live
-shadow/replay loop is cut over under Phase 4.
+controls/dossiers are carried forward from `b72d411`.
+
+The review corrections consolidate the registration/dispatch identities in
+`renderer/live/gl_live_sites.h`; produce default blend/depth/raster states
+through shared backend-independent `gfx_state` rules instead of copying O
+state; classify explicit external master inputs; bound shared constant-buffer
+aliases to their maximum extent; record full-width typed arguments and consumed
+inputs; separate preparation failures, missing producers, callable
+missing-boundary stubs and actual reconstructed dispatches; make isolation and
+context-restoration failures terminal operational stops; bind presentations to
+the active engine invocation, actual context, thread and drawable with one
+frame-carried presentation identity; reconcile six established-ABI missing
+boundaries and four ABI-uncertain fail-closed gates; extract the shared MSAA
+readback/state-preservation helper; share shader-stage and header-identity
+comparison rules in `validation/function_compare.py`; merge candidate symbol
+inspection; and make DSH shadow authorization explicit with
+`--live-gl-shadow`. The existing `gl-live` replacement semantics, O capture
+semantics, validator authority and evidence ownership are unchanged. Temporary
+overlap is zero. Retirement: the new shadow-only hooks and runtime remain until
+the live shadow/replay loop is cut over under Phase 4.
 
 | Role / Responsibility | Added | Removed | Net |
 | --- | ---: | ---: | ---: |
-| **Transferred candidate work (not incremental Phase 0 harness)** | **2,033** | **211** | **+1,822** |
-| — Live reconstruction (`renderer/live/eu4_gl_live.cpp`) | 385 | 2 | +383 |
+| **Transferred candidate work (not incremental Phase 0 harness)** | **2,171** | **348** | **+1,823** |
+| — Live reconstruction (`renderer/live/eu4_gl_live.cpp`) | 557 | 85 | +472 |
 | — Engine reconstruction (`renderer/engine/gfx_set_textures.*`) | 59 | 0 | +59 |
-| — Qualification contracts (`validation/function_compare.py`) | 767 | 64 | +703 |
+| — Qualification contracts (`validation/function_compare.py`) | 733 | 118 | +615 |
 | — Candidate contract controls (`tests/test_trace.py`) | 822 | 145 | +677 |
-| **Incremental Phase 0 harness** | **6,011** | **214** | **+5,797** |
-| — Live shadow runtime and transition integration (`renderer/live/`) | 4,259 | 80 | +4,179 |
-| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 1,161 | 113 | +1,048 |
-| — Qualification controls (`validation/live_host.mm`) | 113 | 0 | +113 |
-| — Harness controls (`tests/test_capture.py`) | 394 | 1 | +393 |
-| — Shared GL context helper (`renderer/gl/context.h`) | 53 | 0 | +53 |
+| **Incremental Phase 0 harness** | **7,224** | **194** | **+7,030** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 4,860 | 0 | +4,860 |
+| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 1,458 | 174 | +1,284 |
+| — Qualification controls (`validation/live_host.mm`) | 156 | 0 | +156 |
+| — Harness controls (`tests/test_capture.py`, `tests/test_launcher.py`) | 528 | 1 | +527 |
+| — Shared GL context/readback helpers (`renderer/gl/context.h`, `renderer/gl/readback.h`) | 122 | 0 | +122 |
+| — Shared default state production (`renderer/engine/gfx_state.*`, `renderer/engine/gfx_init_metal.cpp`) | 70 | 8 | +62 |
 | — Shared evidence/launch plumbing (`tools/evidence.py`, `tools/original_process.py`) | 19 | 9 | +10 |
+| — Native agent routing (`dsh/run.py`) | 9 | 1 | +8 |
 | — Build (`CMakeLists.txt`) | 2 | 1 | +1 |
-| — Native agent routing (`dsh/run.py`) | 10 | 10 | 0 |
-| **Total maintained source census (transferred + incremental)** | **8,044** | **425** | **+7,619** |
+| **Total maintained source census (transferred + incremental)** | **9,395** | **542** | **+8,853** |
+
 The grouped census measures **88,456** maintained LOC at baseline `a2c543d7`
-(the preceding recorded total was 88,458, a pre-existing 2-line difference)
-and **96,075** at this candidate: **+7,619 net maintained LOC** (gross
-+8,044/−425). Of that increase, **1,822 net LOC** is the persistent candidate's
+and **97,309** at this candidate: **+8,853 net maintained LOC** (gross
++9,395/−542). Of that increase, **1,823 net LOC** is the persistent candidate's
 transferred renderer/qualification/test work listed above, reported separately
 so it is not presented as new harness design. The incremental Phase 0 harness
-is **+5,797 net harness LOC** (+6,011/−214). The plan estimate was 1,150–2,200
+is **+7,030 net harness LOC** (+7,224/−194). The plan estimate was 1,150–2,200
 net harness LOC; the measured incremental harness exceeds the estimate maximum
-by 3,597. No budget capacity is claimed by this section until that approval is
+by 4,830. No budget capacity is claimed by this section until that approval is
 recorded. **Operator approval for the incremental harness increase is required
 before merge.** The split above was calculated from the baseline/candidate/
 working file overlays; net attribution reconciles to the census total, while
 gross attribution can differ where a transferred line was later modified by
-the harness.
+the harness. The consolidation pass reduced duplicate runtime/verification code
+but the required native and Python negative controls increased the test
+footprint; the net increase is reported as measured, not compressed to fit an
+allowance.
 
-Verification (candidate worktree): both Release architectures build;
-`python3.14 -m unittest discover -s tests` passes 412 tests (4 skipped in the final environment); DSH plugin integration passes
-35/35; `eu4-live-host` passes 419 arm64 / 426 x86-64 native checks including
-all 36 candidate shadow prefixes plus the three harness-owned missing-boundary
-prefixes installed together, master self-pointer/reset-isolation controls,
-trampoline execution and preflight negatives; the ASAN native host passes 419
-checks with no sanitizer finding; `git diff --check` is clean. The
-operator-bound authentic acquisition `dsh-gl-09jv3dov` ran from initialization
-and retained a confirmed first `missing_implementation` discrepancy (no
-registered producer for the default state object supplied to `_GfxSetBlendState`
-at invocation 2), with its O frame and clean display/settings/process
-restoration; this is the Phase 0 exit result and handoff item.
+Verification (candidate worktree): both Release architectures build; the full
+Python suite passes 416 tests with 4 skipped; `eu4-live-host` passes 427 arm64
+/ 434 x86-64 native checks including actual shadow execution, default-state
+production, shared constant-buffer aliases, recycled index lifecycle,
+single-sample presentation, missing-boundary and missing-producer attribution,
+master self-pointer/reset isolation, terminal isolation/restoration failure
+exits and all 46 shadow prefixes; DSH plugin integration passes 35/35; `git
+diff --check` is clean. The earlier authentic acquisition `dsh-gl-09jv3dov` is
+retained as historical diagnosis; its default-state `missing_implementation`
+attribution is superseded by this correction. The repeated clean-revision
+operator-bound acquisition remains the final Phase 0 exit check and is recorded
+in the PR/status report when run.
 
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 

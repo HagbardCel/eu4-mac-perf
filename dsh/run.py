@@ -781,6 +781,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="candidate-relative authorized Metal output for evolving artifacts")
     parser.add_argument("--live-candidate-gl", type=Path,
                         help="candidate-relative authorized reconstructed-GL output")
+    parser.add_argument("--live-gl-shadow", action="store_true",
+                        help="explicitly authorize reconstructed-GL shadow execution with --live-candidate-gl")
     parser.add_argument("--live-game-argument", action="append", default=[],
                         help="argument passed to the pinned executable (repeatable; "
                              "use --live-game-argument=--flag for leading-dash values)")
@@ -794,6 +796,7 @@ def main(argv: list[str] | None = None) -> int:
     live_requested = (any(getattr(args, flag[2:].replace("-", "_")) for flag in live_required)
                       or args.live_capture_mode is not None or args.live_timeout is not None
                       or args.live_candidate_metal is not None or args.live_candidate_gl is not None
+                      or args.live_gl_shadow
                       or bool(args.live_game_argument) or args.live_continue_save is not None)
     if args.offline and live_requested:
         raise SystemExit("run: --offline cannot be combined with --live-* bindings")
@@ -858,6 +861,8 @@ def main(argv: list[str] | None = None) -> int:
         if live_capture_mode == "metal-live" and args.live_candidate_gl is not None:
             raise SystemExit("run: --live-candidate-gl requires the original GL observer binding, "
                              "not the fixed Metal capture mode")
+        if args.live_gl_shadow and args.live_candidate_gl is None:
+            raise SystemExit("run: --live-gl-shadow requires --live-candidate-gl")
         executable = Path(args.live_exe).expanduser().resolve()
         try:
             executable_digest = sha256_file(executable)
@@ -896,7 +901,10 @@ def main(argv: list[str] | None = None) -> int:
             if "candidate" in capture and same_artifact(capture["candidate"]["path"], candidate_gl["path"]):
                 raise SystemExit("run: --live-candidate-gl and --live-candidate-metal must be distinct")
             modes = capture.get("modes") or [capture["mode"]]
-            capture["modes"] = list(dict.fromkeys([*modes, "gl-live", "gl-shadow"]))
+            authorized = [*modes, "gl-live"]
+            if args.live_gl_shadow:
+                authorized.append("gl-shadow")
+            capture["modes"] = list(dict.fromkeys(authorized))
             capture.pop("mode", None)
         live = {"capture": capture, **({} if candidate_gl is None else {"candidateGl": candidate_gl})}
     emulation = trusted.get("emulation")

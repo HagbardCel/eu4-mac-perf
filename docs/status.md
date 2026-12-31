@@ -4,49 +4,51 @@
 
 The [Phase 0 plan](plans/live-shadow-outer-loop.md) harness is implemented in
 candidate form against the persistent candidate's **36 registered G sites**.
-All 36 reconstructed implementations, the shared `gfx_create_sampler` engine
-rule and the corresponding `LIVE_CONTRACTS` were carried forward from
-`b72d411`; three harness-owned missing-boundary hooks cover known direct GL
-callers without a G implementation and report missing implementation after O
-runs. `gl-shadow` direct acquisition
-shares the existing launch, lease, display, settings, candidate-snapshot and
-receipt owners; the patcher retains callable original trampolines, validates
-complete supported instruction sequences and installs the real 36-prefix set.
-The observer retains compiled-index hook coverage, reached/nested/dispatched
-counts, explicit time/size limits, arguments and input digests for the first
-issue, an independent O/G frame pair where available and the earliest issue.
-The shadow runs G in an independent CGL context and share group against
-independently initialized master/object state, matches the observed drawable's
-extent, format, encoding, precision and samples, applies only demonstrated
-external state changes, and compares CPU, buffer, texture, resolve and
-presentation effects with O. O's ordinary submission observation continues
-while shadow-context calls are excluded.
+The authoritative `renderer/live/gl_live_sites.h` table owns selectors,
+entry/hook identities, declarations and counts. All 36 reconstructed
+implementations, the shared `gfx_create_sampler` engine rule and the
+corresponding `LIVE_CONTRACTS` were carried forward from `b72d411`. Six
+established-ABI missing boundaries are callable stubs that execute O once and
+report `missing_implementation` without claiming a G dispatch; four
+ABI-uncertain dependencies fail closed as `unsupported_dependency` incomplete
+results; `_GfxInitializeRenderTargetTexture` and `_GfxResolveTexture` remain
+internal callees of shadowed parent bodies.
 
-Verification completed locally: both Release architectures build; `eu4-live-host`
-passes 419 arm64 / 426 x86-64 native checks, including all 36 candidate
-prefixes plus three harness-owned missing-boundary prefixes installed
-together, master self-pointer/reset-isolation controls and preflight negatives;
-the ASAN native host passes 419 checks with no sanitizer finding; the full
-Python suite passes 412 tests (4 skipped in the final environment); DSH plugin integration passes 35/35.
+The shadow produces default blend/depth/raster states through shared
+backend-independent `gfx_state` rules instead of importing O state, rebases
+typed full-width arguments and consumed inputs, separates preparation
+failures, missing producers, callable stubs and actual dispatches, bounds
+shared constant-buffer aliases to their maximum extent, applies only explicit
+external master inputs, and makes isolation/context-restoration failures
+terminal operational stops. Presentations are bound to the active engine
+invocation, actual context, thread and drawable with one frame-carried
+presentation identity; unrelated flushes are excluded and ambiguous
+correspondence makes the result incomplete. The observer validates compiled
+hook coverage, per-site outcome counters, complete issue evidence, invocation
+ordering, dispatch correspondence, exact retained bytes and authoritative
+wrapper identity, and applies those checks to discrepancy outcomes as well as
+clean coverage. DSH shadow authorization is explicit via `--live-gl-shadow`.
 
-**Authentic Phase 0 exit result (2026-12-31):** acquisition
+Verification completed locally: both Release architectures build; the full
+Python suite passes 416 tests (4 skipped in the final environment);
+`eu4-live-host` passes 427 arm64 / 434 x86-64 native checks including actual
+shadow execution, shared-buffer aliases, lifecycle recycling, single-sample
+presentation, missing-boundary/missing-producer attribution, terminal
+isolation/restoration failures and all 46 shadow prefixes; DSH plugin
+integration passes 35/35; `git diff --check` is clean.
+
+**Historical authentic Phase 0 result (2026-12-31):** acquisition
 `/Users/fabian/eu4-science/research/dsh-gl-09jv3dov/gl-shadow` started the
-pinned EU4 executable from initialization with the 60 s bounded shadow
-request and the pinned `venice_paused.eu4` save. It retained all 39 installed
-shadow hooks, 22 reached selectors (105 reached calls, 2 dispatched, 1 failed
-dispatch), an earliest confirmed **missing-implementation discrepancy**, and
-the retained 1728×1117 O frame (`frame-0-pre.bgra`, SHA-256 `69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`).
-The first issue is at invocation 2, caller `0x15e9a38`, `_GfxSetBlendState`
-entry `0x15ea0bf`: reason `missing producer state-object creation`; the 72-byte
-supplied state descriptor digest is
-`3526109838aa194753bc639db2ce6d71ba5ce5a7ad5d602262782008d802fdbf`.
-The launch was isolated and loaded, stopped by the owner, and reaped;
-display settings and the staged continuation were restored. This is the
-current Phase 0 handoff item: produce the default state objects supplied by
-the unshadowed initialization path through registered G state production
-rather than copying O state. The budget split between transferred candidate
-work and incremental Phase 0 harness work, and the remaining approval
-requirement, are recorded in the Phase 0 budget entry.
+pinned executable from initialization with the 60 s bounded shadow request and
+the pinned `venice_paused.eu4` save. It retained all 39 hooks installed at that
+revision, an earliest `missing_implementation` issue for the default state
+supplied to `_GfxSetBlendState` invocation 2, and the O frame. That attribution
+was superseded by this correction: default states are now produced through
+shared initialization rules, preparation failures no longer manufacture a
+failed dispatch, and presentation accounting excludes unrelated startup
+flushes. The clean-revision operator-bound acquisition replaces this historical
+run as the Phase 0 exit evidence once executed; the budget split and remaining
+approval requirement are recorded in the Phase 0 budget entry.
 
 ## Migration orientation
 

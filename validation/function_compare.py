@@ -631,6 +631,50 @@ def field_findings(original: dict, replacement: dict,
             for field in fields if original[field] != replacement[field]]
 
 
+LIVE_GL_MODES = ("gl", "gl-live")
+
+
+def live_gl_mode(mode: object) -> bool:
+    """Whether a record comes from the GL or reconstructed-GL renderer."""
+    return mode in LIVE_GL_MODES
+
+
+def both_live_gl(original: dict, replacement: dict) -> bool:
+    """Whether both sides expose the GL engine's backend-local identities."""
+    return live_gl_mode(original.get("mode")) and live_gl_mode(replacement.get("mode"))
+
+
+def header_exit_findings(findings: list[str], original: dict, replacement: dict, *,
+                         identity_offsets: tuple[int, ...],
+                         excluded: tuple[int, ...],
+                         identity_label: str) -> tuple[int, ...]:
+    """Compare exit headers, projecting explicit backend-local identity words.
+
+    Returns the byte offsets excluded from the comparison. Live GL pairs compare
+    actual identities; Metal pairs project only the declared identity words.
+    """
+    if both_live_gl(original, replacement):
+        if original["header_exit"] != replacement["header_exit"]:
+            findings.append(
+                f"header_exit differs ({original['header_exit']!r} vs "
+                f"{replacement['header_exit']!r})")
+        return ()
+    if "metal-live" in (original["mode"], replacement["mode"]):
+        left = project_identity_words(
+            bytes.fromhex(original["header_exit"]), identity_offsets)
+        right = project_identity_words(
+            bytes.fromhex(replacement["header_exit"]), identity_offsets)
+        if left != right:
+            findings.append(
+                f"header_exit differs outside the {identity_label}")
+        return excluded
+    if original["header_exit"] != replacement["header_exit"]:
+        findings.append(
+            f"header_exit differs ({original['header_exit']!r} vs "
+            f"{replacement['header_exit']!r})")
+    return ()
+
+
 @dataclass(frozen=True)
 class RegionPair:
     entry_address: int
@@ -1360,7 +1404,7 @@ def evaluate_set_vertex_buffers(original: dict, replacement: dict) -> dict:
             return _disposition(
                 [f"the {label} observation is outside the admitted single-buffer "
                  "slot-0 domain"], "unsupported", ())
-        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+        if live_gl_mode(state["mode"]) and not state["header_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
                 "unsupported", ())
@@ -1614,8 +1658,7 @@ def native_set_index_buffer(invocation: Invocation) -> dict:
 
 
 def evaluate_set_index_buffer(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     findings = field_findings(original, replacement, SET_INDEX_BUFFER_COMPARE)
     excluded = () if both_gl else (0x04, 0x05, 0x06, 0x07)
     if both_gl and original["buffer_identity"] != replacement["buffer_identity"]:
@@ -1870,11 +1913,10 @@ def native_create_vertex_buffer(invocation: Invocation) -> dict:
 
 
 def evaluate_create_vertex_buffer(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original),
                          ("reconstructed", replacement)):
-        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+        if live_gl_mode(state["mode"]) and not state["header_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
                 "unsupported", ())
@@ -1895,30 +1937,14 @@ def evaluate_create_vertex_buffer(original: dict, replacement: dict) -> dict:
     fields = tuple(field for field in CREATE_VERTEX_BUFFER_COMPARE
                    if both_gl or field != "header_identity_nonzero")
     findings = field_findings(original, replacement, fields)
-    excluded = ()
-    if both_gl:
-        if original["header_identity"] != replacement["header_identity"]:
-            findings.append(
-                "header_identity differs "
-                f"({original['header_identity']!r} vs "
-                f"{replacement['header_identity']!r})")
-        if original["header_exit"] != replacement["header_exit"]:
-            findings.append(
-                f"header_exit differs ({original['header_exit']!r} vs "
-                f"{replacement['header_exit']!r})")
-    elif "metal-live" in (original["mode"], replacement["mode"]):
-        excluded = (0x08, 0x09, 0x0A, 0x0B)
-        left = project_identity_words(
-            bytes.fromhex(original["header_exit"]), (8,))
-        right = project_identity_words(
-            bytes.fromhex(replacement["header_exit"]), (8,))
-        if left != right:
-            findings.append(
-                "header_exit differs outside the backend buffer identity")
-    elif original["header_exit"] != replacement["header_exit"]:
+    if both_gl and original["header_identity"] != replacement["header_identity"]:
         findings.append(
-            f"header_exit differs ({original['header_exit']!r} vs "
-            f"{replacement['header_exit']!r})")
+            "header_identity differs "
+            f"({original['header_identity']!r} vs "
+            f"{replacement['header_identity']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(8,),
+        excluded=(0x08, 0x09, 0x0A, 0x0B), identity_label="backend buffer identity")
     return _comparison_result(findings, excluded=excluded,
                               effects=CREATE_VERTEX_BUFFER_EFFECTS)
 
@@ -1961,10 +1987,9 @@ def native_create_index_buffer(invocation: Invocation) -> dict:
 
 
 def evaluate_create_index_buffer(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+        if live_gl_mode(state["mode"]) and not state["header_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
                 "unsupported", ())
@@ -1978,28 +2003,14 @@ def evaluate_create_index_buffer(original: dict, replacement: dict) -> dict:
     fields = tuple(field for field in CREATE_INDEX_BUFFER_COMPARE
                    if both_gl or field != "header_identity_nonzero")
     findings = field_findings(original, replacement, fields)
-    excluded = ()
-    if both_gl:
-        if original["header_identity"] != replacement["header_identity"]:
-            findings.append(
-                "header_identity differs "
-                f"({original['header_identity']!r} vs "
-                f"{replacement['header_identity']!r})")
-        if original["header_exit"] != replacement["header_exit"]:
-            findings.append(
-                f"header_exit differs ({original['header_exit']!r} vs "
-                f"{replacement['header_exit']!r})")
-    elif "metal-live" in (original["mode"], replacement["mode"]):
-        excluded = (0x04, 0x05, 0x06, 0x07)
-        left = project_identity_words(bytes.fromhex(original["header_exit"]), (4,))
-        right = project_identity_words(bytes.fromhex(replacement["header_exit"]), (4,))
-        if left != right:
-            findings.append(
-                "header_exit differs outside the backend buffer identity")
-    elif original["header_exit"] != replacement["header_exit"]:
+    if both_gl and original["header_identity"] != replacement["header_identity"]:
         findings.append(
-            f"header_exit differs ({original['header_exit']!r} vs "
-            f"{replacement['header_exit']!r})")
+            "header_identity differs "
+            f"({original['header_identity']!r} vs "
+            f"{replacement['header_identity']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(4,),
+        excluded=(0x04, 0x05, 0x06, 0x07), identity_label="backend buffer identity")
     return _comparison_result(findings, excluded=excluded)
 
 
@@ -2080,7 +2091,7 @@ def native_update_vertex_buffer(invocation: Invocation) -> dict:
 
 def evaluate_update_vertex_buffer(original: dict, replacement: dict) -> dict:
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if (state["mode"] in ("gl", "gl-live") and
+        if (live_gl_mode(state["mode"]) and
                 not state["header_name_nonzero"]):
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
@@ -2149,7 +2160,7 @@ def native_update_index_buffer(invocation: Invocation) -> dict:
 
 def evaluate_update_index_buffer(original: dict, replacement: dict) -> dict:
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if (state["mode"] in ("gl", "gl-live") and
+        if (live_gl_mode(state["mode"]) and
                 not state["buffer_identity_nonzero"]):
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
@@ -2252,8 +2263,7 @@ def native_link_shader(invocation: Invocation) -> dict:
 
 
 def evaluate_link_shader(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     location_fields = ("uniform_locations", "texture_locations",
                        "vertex_sampler_location")
     compared = tuple(field for field in LINK_SHADER_COMPARE
@@ -2281,103 +2291,6 @@ ADD_VERTEX_SHADER_ENTRY = "0x15eafae"
 ADD_VERTEX_SHADER_HEADER_SIZE = 12
 ADD_VERTEX_SHADER_SLOT = 4
 ADD_VERTEX_SHADER_EFFECTS = ("vertex-shader-stage",)
-
-
-def native_add_vertex_shader(invocation: Invocation) -> dict:
-    """Normalize one admitted `_GfxAddVertexShader` header stage transition."""
-    header_arg = invocation.reg("rsi")
-    source_arg = invocation.reg("rdx")
-    returned = invocation.reg("rax", phase="exit")
-    header = invocation.region_pair(
-        "header", size=ADD_VERTEX_SHADER_HEADER_SIZE)
-    require_address(header.entry_address, header_arg,
-                    "the shader header identity is not the RSI argument")
-    require_same_address(header, "the shader header identity changed")
-    entry, leaving = header.pre, header.post
-    slot = ADD_VERTEX_SHADER_SLOT
-    outside = bytes(entry[:slot] + entry[slot + 4:])
-    outside_exit = bytes(leaving[:slot] + leaving[slot + 4:])
-    returned_byte = returned & 0xFF
-    return {
-        "source_pointer_nonzero": source_arg != 0,
-        "header_initial": entry.hex(),
-        "program_entry": u32(entry, 0),
-        "program_exit": u32(leaving, 0),
-        "program_preserved": entry[0:4] == leaving[0:4],
-        "stage_entry": u32(entry, slot),
-        "stage_exit": u32(leaving, slot),
-        "stage_set_nonzero": u32(leaving, slot) != 0,
-        "other_slot_entry": u32(entry, 8),
-        "other_slot_exit": u32(leaving, 8),
-        "other_slot_preserved": entry[8:12] == leaving[8:12],
-        "outside_slot_preserved": outside == outside_exit,
-        "returned_byte": returned_byte,
-        "returned_true": returned_byte == 1,
-        "header_exit": leaving.hex(),
-        "returned_nonzero": returned != 0,
-    }
-
-
-def evaluate_add_vertex_shader(original: dict, replacement: dict) -> dict:
-    for field in ("program_entry", "stage_entry", "other_slot_entry"):
-        if original[field] != replacement[field]:
-            return _disposition(
-                [f"the initial shader {field} differs"], "incomparable", ())
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
-    for label, state in (("original", original),
-                         ("reconstructed", replacement)):
-        if not state["program_preserved"]:
-            message = f"the {label} observation changed the program identity"
-            if label == "original":
-                return _disposition([message], "unsupported", ())
-            return _comparison_result(
-                [message], effects=ADD_VERTEX_SHADER_EFFECTS)
-        if not state["other_slot_preserved"]:
-            message = f"the {label} observation changed the other stage slot"
-            if label == "original":
-                return _disposition([message], "unsupported", ())
-            return _comparison_result(
-                [message], effects=ADD_VERTEX_SHADER_EFFECTS)
-        if not state["outside_slot_preserved"]:
-            message = f"the {label} observation changed unrelated header bytes"
-            if label == "original":
-                return _disposition([message], "unsupported", ())
-            return _comparison_result(
-                [message], effects=ADD_VERTEX_SHADER_EFFECTS)
-        if not state["source_pointer_nonzero"]:
-            message = f"the {label} observation has no source pointer"
-            return _disposition([message], "unsupported", ())
-    if not original["returned_true"] or not original["stage_set_nonzero"]:
-        return _disposition(
-            ["the original observation did not add a vertex stage"],
-            "unsupported", ())
-    findings = field_findings(
-        original, replacement,
-        ("returned_true",) + (("stage_set_nonzero",) if both_gl else ()))
-    excluded = ()
-    if both_gl:
-        if original["stage_exit"] != replacement["stage_exit"]:
-            findings.append(
-                "stage_exit differs "
-                f"({original['stage_exit']!r} vs {replacement['stage_exit']!r})")
-        if original["header_exit"] != replacement["header_exit"]:
-            findings.append(
-                f"header_exit differs ({original['header_exit']!r} vs "
-                f"{replacement['header_exit']!r})")
-    elif "metal-live" in (original["mode"], replacement["mode"]):
-        excluded = (4, 5, 6, 7)
-        left = project_identity_words(
-            bytes.fromhex(original["header_exit"]), (4,))
-        right = project_identity_words(
-            bytes.fromhex(replacement["header_exit"]), (4,))
-        if left != right:
-            findings.append(
-                "header_exit differs outside the backend stage identity")
-    return _comparison_result(findings, excluded=excluded,
-                              effects=ADD_VERTEX_SHADER_EFFECTS)
-
-
 ADD_PIXEL_SHADER_FUNCTION = "_GfxAddPixelShader"
 ADD_PIXEL_SHADER_ENTRY = "0x15eb425"
 ADD_PIXEL_SHADER_HEADER_SIZE = 12
@@ -2385,19 +2298,17 @@ ADD_PIXEL_SHADER_SLOT = 8
 ADD_PIXEL_SHADER_EFFECTS = ("pixel-shader-stage",)
 
 
-def native_add_pixel_shader(invocation: Invocation) -> dict:
-    """Normalize one admitted `_GfxAddPixelShader` header stage transition."""
+def native_add_shader_stage(invocation: Invocation, *, slot: int,
+                            other: int) -> dict:
+    """Normalize one admitted shader-stage addition at the recovered ABI."""
     header_arg = invocation.reg("rsi")
     source_arg = invocation.reg("rdx")
     returned = invocation.reg("rax", phase="exit")
-    header = invocation.region_pair(
-        "header", size=ADD_PIXEL_SHADER_HEADER_SIZE)
+    header = invocation.region_pair("header", size=ADD_VERTEX_SHADER_HEADER_SIZE)
     require_address(header.entry_address, header_arg,
                     "the shader header identity is not the RSI argument")
     require_same_address(header, "the shader header identity changed")
     entry, leaving = header.pre, header.post
-    slot = ADD_PIXEL_SHADER_SLOT
-    other = 4
     outside = bytes(entry[:slot] + entry[slot + 4:])
     outside_exit = bytes(leaving[:slot] + leaving[slot + 4:])
     returned_byte = returned & 0xFF
@@ -2422,10 +2333,14 @@ def native_add_pixel_shader(invocation: Invocation) -> dict:
     }
 
 
-def evaluate_add_pixel_shader(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
-    if both_gl:
+def evaluate_add_shader_stage(original: dict, replacement: dict, *, slot: int,
+                              other: int, effects: tuple[str, ...],
+                              metal_excluded: tuple[int, ...],
+                              metal_compare: bool,
+                              initial_always: bool) -> dict:
+    """Compare one shader-stage addition, sharing slot and alias semantics."""
+    both_gl = both_live_gl(original, replacement)
+    if initial_always or both_gl:
         for field in ("program_entry", "stage_entry", "other_slot_entry"):
             if original[field] != replacement[field]:
                 return _disposition(
@@ -2436,26 +2351,24 @@ def evaluate_add_pixel_shader(original: dict, replacement: dict) -> dict:
             message = f"the {label} observation changed the program identity"
             if label == "original":
                 return _disposition([message], "unsupported", ())
-            return _comparison_result(
-                [message], effects=ADD_PIXEL_SHADER_EFFECTS)
+            return _comparison_result([message], effects=effects)
         if not state["other_slot_preserved"]:
             message = f"the {label} observation changed the other stage slot"
             if label == "original":
                 return _disposition([message], "unsupported", ())
-            return _comparison_result(
-                [message], effects=ADD_PIXEL_SHADER_EFFECTS)
+            return _comparison_result([message], effects=effects)
         if not state["outside_slot_preserved"]:
             message = f"the {label} observation changed unrelated header bytes"
             if label == "original":
                 return _disposition([message], "unsupported", ())
-            return _comparison_result(
-                [message], effects=ADD_PIXEL_SHADER_EFFECTS)
+            return _comparison_result([message], effects=effects)
         if not state["source_pointer_nonzero"]:
-            message = f"the {label} observation has no source pointer"
-            return _disposition([message], "unsupported", ())
+            return _disposition(
+                [f"the {label} observation has no source pointer"],
+                "unsupported", ())
     if not original["returned_true"] or not original["stage_set_nonzero"]:
         return _disposition(
-            ["the original observation did not add a pixel stage"],
+            ["the original observation did not add a shader stage"],
             "unsupported", ())
     findings = field_findings(
         original, replacement,
@@ -2471,13 +2384,38 @@ def evaluate_add_pixel_shader(original: dict, replacement: dict) -> dict:
                 f"header_exit differs ({original['header_exit']!r} vs "
                 f"{replacement['header_exit']!r})")
     elif "metal-live" in (original["mode"], replacement["mode"]):
-        # Program and stage words are backend-local identities; Metal keeps its
-        # stage in the backend record rather than the GL header slots. Preserve
-        # within-observation slot checks above, but do not compare cross-mode
-        # header identity bytes.
-        excluded = tuple(range(ADD_PIXEL_SHADER_HEADER_SIZE))
-    return _comparison_result(findings, excluded=excluded,
-                              effects=ADD_PIXEL_SHADER_EFFECTS)
+        if metal_compare:
+            excluded = header_exit_findings(
+                findings, original, replacement, identity_offsets=(slot,),
+                excluded=metal_excluded, identity_label="backend stage identity")
+        else:
+            excluded = metal_excluded
+    return _comparison_result(findings, excluded=excluded, effects=effects)
+
+
+def native_add_vertex_shader(invocation: Invocation) -> dict:
+    return native_add_shader_stage(invocation, slot=ADD_VERTEX_SHADER_SLOT,
+                                   other=8)
+
+
+def evaluate_add_vertex_shader(original: dict, replacement: dict) -> dict:
+    return evaluate_add_shader_stage(
+        original, replacement, slot=ADD_VERTEX_SHADER_SLOT, other=8,
+        effects=ADD_VERTEX_SHADER_EFFECTS, metal_excluded=(4, 5, 6, 7),
+        metal_compare=True, initial_always=True)
+
+
+def native_add_pixel_shader(invocation: Invocation) -> dict:
+    return native_add_shader_stage(invocation, slot=ADD_PIXEL_SHADER_SLOT,
+                                   other=4)
+
+
+def evaluate_add_pixel_shader(original: dict, replacement: dict) -> dict:
+    return evaluate_add_shader_stage(
+        original, replacement, slot=ADD_PIXEL_SHADER_SLOT, other=4,
+        effects=ADD_PIXEL_SHADER_EFFECTS,
+        metal_excluded=tuple(range(ADD_PIXEL_SHADER_HEADER_SIZE)),
+        metal_compare=False, initial_always=False)
 
 
 CREATE_SHADER_FUNCTION = "_GfxCreateShader"
@@ -2514,11 +2452,10 @@ def native_create_shader(invocation: Invocation) -> dict:
 
 
 def evaluate_create_shader(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original),
                          ("reconstructed", replacement)):
-        if state["mode"] in ("gl", "gl-live") and not state["program_identity_nonzero"]:
+        if live_gl_mode(state["mode"]) and not state["program_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL program identity"],
                 "unsupported", ())
@@ -2531,26 +2468,15 @@ def evaluate_create_shader(original: dict, replacement: dict) -> dict:
     fields = tuple(field for field in CREATE_SHADER_COMPARE
                    if both_gl or field != "program_identity_nonzero")
     findings = field_findings(original, replacement, fields)
-    excluded = ()
-    if both_gl:
-        if original["program_identity"] != replacement["program_identity"]:
-            findings.append(
-                "program_identity differs "
-                f"({original['program_identity']!r} vs "
-                f"{replacement['program_identity']!r})")
-        if original["header_exit"] != replacement["header_exit"]:
-            findings.append(
-                f"header_exit differs ({original['header_exit']!r} vs "
-                f"{replacement['header_exit']!r})")
-    elif "metal-live" in (original["mode"], replacement["mode"]):
-        excluded = (0x00, 0x01, 0x02, 0x03)
-        left = project_identity_words(
-            bytes.fromhex(original["header_exit"]), (0,))
-        right = project_identity_words(
-            bytes.fromhex(replacement["header_exit"]), (0,))
-        if left != right:
-            findings.append(
-                "header_exit differs outside the backend program identity")
+    if both_gl and original["program_identity"] != replacement["program_identity"]:
+        findings.append(
+            "program_identity differs "
+            f"({original['program_identity']!r} vs "
+            f"{replacement['program_identity']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(0,),
+        excluded=(0x00, 0x01, 0x02, 0x03),
+        identity_label="backend program identity")
     return _comparison_result(findings, excluded=excluded,
                               effects=CREATE_SHADER_EFFECTS)
 
@@ -2843,20 +2769,10 @@ def evaluate_initialize_texture(original: dict, replacement: dict) -> dict:
         findings.append("header_entry differs "
                         f"({original['header_entry']!r} vs "
                         f"{replacement['header_entry']!r})")
-    excluded = ()
-    if "metal-live" in (original["mode"], replacement["mode"]):
-        # A Metal texture index is a backend-local identity, not a GL name.
-        # Keep the identity nonzero check above while comparing every other
-        # exit header byte across the GL/Metal boundary.
-        excluded = (0x04, 0x05, 0x06, 0x07)
-        left = project_identity_words(bytes.fromhex(original["header_exit"]), (4,))
-        right = project_identity_words(bytes.fromhex(replacement["header_exit"]), (4,))
-        if left != right:
-            findings.append("header_exit differs outside the backend texture "
-                            "identity")
-    elif original["header_exit"] != replacement["header_exit"]:
-        findings.append(f"header_exit differs ({original['header_exit']!r} vs "
-                        f"{replacement['header_exit']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(4,),
+        excluded=(0x04, 0x05, 0x06, 0x07),
+        identity_label="backend texture identity")
     for label, state in (("original", original), ("reconstructed", replacement)):
         if not state["header_preserved"]:
             findings.append(
@@ -2914,8 +2830,7 @@ def native_update_texture(invocation: Invocation) -> dict:
 
 
 def evaluate_update_texture(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     excluded = () if both_gl else (0x04, 0x05, 0x06, 0x07)
     findings = field_findings(original, replacement, UPDATE_TEXTURE_COMPARE)
     if both_gl and original["texture_name"] != replacement["texture_name"]:
@@ -2981,10 +2896,9 @@ def native_clear_texture(invocation: Invocation) -> dict:
 
 
 def evaluate_clear_texture(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if state["mode"] in ("gl", "gl-live") and state["entry_identity"] == 0:
+        if live_gl_mode(state["mode"]) and state["entry_identity"] == 0:
             return _disposition(
                 [f"the {label} observation has no allocated GL texture name"],
                 "unsupported", ())
@@ -3122,8 +3036,7 @@ def native_create_render_target_texture(invocation: Invocation) -> dict:
 
 def evaluate_create_render_target_texture(original: dict,
                                           replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original), ("reconstructed", replacement)):
         if not state["master_preserved"]:
             return _disposition(
@@ -3385,8 +3298,7 @@ def native_resolve(invocation: Invocation) -> dict:
 
 
 def evaluate_resolve(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     findings = field_findings(
         original, replacement,
         tuple(field for field in RESOLVE_COMPARE if field != "texture_name"))

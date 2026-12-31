@@ -16,14 +16,13 @@ constexpr std::uint32_t kGLRGBA8 = 0x8058u;
 constexpr std::uint32_t kGLBGRA = 0x80e1u;
 constexpr std::uint32_t kGLUnsignedByte = 0x1401u;
 // The pinned GetDefault* descriptors and their admitted CPU snapshot
-// conversions are distinct byte records. Only these defaults are supported.
-constexpr std::uint32_t kBlendDesc[] = {0, 1, 0, 0, 1, 0, 0, 0x0f, 6};
-constexpr std::uint32_t kDepthDesc[] = {1, 1, 3, 0, 0xffffffffu, 0xffffffffu, 0, 0, 0, 7};
-constexpr std::uint8_t kRasterDesc[0x1a] = {2, 0, 0, 0, 2};
-constexpr std::uint32_t kBlendSnap[] = {0, 1, 0, 0x8006, 1, 0, 0x8006, 0x206, 0x01010101};
-constexpr std::uint32_t kDepthSnap[] = {0x101, 0x203, 0, 0xffffffffu, 0xffffffffu,
-                                        0x207, 0x1e00, 0x1e00, 0x1e00};
-constexpr std::uint32_t kRasterSnap[] = {0x405, 0x1b02, 0x900, 0x100};
+// conversions are distinct byte records owned by gfx_state.
+constexpr auto &kBlendDesc = kGfxDefaultBlendDescriptor;
+constexpr auto &kDepthDesc = kGfxDefaultDepthDescriptor;
+constexpr auto &kRasterDesc = kGfxDefaultRasterDescriptor;
+constexpr auto &kBlendSnap = kGfxDefaultBlendSnapshot;
+constexpr auto &kDepthSnap = kGfxDefaultDepthSnapshot;
+constexpr auto &kRasterSnap = kGfxDefaultRasterSnapshot;
 
 void set_reason(char *reason, std::size_t size, const char *text) noexcept {
     if (reason != nullptr && size > 0) std::snprintf(reason, size, "%s", text);

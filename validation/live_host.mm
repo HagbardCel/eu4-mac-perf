@@ -58,8 +58,17 @@ void eu4_live_test_get_config(Eu4LiveMetalConfig *out);
 void eu4_live_test_set_report_adapter(void *adapter);
 void *eu4_gl_live_create_depth_stencil_state(void *handle, const void *description);
 bool eu4_gl_live_shadow_prefixes_supported(void);
+int eu4_gl_live_shadow_site_count(void);
 int eu4_gl_shadow_test_master_self_pointer(void *o_master);
 int eu4_gl_shadow_test_reset_isolation(void *o_master);
+int eu4_gl_shadow_test_default_state_setter(void);
+int eu4_gl_shadow_test_constant_buffer_aliases(void);
+int eu4_gl_shadow_test_index_lifecycle(void);
+int eu4_gl_shadow_test_single_sample_present(void);
+int eu4_gl_shadow_test_restoration_failure(void);
+int eu4_gl_shadow_test_isolation_failure(void);
+int eu4_gl_shadow_test_missing_boundary(void);
+int eu4_gl_shadow_test_missing_producer_attribution(void);
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
                                 uint32_t *entry_rva, uint32_t *hook_rva);
@@ -3378,6 +3387,37 @@ void control_reconstructed_gl_entry() {
     if (g_failures == base) pass(c);
 }
 
+
+void control_shadow_execution_controls() {
+    const char *c = "shadow_execution_controls";
+    const int base = g_failures;
+    check(eu4_gl_shadow_test_default_state_setter(),
+          c, "shadow setter did not produce and map default states from O initialization");
+    check(eu4_gl_shadow_test_constant_buffer_aliases(),
+          c, "shadow constant-buffer aliases did not preserve the largest shared extent");
+    check(eu4_gl_shadow_test_index_lifecycle(),
+          c, "shadow index-buffer lifecycle did not replace a recycled mapping");
+    check(eu4_gl_shadow_test_single_sample_present(),
+          c, "shadow single-sample clear/present did not retain the reconstructed frame");
+    check(eu4_gl_shadow_test_missing_boundary(),
+          c, "callable missing boundary did not report missing implementation without a dispatch");
+    check(eu4_gl_shadow_test_missing_producer_attribution(),
+          c, "missing producer was not attributed as a preparation failure without a dispatch");
+    for (const auto &test : {&eu4_gl_shadow_test_restoration_failure,
+                             &eu4_gl_shadow_test_isolation_failure}) {
+        pid_t child = fork();
+        if (child == 0) {
+            (void)test();
+            _exit(0);
+        }
+        int status = 0;
+        check(child > 0 && waitpid(child, &status, 0) == child &&
+                  WIFEXITED(status) && WEXITSTATUS(status) == 3,
+              c, "shadow isolation or restoration failure did not terminate the process");
+    }
+    if (g_failures == base) pass(c);
+}
+
 void control_patch_transaction() {
     const char *c = "patch_transaction";
     const int base = g_failures;
@@ -3536,9 +3576,10 @@ void control_patch_transaction() {
             if (text == MAP_FAILED) {
                 check(false, c, "real prefix fixture mmap failed");
             } else {
-                Eu4LiveSite real[40] = {};
-                bool fits = true;
-                for (int i = 0; i < 39; ++i) {
+                const int shadow_count = eu4_gl_live_shadow_site_count();
+                std::vector<Eu4LiveSite> real(static_cast<size_t>(shadow_count));
+                bool fits = shadow_count > 0 && shadow_count <= 60;
+                for (int i = 0; fits && i < shadow_count; ++i) {
                     const char *selector = nullptr;
                     const uint8_t *prefix = nullptr;
                     size_t length = 0;
@@ -3562,8 +3603,9 @@ void control_patch_transaction() {
                 if (mprotect(text, kTextExtent, PROT_READ | PROT_EXEC) != 0) fits = false;
                 Eu4PatchTx real_tx{};
                 int real_failed = -1;
-                check(fits && eu4_patch_install(&real_tx, text, 0, kTextExtent, real, 39,
-                                                nullptr, nullptr, &real_failed) &&
+                check(fits && eu4_patch_install(&real_tx, text, 0, kTextExtent, real.data(),
+                                                shadow_count, nullptr, nullptr,
+                                                &real_failed) &&
                       real_failed == -1,
                       c, "all real shadow prefixes did not install together");
                 eu4_patch_restore(&real_tx);
@@ -4323,6 +4365,7 @@ int main() {
         control_site_table_guards_and_hardening();
         control_patch_transaction();
         control_reconstructed_gl_entry();
+        control_shadow_execution_controls();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

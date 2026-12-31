@@ -185,6 +185,48 @@ void *gfx_create_rasterizer_state(const void *description) noexcept {
                         gfx_fill_raster_state);
 }
 
+void *gfx_create_default_blend_state() noexcept {
+    return gfx_create_blend_state(kGfxDefaultBlendDescriptor);
+}
+
+void *gfx_create_default_depth_state() noexcept {
+    return gfx_create_depth_state(kGfxDefaultDepthDescriptor);
+}
+
+void *gfx_create_default_raster_state() noexcept {
+    return gfx_create_rasterizer_state(kGfxDefaultRasterDescriptor);
+}
+
+bool gfx_is_default_blend_state(const void *header) noexcept {
+    if (header == nullptr) return false;
+    const auto *bytes = static_cast<const std::uint8_t *>(header);
+    return std::memcmp(bytes, kGfxDefaultBlendSnapshot,
+                       sizeof kGfxDefaultBlendSnapshot) == 0 &&
+           std::memcmp(bytes + kGfxBlendDescriptorOffset,
+                       kGfxDefaultBlendDescriptor,
+                       sizeof kGfxDefaultBlendDescriptor) == 0;
+}
+
+bool gfx_is_default_depth_state(const void *header) noexcept {
+    if (header == nullptr) return false;
+    const auto *bytes = static_cast<const std::uint8_t *>(header);
+    return std::memcmp(bytes, kGfxDefaultDepthSnapshot,
+                       sizeof kGfxDefaultDepthSnapshot) == 0 &&
+           std::memcmp(bytes + kGfxDepthDescriptorOffset,
+                       kGfxDefaultDepthDescriptor,
+                       sizeof kGfxDefaultDepthDescriptor) == 0;
+}
+
+bool gfx_is_default_raster_state(const void *header) noexcept {
+    if (header == nullptr) return false;
+    const auto *bytes = static_cast<const std::uint8_t *>(header);
+    return std::memcmp(bytes, kGfxDefaultRasterSnapshot,
+                       sizeof kGfxDefaultRasterSnapshot) == 0 &&
+           std::memcmp(bytes + kGfxRasterDescriptorOffset,
+                       kGfxDefaultRasterDescriptor,
+                       sizeof kGfxDefaultRasterDescriptor) == 0;
+}
+
 void gfx_destroy_state(void *header) noexcept { ::operator delete(header); }
 
 }  // namespace eu4::re::gfx

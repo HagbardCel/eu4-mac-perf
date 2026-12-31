@@ -311,19 +311,28 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
         gl = run_cli(live_argv("--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"))
         self.assertNotIn("captureGl", gl["live"])
         self.assertEqual(gl["live"]["candidateGl"], binding(".build/x86_64/libeu4-gl-live.dylib"))
+        self.assertEqual(gl["live"]["capture"]["modes"], ["gl", "gl-live"])
+        shadow = run_cli(live_argv(
+            "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib",
+            "--live-gl-shadow"))
+        self.assertEqual(shadow["live"]["capture"]["modes"],
+                         ["gl", "gl-live", "gl-shadow"])
         combined = run_cli(live_argv(
             "--live-candidate-metal", ".build/x86_64/libeu4-metal-live.dylib",
             "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"))
         self.assertNotEqual(combined["live"]["capture"]["candidate"]["path"],
                             combined["live"]["candidateGl"]["path"])
+        refused(live_argv("--live-gl-shadow"), "--live-gl-shadow requires --live-candidate-gl")
         for extra, message in (
             (["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"], "live bindings require"),
+            (["--live-gl-shadow"], "live bindings require"),
             (["--live-timeout", "120"], "live bindings require"),
             (["--live-capture-mode", "gl"], "live bindings require"),
             (["--offline", "--live-exe", str(paths["exe"])], "cannot be combined"),
             (["--offline", "--live-timeout", "120"], "cannot be combined"),
             (["--offline", "--live-capture-mode", "gl"], "cannot be combined"),
             (["--offline", "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"], "cannot be combined"),
+            (["--offline", "--live-gl-shadow"], "cannot be combined"),
         ):
             with self.subTest(launch_mode=extra):
                 refused(base_argv + extra, message)

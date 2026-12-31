@@ -26,6 +26,42 @@ SITE_SELECTOR = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 GIT_HEAD = re.compile(r"[0-9a-f]{40}")
 GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false")
+# Harness-owned shadow boundaries reconciled against pinned research. Callable
+# missing stubs report implementation gaps after running O once; uncertain
+# dependencies fail closed because their ABI is not established.
+SHADOW_BOUNDARIES = {
+    "missing_destroy_index_buffer": {
+        "entry": 0x15ec1e6, "hook": 0x15ec1eb, "symbol": "_GfxDestroyIndexBuffer",
+        "wrapper": "eu4_gl_shadow_missing_destroy_index_buffer"},
+    "missing_generate_mipmaps": {
+        "entry": 0x15ec6fd, "hook": 0x15ec702, "symbol": "_GfxGenerateMipMaps",
+        "wrapper": "eu4_gl_shadow_missing_generate_mipmaps"},
+    "missing_set_scissor": {
+        "entry": 0x15ed0aa, "hook": 0x15ed0aa, "symbol": "_GfxSetScissorRectangle",
+        "wrapper": "eu4_gl_shadow_missing_set_scissor"},
+    "missing_draw_indexed_instanced": {
+        "entry": 0x15eac9c, "hook": 0x15eac9c, "symbol": "_GfxDrawIndexedInstanced",
+        "wrapper": "eu4_gl_shadow_missing_draw_indexed_instanced"},
+    "missing_draw_2d_lines": {
+        "entry": 0x15ead87, "hook": 0x15ead87, "symbol": "_GfxDraw2dLines",
+        "wrapper": "eu4_gl_shadow_missing_draw_2d_lines"},
+    "missing_update_vertex_buffer_multiple": {
+        "entry": 0x15ebe5f, "hook": 0x15ebe5f,
+        "symbol": "_GfxUpdateVertexBufferMultiple",
+        "wrapper": "eu4_gl_shadow_missing_update_vertex_buffer_multiple"},
+    "uncertain_update_texture_rectangle": {
+        "entry": 0x15ec72f, "hook": 0x15ec72f, "symbol": "_GfxUpdateTextureRectangle",
+        "wrapper": "eu4_gl_shadow_uncertain_update_texture_rectangle"},
+    "uncertain_write_screenshot": {
+        "entry": 0x15ed1b5, "hook": 0x15ed1b5, "symbol": "_GfxWriteScreenshot",
+        "wrapper": "eu4_gl_shadow_uncertain_write_screenshot"},
+    "uncertain_write_texture_as_tga": {
+        "entry": 0x15ed272, "hook": 0x15ed27b, "symbol": "_GfxWriteTextureAsTGA",
+        "wrapper": "eu4_gl_shadow_uncertain_write_texture_as_tga"},
+    "uncertain_get_texture_buffer": {
+        "entry": 0x15ed31d, "hook": 0x15ed322, "symbol": "_GfxGetTextureBuffer",
+        "wrapper": "eu4_gl_shadow_uncertain_get_texture_buffer"},
+}
 
 
 class Refused(RuntimeError):
@@ -114,27 +150,34 @@ def gl_live_environment(executable_sha256: str, site: str | None = None, *,
     return environment
 
 
-def gl_installation(record: object, site: str | None) -> dict[str, int]:
-    """Decode bounded committed-slot identities from the admitted G module."""
+def gl_installation_entries(record: object, site: str | None) -> dict[str, dict]:
+    """Decode bounded committed-slot identities and symbols from the admitted G module."""
     if not isinstance(record, str) or not record.endswith("\n") or len(record) >= 8192:
         raise ValueError("the G installation record is missing or malformed")
     rows = record.splitlines()
     if not 1 <= len(rows) <= 80:
         raise ValueError("the G installation slot count is invalid")
     entries = {}
+    seen = set()
     for row in rows:
         match = re.fullmatch(r"([a-z0-9_]+) ([0-9a-f]{8}) (_Gfx[A-Za-z0-9]+)", row)
         if not match:
             raise ValueError("the G installation entry is malformed")
-        selector, address, _ = match.groups()
+        selector, address, symbol = match.groups()
         rva = int(address, 16)
-        if not rva or selector == "all" or selector in entries or rva in entries.values():
+        if not rva or selector == "all" or selector in entries or rva in seen:
             raise ValueError("the G installation entries are inconsistent")
-        entries[selector] = rva
+        seen.add(rva)
+        entries[selector] = {"entry": rva, "symbol": symbol}
     if site != "all" and set(entries) != {site or "depth_state"}:
         raise ValueError("the G installation record disagrees with the selector")
     return entries
 
+
+def gl_installation(record: object, site: str | None) -> dict[str, int]:
+    """Decode bounded committed-slot identities from the admitted G module."""
+    return {selector: entry["entry"]
+            for selector, entry in gl_installation_entries(record, site).items()}
 
 def _embedded_rows(library: Path, section: str, columns: int,
                    *, cancelled=None, deadline=None) -> list[list[str]] | None:
@@ -255,34 +298,31 @@ def _run_inspection(command: list[str], *, cancelled=None, deadline=None, label:
         raise
 
 
-def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadline=None) -> None:
-    """Confirm ``symbol`` is a defined external export of the admitted candidate."""
+def _exported_symbols(library: Path, *, cancelled=None, deadline=None) -> set[str]:
     completed = _run_inspection(
         [_tool("nm"), "-gU", "-arch", "x86_64", str(library)],
         cancelled=cancelled, deadline=deadline, label="symbol")
     if completed.returncode != 0:
         raise InspectionError(_inspection_failure(completed, "symbol"))
-    exported = {parts[-1] for line in completed.stdout.splitlines()
-                if len(parts := line.split()) >= 2}
-    if f"_{symbol}" not in exported:
-        raise ValueError(f"replacement symbol {symbol!r} is not exported by {library.name}")
+    return {parts[-1] for line in completed.stdout.splitlines()
+            if len(parts := line.split()) >= 2}
 
 
 def verify_exported_symbols(library: Path, symbols: list[str], *, cancelled=None,
                             deadline=None) -> None:
     """Confirm all symbols are defined external exports in one inspection."""
-    completed = _run_inspection(
-        [_tool("nm"), "-gU", "-arch", "x86_64", str(library)],
-        cancelled=cancelled, deadline=deadline, label="symbol")
-    if completed.returncode != 0:
-        raise InspectionError(_inspection_failure(completed, "symbol"))
-    exported = {parts[-1] for line in completed.stdout.splitlines()
-                if len(parts := line.split()) >= 2}
+    exported = _exported_symbols(library, cancelled=cancelled, deadline=deadline)
     missing = [name for name in symbols if f"_{name}" not in exported]
     if missing:
         raise ValueError(
             f"candidate symbols are not exported: {', '.join(missing[:4])}")
 
+
+def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadline=None) -> None:
+    """Confirm ``symbol`` is a defined external export of the admitted candidate."""
+    exported = _exported_symbols(library, cancelled=cancelled, deadline=deadline)
+    if f"_{symbol}" not in exported:
+        raise ValueError(f"replacement symbol {symbol!r} is not exported by {library.name}")
 
 def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, tuple[str, int]] | None:
     """Read the embedded ``__TEXT,__eu4_gl_sites`` selector, wrapper and RVA index."""
@@ -342,19 +382,33 @@ def verify_snapshot(library: Path, *, mode: str, symbol: str | None = None,
         if not set(live) <= set(shadow):
             raise ValueError(
                 "the compiled shadow and replacement site indexes disagree")
-        for selector, entry in shadow.items():
-            if selector in live:
-                if live[selector][1] != entry["entry"]:
-                    raise ValueError(
-                        f"the shadow entry RVA for {selector} disagrees with the replacement index")
-            elif not str(entry["wrapper"]).startswith("eu4_gl_shadow_missing_"):
+        wrappers = [str(row["wrapper"]) for row in shadow.values()]
+        if len(wrappers) != len(set(wrappers)):
+            raise ValueError("the shadow site index reuses a wrapper identity")
+        for selector, (live_wrapper, live_entry) in live.items():
+            row = shadow[selector]
+            expected_wrapper = live_wrapper.replace("eu4_gl_live_", "eu4_gl_shadow_", 1)
+            if row["wrapper"] != expected_wrapper or row["entry"] != live_entry:
                 raise ValueError(
-                    f"the shadow index has an undeclared extra site: {selector}")
+                    f"the shadow identity for {selector} disagrees with its authoritative registration")
+        missing_boundaries = set(SHADOW_BOUNDARIES) - set(shadow)
+        if missing_boundaries:
+            raise ValueError(
+                "the compiled shadow index omits required harness boundaries: " +
+                ", ".join(sorted(missing_boundaries)))
+        extra = set(shadow) - set(live) - set(SHADOW_BOUNDARIES)
+        if extra:
+            raise ValueError(
+                f"the shadow index has an undeclared extra site: {sorted(extra)[0]}")
+        for selector, expected in SHADOW_BOUNDARIES.items():
+            row = shadow[selector]
+            if any(row[key] != expected[key]
+                   for key in ("entry", "hook", "symbol", "wrapper")):
+                raise ValueError(
+                    f"the shadow boundary {selector} disagrees with the pinned inventory")
         verify_exported_symbols(
-            library, [row["wrapper"] for row in shadow.values()] +
-                     ["eu4_gl_live_installed", "eu4_gl_live_shadow_installed"],
+            library, wrappers + ["eu4_gl_live_installed", "eu4_gl_live_shadow_installed"],
             cancelled=cancelled, deadline=deadline)
-
 
 def dependency_closure(dependencies: list[str]) -> None:
     for path in dependencies:

@@ -594,7 +594,7 @@ static uint64_t monotonic_ms() {
 }
 
 // Observer-owned shadow report: installed coverage comes from the admitted
-// candidate, reached/dispatch counts from the entry calls, and the earliest
+// candidate, reached/outcome counts from the entry calls, and the earliest
 // issue from the shadow. The O presentation witness is retained independently.
 static char g_shadow_hooks_record[8192];
 static char g_shadow_installed_record[8192];
@@ -608,13 +608,13 @@ static uint64_t g_shadow_issue_invocation, g_shadow_issue_parent, g_shadow_issue
 static uint64_t g_shadow_issue_caller;
 static char g_shadow_issue_detail[4097];
 static bool g_shadow_issue_frame_seen;
+static uint64_t g_shadow_issue_frame_invocation;
 static bool g_shadow_last_consumed;
-static uint64_t g_shadow_present_token, g_shadow_last_present_token;
+static uint64_t g_shadow_last_present_invocation;
 static char g_shadow_last_g_digest[65];
 static int32_t g_shadow_last_g_width, g_shadow_last_g_height;
 static NSData *g_shadow_last_g_frame;
 static char g_shadow_issue_frame_g_sha[65];
-static int32_t g_shadow_issue_frame_g_width, g_shadow_issue_frame_g_height;
 static CGLContextObj g_shadow_context;
 static char g_shadow_issue_frame_sha[65];
 static int32_t g_shadow_issue_frame_width, g_shadow_issue_frame_height;
@@ -627,6 +627,13 @@ static uint64_t g_shadow_mismatched, g_shadow_missing;
 static bool g_shadow_duration_reached;
 static double g_shadow_issue_ms;
 static uint64_t g_shadow_issue_presentation;
+static NSMutableArray *g_shadow_presentation_invocations;
+static uint64_t g_shadow_max_invocation;
+static uint64_t g_shadow_present_invocation;
+static uint64_t g_shadow_present_thread;
+static CGLContextObj g_shadow_present_context;
+static bool g_shadow_present_active;
+static bool g_shadow_present_observed;
 
 struct Transaction {
     Eu4GlAcquisition acquisition;
@@ -728,6 +735,8 @@ static void close_transaction();
 static void begin_transaction(void *caller, NSString *boundary);
 static void shadow_write_issue_frame(Transaction &tx);
 static void shadow_copy_string(char *dest, size_t size, const char *source);
+static void shadow_adopt_transaction_context(Transaction &tx, CGLContextObj current,
+                                             uint64_t thread);
 
 static NSMutableDictionary *shadow_site(const char *selector) {
     if (g_shadow_sites == nil) g_shadow_sites = [NSMutableDictionary dictionary];
@@ -735,7 +744,8 @@ static NSMutableDictionary *shadow_site(const char *selector) {
     NSMutableDictionary *site = g_shadow_sites[key];
     if (site == nil) {
         site = [@{@"reached": @0, @"nested": @0, @"dispatched": @0,
-                  @"dispatch_failures": @0} mutableCopy];
+                  @"dispatch_failures": @0, @"unimplemented": @0,
+                  @"preparation_failures": @0, @"missing_producers": @0} mutableCopy];
         g_shadow_sites[key] = site;
     }
     return site;
@@ -743,6 +753,42 @@ static NSMutableDictionary *shadow_site(const char *selector) {
 
 static void shadow_update_count(NSMutableDictionary *site, NSString *key) {
     site[key] = @([site[key] unsignedLongLongValue] + 1);
+}
+
+static void shadow_mark_incomplete(Transaction *tx, NSString *reason) {
+    if (tx == nullptr) return;
+    if (!tx->failure) {
+        tx->failure = reason;
+        tx->status = @"incomplete";
+    }
+}
+
+static bool shadow_context_current(void) {
+    return g_config.gl_shadow && g_shadow_context != nullptr &&
+           CGLGetCurrentContext() == g_shadow_context;
+}
+
+static void shadow_record_issue(const char *kind, const char *selector,
+                                uint32_t entry_rva, uint64_t invocation,
+                                uint64_t parent, uint64_t thread, uint64_t caller,
+                                const char *reason, const char *detail) {
+    g_shadow_issue_set = true;
+    shadow_copy_string(g_shadow_issue_kind, sizeof g_shadow_issue_kind,
+                       kind != nullptr ? kind : "unknown");
+    shadow_copy_string(g_shadow_issue_selector, sizeof g_shadow_issue_selector,
+                       selector != nullptr ? selector : "unknown");
+    shadow_copy_string(g_shadow_issue_reason, sizeof g_shadow_issue_reason,
+                       reason != nullptr ? reason : "shadow issue");
+    g_shadow_issue_entry = entry_rva;
+    g_shadow_issue_invocation = invocation;
+    g_shadow_issue_parent = parent;
+    g_shadow_issue_thread = thread;
+    g_shadow_issue_caller = caller;
+    shadow_copy_string(g_shadow_issue_detail, sizeof g_shadow_issue_detail,
+                       detail != nullptr ? detail : "");
+    Transaction *tx = g_acquisition.load();
+    g_shadow_issue_ms = tx != nullptr ? monotonic_ms() - tx->start_ms : 0;
+    g_shadow_issue_presentation = g_shadow_presentation_count;
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -770,7 +816,7 @@ int eu4_gl_capture_shadow_drawable(Eu4GlShadowDrawable *out) {
             out->valid = 1;
             out->width = witness.width;
             out->height = witness.height;
-            out->samples = witness.samples;
+            out->samples = witness.samples > 1 ? witness.samples : 1;
             for (int i = 0; i < 4; ++i) out->color_bits[i] = witness.color_bits[i];
             out->internal_format = witness.internal_format;
             out->srgb = witness.internal_format == GL_SRGB8_ALPHA8 ? 1 : 0;
@@ -812,6 +858,8 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
         shadow_copy_string(g_shadow_hooks_record, sizeof g_shadow_hooks_record,
                            hooks != nullptr ? hooks : "");
         if (g_shadow_sites == nil) g_shadow_sites = [NSMutableDictionary dictionary];
+        if (g_shadow_presentation_invocations == nil)
+            g_shadow_presentation_invocations = [NSMutableArray array];
         if (g_acquisition == nullptr && !g_finished)
             begin_transaction(nullptr, @"shadow_start");
         Transaction *tx = g_acquisition.load();
@@ -836,21 +884,33 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
     if (!g_config.gl_shadow) return;
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
+        if (invocation > g_shadow_max_invocation)
+            g_shadow_max_invocation = invocation;
         Transaction *active = g_acquisition.load();
         if (active != nullptr && active->context == nullptr) {
             CGLContextObj current = CGLGetCurrentContext();
             if (current != nullptr) {
-                uint64_t thread_id = 0;
-                pthread_threadid_np(NULL, &thread_id);
-                active->context = current;
-                active->share_group = CGLGetShareGroup(current);
-                active->thread = thread_id;
-                active->report[@"thread"] = @(thread_id);
-                active->report[@"context"] = [NSString stringWithFormat:@"%p", current];
+                shadow_adopt_transaction_context(*active, current, thread);
             }
         }
-        if (!nested && strcmp(selector, "present") == 0)
-            g_shadow_present_token = invocation;
+        if (!nested && selector != nullptr && strcmp(selector, "present") == 0) {
+            if (g_shadow_present_active) {
+                ++g_shadow_missing;
+                shadow_mark_incomplete(active, @"shadow_presentation_ambiguous");
+            } else {
+                g_shadow_present_active = true;
+                g_shadow_present_observed = false;
+                g_shadow_present_invocation = invocation;
+                g_shadow_present_thread = thread;
+                g_shadow_present_context = CGLGetCurrentContext();
+                if (g_shadow_present_context == nullptr ||
+                    g_shadow_present_context == g_shadow_context) {
+                    ++g_shadow_missing;
+                    shadow_mark_incomplete(active, @"shadow_presentation_context_unavailable");
+                    g_shadow_present_active = false;
+                }
+            }
+        }
         NSMutableDictionary *site = shadow_site(selector);
         shadow_update_count(site, @"reached");
         if (nested) shadow_update_count(site, @"nested");
@@ -863,6 +923,57 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
                                          (unsigned long long)caller];
             site[@"first_parent"] = @(parent);
         }
+        pthread_mutex_unlock(&g_transaction_lock);
+    }
+}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_capture_shadow_left(const char *selector, uint64_t invocation) {
+    if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
+    pthread_once(&g_once, initialise);
+    if (!g_config.gl_shadow) return;
+    @autoreleasepool {
+        pthread_mutex_lock(&g_transaction_lock);
+        if (selector != nullptr && strcmp(selector, "present") == 0 &&
+            g_shadow_present_active && g_shadow_present_invocation == invocation) {
+            if (!g_shadow_present_observed) {
+                ++g_shadow_missing;
+                shadow_mark_incomplete(g_acquisition.load(),
+                                       @"shadow_presentation_missing");
+            }
+            g_shadow_present_active = false;
+            g_shadow_present_observed = false;
+        }
+        pthread_mutex_unlock(&g_transaction_lock);
+    }
+}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_capture_shadow_preparation(const char *selector, uint32_t entry_rva,
+                                       int missing_producer) {
+    (void)entry_rva;
+    if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
+    pthread_once(&g_once, initialise);
+    if (!g_config.gl_shadow) return;
+    @autoreleasepool {
+        pthread_mutex_lock(&g_transaction_lock);
+        NSMutableDictionary *site = shadow_site(selector);
+        shadow_update_count(site, @"preparation_failures");
+        if (missing_producer) shadow_update_count(site, @"missing_producers");
+        pthread_mutex_unlock(&g_transaction_lock);
+    }
+}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_capture_shadow_unimplemented(const char *selector, uint32_t entry_rva) {
+    (void)entry_rva;
+    if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
+    pthread_once(&g_once, initialise);
+    if (!g_config.gl_shadow) return;
+    @autoreleasepool {
+        pthread_mutex_lock(&g_transaction_lock);
+        NSMutableDictionary *site = shadow_site(selector);
+        shadow_update_count(site, @"unimplemented");
         pthread_mutex_unlock(&g_transaction_lock);
     }
 }
@@ -893,49 +1004,48 @@ void eu4_gl_capture_shadow_issue(const char *kind, const char *selector,
     if (!g_config.gl_shadow) return;
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
-        if (strcmp(kind != nullptr ? kind : "", "restoration_failure") == 0) {
-            Transaction *failed = g_acquisition.load();
-            if (failed != nullptr) {
-                if (!failed->failure) {
-                    failed->failure = @"shadow_restoration_failure";
-                    failed->status = @"failed";
-                }
-                failed->report[@"shadow_restoration_failure"] =
-                    text(reason != nullptr ? reason : "context restoration failed");
-                close_transaction();
-            }
-            pthread_mutex_unlock(&g_transaction_lock);
-            return;
-        }
+        const char *issue_kind = kind != nullptr ? kind : "";
+        const bool restoration = strcmp(issue_kind, "restoration_failure") == 0;
+        const bool isolation = strcmp(issue_kind, "isolation_failure") == 0;
+        const bool uncertain = strcmp(issue_kind, "unsupported_dependency") == 0;
+        const bool terminal = restoration || isolation || uncertain;
         if (!g_shadow_issue_set) {
-            g_shadow_issue_set = true;
-            shadow_copy_string(g_shadow_issue_kind, sizeof g_shadow_issue_kind,
-                               kind != nullptr ? kind : "unknown");
-            shadow_copy_string(g_shadow_issue_selector, sizeof g_shadow_issue_selector,
-                               selector != nullptr ? selector : "unknown");
-            shadow_copy_string(g_shadow_issue_reason, sizeof g_shadow_issue_reason,
-                               reason != nullptr ? reason : "shadow issue");
-            g_shadow_issue_entry = entry_rva;
-            g_shadow_issue_invocation = invocation;
-            g_shadow_issue_parent = parent;
-            g_shadow_issue_thread = thread;
-            g_shadow_issue_caller = caller;
-            shadow_copy_string(g_shadow_issue_detail, sizeof g_shadow_issue_detail,
-                               detail != nullptr ? detail : "");
+            shadow_record_issue(kind, selector, entry_rva, invocation, parent, thread,
+                                caller, reason, detail);
             Transaction *tx = g_acquisition.load();
-            g_shadow_issue_ms = tx != nullptr ? monotonic_ms() - tx->start_ms : 0;
-            g_shadow_issue_presentation = g_shadow_presentation_count;
-            if (tx != nullptr && strcmp(g_shadow_issue_kind, "restoration_failure") == 0) {
-                if (!tx->failure) {
-                    tx->failure = @"shadow_restoration_failure";
-                    tx->status = @"failed";
+            if (tx != nullptr && strcmp(g_shadow_issue_selector, "present") == 0) {
+                shadow_write_issue_frame(*tx);
+            }
+        }
+        if (terminal) {
+            Transaction *tx = g_acquisition.load();
+            if (tx != nullptr) {
+                if (restoration) {
+                    if (!tx->failure) {
+                        tx->failure = @"shadow_restoration_failure";
+                        tx->status = @"failed";
+                    }
+                    tx->report[@"shadow_restoration_failure"] =
+                        text(reason != nullptr ? reason : "context restoration failed");
+                } else if (isolation) {
+                    if (!tx->failure) {
+                        tx->failure = @"shadow_isolation_failure";
+                        tx->status = @"failed";
+                    }
+                    tx->report[@"shadow_isolation_failure"] =
+                        text(reason != nullptr ? reason : "shadow isolation failed");
+                } else {
+                    shadow_mark_incomplete(tx, @"shadow_unsupported_dependency");
+                    tx->report[@"shadow_unsupported_dependency"] =
+                        text(reason != nullptr ? reason : "unsupported shadow dependency");
                 }
                 close_transaction();
-            } else if (tx != nullptr && strcmp(g_shadow_issue_selector, "present") == 0) {
-                shadow_write_issue_frame(*tx);
-                if (g_shadow_issue_frame_seen && !tx->failure)
-                    close_transaction();
             }
+        } else {
+            Transaction *tx = g_acquisition.load();
+            if (tx != nullptr && g_shadow_issue_frame_seen &&
+                strcmp(g_shadow_issue_selector, "present") == 0)
+                close_transaction();
         }
         pthread_mutex_unlock(&g_transaction_lock);
     }
@@ -944,7 +1054,9 @@ void eu4_gl_capture_shadow_issue(const char *kind, const char *selector,
 extern "C" __attribute__((visibility("default")))
 int eu4_gl_capture_shadow_presented(const void *g_pixels, size_t g_size,
                                     uint32_t width, uint32_t height,
-                                    const char *digest, uint64_t invocation) {
+                                    const char *digest, uint64_t invocation,
+                                    char *o_digest, size_t o_digest_size,
+                                    uint32_t *o_width, uint32_t *o_height) {
     if (!getenv("EU4_GL_CAPTURE_REQUEST")) return -1;
     pthread_once(&g_once, initialise);
     if (!g_config.gl_shadow) return -1;
@@ -952,7 +1064,11 @@ int eu4_gl_capture_shadow_presented(const void *g_pixels, size_t g_size,
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
         if (g_shadow_last_valid && !g_shadow_last_consumed &&
-            invocation != 0 && g_shadow_last_present_token == invocation) {
+            invocation != 0 && g_shadow_last_present_invocation == invocation) {
+            if (o_digest != nullptr && o_digest_size > 0)
+                snprintf(o_digest, o_digest_size, "%s", g_shadow_last_digest);
+            if (o_width != nullptr) *o_width = (uint32_t)g_shadow_last_width;
+            if (o_height != nullptr) *o_height = (uint32_t)g_shadow_last_height;
             g_shadow_last_consumed = true;
             if (digest != nullptr)
                 snprintf(g_shadow_last_g_digest, sizeof g_shadow_last_g_digest,
@@ -1067,13 +1183,18 @@ static void shadow_copy_string(char *dest, size_t size, const char *source) {
     dest[used] = '\0';
 }
 
-static void shadow_write_issue_frame(Transaction &tx) {
-    if (g_shadow_issue_frame_seen || !g_shadow_last_valid || g_shadow_last_frame == nil) return;
+static uint64_t shadow_retained_bytes(const Transaction &tx) {
     uint64_t retained = 0;
     for (NSDictionary *artifact in tx.artifacts) {
         NSNumber *bytes = artifact[@"bytes"];
         if ([bytes isKindOfClass:NSNumber.class]) retained += bytes.unsignedLongLongValue;
     }
+    return retained;
+}
+
+static void shadow_write_issue_frame(Transaction &tx) {
+    if (g_shadow_issue_frame_seen || !g_shadow_last_valid || g_shadow_last_frame == nil) return;
+    const uint64_t retained = shadow_retained_bytes(tx);
     const size_t candidate_size = g_shadow_last_g_frame.length;
     if (retained + g_shadow_last_frame.length + candidate_size > g_config.max_bytes) {
         tx.failure = @"byte_limit";
@@ -1097,10 +1218,9 @@ static void shadow_write_issue_frame(Transaction &tx) {
         }
         snprintf(g_shadow_issue_frame_g_sha, sizeof g_shadow_issue_frame_g_sha, "%s",
                  g_shadow_last_g_digest);
-        g_shadow_issue_frame_g_width = g_shadow_last_g_width;
-        g_shadow_issue_frame_g_height = g_shadow_last_g_height;
     }
     g_shadow_issue_frame_seen = true;
+    g_shadow_issue_frame_invocation = g_shadow_last_present_invocation;
     snprintf(g_shadow_issue_frame_sha, sizeof g_shadow_issue_frame_sha, "%s",
              g_shadow_last_digest);
     g_shadow_issue_frame_width = g_shadow_last_width;
@@ -1117,7 +1237,10 @@ static NSDictionary *shadow_report(const Transaction &tx) {
         @"matched": @(g_shadow_matched),
         @"mismatched": @(g_shadow_mismatched),
         @"missing": @(g_shadow_missing),
+        @"observed_invocations": g_shadow_presentation_invocations
+            ? [g_shadow_presentation_invocations copy] : @[],
     };
+    report[@"max_invocation"] = @(g_shadow_max_invocation);
     if (g_shadow_issue_set) {
         report[@"issue"] = @{
             @"kind": text(g_shadow_issue_kind),
@@ -1142,7 +1265,7 @@ static NSDictionary *shadow_report(const Transaction &tx) {
             @"width": @(g_shadow_issue_frame_width),
             @"height": @(g_shadow_issue_frame_height),
             @"layout": @"BGRA8", @"origin": @"lower_left",
-            @"presentation_invocation": @(g_shadow_last_present_token),
+            @"presentation_invocation": @(g_shadow_issue_frame_invocation),
         } mutableCopy];
         if (g_shadow_issue_frame_g_sha[0] != 0) {
             frame[@"candidate_file"] = @"frame-0-g.bgra";
@@ -1151,14 +1274,21 @@ static NSDictionary *shadow_report(const Transaction &tx) {
         report[@"frame"] = frame;
     }
     NSString *outcome = @"incomplete";
-    bool issue_dispatched = false;
-    if (g_shadow_sites != nil) {
+    bool attributed = false;
+    if (g_shadow_issue_set && g_shadow_sites != nil) {
         NSDictionary *site = g_shadow_sites[text(g_shadow_issue_selector)];
-        if ([site isKindOfClass:NSDictionary.class])
-            issue_dispatched = [site[@"dispatched"] unsignedLongLongValue] > 0;
+        if ([site isKindOfClass:NSDictionary.class]) {
+            if (strcmp(g_shadow_issue_kind, "missing_producer") == 0)
+                attributed = [site[@"missing_producers"] unsignedLongLongValue] > 0;
+            else if (strcmp(g_shadow_issue_kind, "missing_implementation") == 0)
+                attributed = [site[@"unimplemented"] unsignedLongLongValue] > 0;
+            else
+                attributed = [site[@"dispatched"] unsignedLongLongValue] > 0;
+        }
     }
-    const bool discrepancy_kind = g_shadow_issue_set && issue_dispatched &&
-        (strcmp(g_shadow_issue_kind, "missing_implementation") == 0 ||
+    const bool discrepancy_kind = g_shadow_issue_set && attributed &&
+        (strcmp(g_shadow_issue_kind, "missing_producer") == 0 ||
+         strcmp(g_shadow_issue_kind, "missing_implementation") == 0 ||
          strcmp(g_shadow_issue_kind, "cpu_divergence") == 0 ||
          strcmp(g_shadow_issue_kind, "resource_divergence") == 0 ||
          strcmp(g_shadow_issue_kind, "frame_divergence") == 0 ||
@@ -1170,19 +1300,13 @@ static NSDictionary *shadow_report(const Transaction &tx) {
              g_shadow_compared == g_shadow_presentation_count &&
              g_shadow_matched == g_shadow_compared) outcome = @"clean_coverage";
     report[@"outcome"] = outcome;
-    uint64_t retained = 0;
-    for (NSDictionary *artifact in tx.artifacts) {
-        NSNumber *bytes = artifact[@"bytes"];
-        if ([bytes isKindOfClass:NSNumber.class]) retained += bytes.unsignedLongLongValue;
-    }
+    const uint64_t retained = shadow_retained_bytes(tx);
     report[@"limits"] = @{
         @"duration_ms": @(g_config.duration_ms),
         @"max_bytes": @(g_config.max_bytes),
         @"elapsed_ms": @(monotonic_ms() - tx.start_ms),
         @"retained_bytes": @(retained),
     };
-    if (g_shadow_last_present_token != 0)
-        report[@"presentation_invocation"] = @(g_shadow_last_present_token);
     return report;
 }
 
@@ -1247,14 +1371,7 @@ static void finish(Transaction &tx) {
     if (g_config.gl_shadow) tx.report[@"gl_shadow"] = shadow_report(tx);
     uint64_t retained_bytes = tx.acquisition.bytes +
         (manifest ? manifest.length + observations.length : 0);
-    if (g_config.gl_shadow) {
-        retained_bytes = 0;
-        for (NSDictionary *artifact in tx.artifacts) {
-            NSNumber *bytes = artifact[@"bytes"];
-            if ([bytes isKindOfClass:NSNumber.class])
-                retained_bytes += bytes.unsignedLongLongValue;
-        }
-    }
+    if (g_config.gl_shadow) retained_bytes = shadow_retained_bytes(tx);
     tx.report[@"retained_bytes"] = @(retained_bytes);
     tx.report[@"frame_count"] = @(tx.frames);
     tx.report[@"requested_boundary_reached"] = @(observed);
@@ -1341,60 +1458,77 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
         bool current = context.CGLContextObj && context.CGLContextObj == CGLGetCurrentContext();
         if (g_config.gl_shadow) {
             Transaction *tx = g_acquisition.load();
-            if (tx && tx->context == nullptr) {
-                tx->context = context.CGLContextObj;
-                tx->share_group = CGLGetShareGroup(context.CGLContextObj);
-                tx->thread = thread;
-                tx->report[@"thread"] = @(thread);
-                tx->report[@"context"] = [NSString stringWithFormat:@"%p",
-                                          context.CGLContextObj];
-            }
-            bool mine = tx && !tx->failure && current &&
-                (CGLContextObj)current != g_shadow_context;
-            if (mine && tx->context == nullptr) {
-                tx->context = context.CGLContextObj;
-                tx->share_group = CGLGetShareGroup(context.CGLContextObj);
-                tx->thread = thread;
-                tx->report[@"thread"] = @(thread);
-                tx->report[@"context"] = [NSString stringWithFormat:@"%p",
-                                          context.CGLContextObj];
-            }
             bool close = false;
-            if (mine) {
-                Eu4GlObservation observation = {};
-                observation.scope = EU4_GL_SCOPE_CAPTURE;
-                observation.drawable_image = true;
-                collect_surface_witness(context, &observation.surface);
-                char reason[512] = {};
-                Eu4Status status = eu4_gl_observe_present(&observation, reason, sizeof reason);
-                if (status == EU4_OK && observation.image[0] && observation.image_bytes[0] > 0) {
-                    char digest[65] = {};
-                    if (eu4_sha256_bytes(observation.image[0], observation.image_bytes[0], digest)) {
-                        g_shadow_last_frame = [NSData dataWithBytes:observation.image[0]
-                                                           length:observation.image_bytes[0]];
-                        snprintf(g_shadow_last_digest, sizeof g_shadow_last_digest, "%s", digest);
-                        g_shadow_last_width = observation.continuity[0].width;
-                        g_shadow_last_height = observation.continuity[0].height;
-                        g_shadow_last_valid = true;
-                        g_shadow_last_consumed = false;
-                        g_shadow_last_g_frame = nil;
-                        g_shadow_last_present_token = g_shadow_present_token;
-                        g_shadow_present_token = 0;
-                        ++g_shadow_presentation_count;
-                        if (g_shadow_issue_set && !g_shadow_issue_frame_seen &&
-                            strcmp(g_shadow_issue_selector, "present") != 0) {
-                            shadow_write_issue_frame(*tx);
-                            close = g_shadow_issue_frame_seen;
-                        }
-                    }
-                } else {
-                    g_shadow_last_valid = false;
+            if (tx != nullptr && g_shadow_present_active) {
+                const bool matching = current && context.CGLContextObj &&
+                    context.CGLContextObj == g_shadow_present_context &&
+                    CGLGetCurrentContext() == g_shadow_present_context &&
+                    g_shadow_present_context != g_shadow_context &&
+                    thread == g_shadow_present_thread;
+                if (g_shadow_present_observed) {
                     ++g_shadow_missing;
-                    if (g_shadow_issue_set && !g_shadow_issue_frame_seen)
-                        tx->report[@"shadow_issue_frame_missing"] =
-                            text(reason[0] ? reason : "presentation_unobserved");
+                    shadow_mark_incomplete(tx, @"shadow_presentation_ambiguous");
+                    close = true;
+                } else if (!matching) {
+                    ++g_shadow_missing;
+                    shadow_mark_incomplete(tx, @"shadow_presentation_correspondence");
+                    close = true;
+                } else {
+                    Eu4GlObservation observation = {};
+                    observation.scope = EU4_GL_SCOPE_CAPTURE;
+                    observation.drawable_image = true;
+                    collect_surface_witness(context, &observation.surface);
+                    char reason[512] = {};
+                    Eu4Status status = eu4_gl_observe_present(&observation, reason,
+                                                              sizeof reason);
+                    const Eu4GlContinuity &witness = observation.continuity[0];
+                    const bool valid = status == EU4_OK && observation.image[0] &&
+                        observation.image_bytes[0] > 0 && observation.continuity_present[0] &&
+                        witness.context == g_shadow_present_context &&
+                        witness.draw_framebuffer == 0 && witness.width > 0 &&
+                        witness.height > 0;
+                    if (valid) {
+                        char digest[65] = {};
+                        if (eu4_sha256_bytes(observation.image[0],
+                                             observation.image_bytes[0], digest)) {
+                            g_shadow_last_frame = [NSData dataWithBytes:observation.image[0]
+                                                               length:observation.image_bytes[0]];
+                            snprintf(g_shadow_last_digest, sizeof g_shadow_last_digest,
+                                     "%s", digest);
+                            g_shadow_last_width = witness.width;
+                            g_shadow_last_height = witness.height;
+                            g_shadow_last_valid = true;
+                            g_shadow_last_consumed = false;
+                            g_shadow_last_g_frame = nil;
+                            g_shadow_last_present_invocation = g_shadow_present_invocation;
+                            g_shadow_present_observed = true;
+                            ++g_shadow_presentation_count;
+                            if (g_shadow_presentation_invocations == nil)
+                                g_shadow_presentation_invocations = [NSMutableArray array];
+                            [g_shadow_presentation_invocations
+                                addObject:@(g_shadow_present_invocation)];
+                            if (g_shadow_issue_set && !g_shadow_issue_frame_seen &&
+                                strcmp(g_shadow_issue_selector, "present") != 0) {
+                                shadow_write_issue_frame(*tx);
+                                close = g_shadow_issue_frame_seen;
+                            }
+                        } else {
+                            g_shadow_last_valid = false;
+                            ++g_shadow_missing;
+                            shadow_mark_incomplete(tx, @"shadow_presentation_unobserved");
+                            close = true;
+                        }
+                    } else {
+                        g_shadow_last_valid = false;
+                        ++g_shadow_missing;
+                        shadow_mark_incomplete(tx, @"shadow_presentation_unobserved");
+                        if (g_shadow_issue_set && !g_shadow_issue_frame_seen)
+                            tx->report[@"shadow_issue_frame_missing"] =
+                                text(reason[0] ? reason : "presentation_unobserved");
+                        close = true;
+                    }
+                    eu4_gl_observation_release(&observation);
                 }
-                eu4_gl_observation_release(&observation);
             }
             pthread_mutex_unlock(&g_transaction_lock);
             g_flush(context, selector);
@@ -1689,41 +1823,54 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         return;
     }
     pthread_once(&g_once, initialise);
-    if (g_config.gl_shadow && g_shadow_context != nullptr &&
-        CGLGetCurrentContext() == g_shadow_context) {
+    if (shadow_context_current()) {
         forward();
         return;
     }
     if (g_config.gl_shadow) {
+        bool close = false;
+        pthread_mutex_lock(&g_transaction_lock);
         Transaction *tx = g_acquisition.load();
         if (tx != nullptr && !tx->failure) {
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
-            CGLContextObj current = CGLGetCurrentContext();
-            pthread_mutex_lock(&g_transaction_lock);
-            if (g_acquisition.load() == tx && !tx->failure) {
-                shadow_adopt_transaction_context(*tx, current, thread);
-                NSMutableDictionary *event = [@{
-                    @"sequence": @(tx->submissions.count),
-                    @"kind": kind != nil ? kind : @"gl",
-                    @"thread": @(thread),
-                    @"forwarded": @YES,
-                } mutableCopy];
-                uint64_t caller_rva = 0;
-                if (eu4_caller_identity(caller, g_config.caller_base, &caller_rva))
-                    event[@"caller_rva"] = [NSString stringWithFormat:@"0x%llx",
-                                             (unsigned long long)caller_rva];
-                if (describe != nil) {
-                    g_recursing = 1;
-                    NSDictionary *arguments = describe();
-                    g_recursing = 0;
-                    if (arguments != nil) event[@"arguments"] = arguments;
-                }
-                retain_metadata(*tx, tx->submissions, event);
+            NSMutableDictionary *event = [@{
+                @"sequence": @(tx->submissions.count),
+                @"kind": kind != nil ? kind : @"gl",
+                @"thread": @(thread),
+                @"forwarded": @YES,
+            } mutableCopy];
+            uint64_t caller_rva = 0;
+            if (eu4_caller_identity(caller, g_config.caller_base, &caller_rva))
+                event[@"caller_rva"] = [NSString stringWithFormat:@"0x%llx",
+                                         (unsigned long long)caller_rva];
+            if (describe != nil) {
+                g_recursing = 1;
+                NSDictionary *arguments = describe();
+                g_recursing = 0;
+                if (arguments != nil) event[@"arguments"] = arguments;
             }
+            NSString *blocked = unsupported;
+            if (blocked == nil && immediate != nullptr)
+                blocked = @"immediate_mode_unobserved_in_shadow";
+            if (blocked != nil) {
+                tx->status = fatal ? @"failed" : @"unsupported";
+                tx->failure = blocked;
+                event[@"unsupported"] = blocked;
+                close = true;
+            }
+            retain_metadata(*tx, tx->submissions, event);
+        }
+        pthread_mutex_unlock(&g_transaction_lock);
+        const int was_recursing = g_recursing;
+        g_recursing = 1;
+        forward();
+        g_recursing = was_recursing;
+        if (close) {
+            pthread_mutex_lock(&g_transaction_lock);
+            if (g_acquisition.load() == tx && tx != nullptr) close_transaction();
             pthread_mutex_unlock(&g_transaction_lock);
         }
-        forward();
         return;
     }
     if (g_config.present_count && !g_config.workload) {
@@ -1789,7 +1936,6 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         uint64_t thread = 0;
         pthread_threadid_np(NULL, &thread);
         CGLContextObj current = CGLGetCurrentContext();
-        shadow_adopt_transaction_context(tx, current, thread);
         reanchor_empty_transaction(tx, current, thread);
         if (thread != tx.thread || current != tx.context) {
             if (!tx.failure) {
@@ -2082,10 +2228,6 @@ struct ImmediateLines {
 static thread_local ImmediateLines g_lines;
 
 static void capture_begin(GLenum mode) {
-    if (g_config.gl_shadow) {
-        glBegin(mode);
-        return;
-    }
     if (!g_recursing && mode == GL_LINES && g_acquisition.load()) {
         pthread_mutex_lock(&g_transaction_lock);
         @autoreleasepool {
@@ -2113,10 +2255,6 @@ static void capture_begin(GLenum mode) {
 }
 
 static void capture_vertex2f(GLfloat x, GLfloat y) {
-    if (g_config.gl_shadow) {
-        glVertex2f(x, y);
-        return;
-    }
     if (g_lines.owner && g_lines.count <= EU4_GL_MAX_LINE_VERTICES) {
         if (g_lines.count < EU4_GL_MAX_LINE_VERTICES) {
             Eu4GlLineVertex &vertex = g_lines.vertices[g_lines.count];
@@ -2130,10 +2268,6 @@ static void capture_vertex2f(GLfloat x, GLfloat y) {
 }
 
 static void capture_color4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
-    if (g_config.gl_shadow) {
-        glColor4f(r, g, b, a);
-        return;
-    }
     if (g_lines.owner) {
         g_lines.color[0] = r;
         g_lines.color[1] = g;
@@ -2157,10 +2291,6 @@ struct UnrepresentedImmediate<Function> {
 }
 
 static void capture_end() {
-    if (g_config.gl_shadow) {
-        glEnd();
-        return;
-    }
     @autoreleasepool {
         NSString *failure = @"immediate_mode_unrepresented";
         Transaction *owner = g_lines.owner;
@@ -2226,8 +2356,7 @@ static void capture_copy(GLenum target, GLint level, GLint dx, GLint dy, GLint x
 static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_storage,
                       bool resolved = false) {
     if (g_recursing || !name) return;
-    if (g_config.gl_shadow && g_shadow_context != nullptr &&
-        CGLGetCurrentContext() == g_shadow_context) return;
+    if (shadow_context_current()) return;
     if (g_config.present_count && !g_config.workload) return;
     pthread_mutex_lock(&g_transaction_lock);
     @autoreleasepool {
@@ -2237,7 +2366,6 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
             pthread_threadid_np(NULL, &thread);
             CGLContextObj current = CGLGetCurrentContext();
             if (g_config.gl_shadow) {
-                shadow_adopt_transaction_context(tx, current, thread);
                 retain_metadata(tx, tx.lifecycle, @{
                     @"before_submission": @(tx.submissions.count),
                     @"kind": kind, @"name": @(name), @"action": action,

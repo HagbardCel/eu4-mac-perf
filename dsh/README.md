@@ -1126,8 +1126,11 @@ library. A G function experiment additionally binds
 `--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
 strictly inside `.build`, with the live identities required); it requires the
 same launch envelope as rendering capture (`--live-capture-lib` and a 15–120
-second limit) and does not change the original observer binding. A `gl` trace
-never inherits a rendering candidate binding. The operator approves the
+second limit) and does not change the original observer binding. That binding
+authorizes `gl-live` replacement; shadow execution is authorized separately by
+adding `--live-gl-shadow`, which requires `--live-candidate-gl` and extends the
+allowed modes with `gl-shadow`. A `gl` trace never inherits a rendering
+candidate binding. The operator approves the
 executable, observer, window probe and display libraries by digest. The window
 probe is built from the maintained `tools/window_probe.mm` and reports active
 displays, per-window placement and focus checks, and `all_layer_window_count`
@@ -1195,15 +1198,19 @@ the effective request, observer checks and launch receipt. A reconstructed-GL
 acquisition is candidate evidence even when the executable matches the
 original and is excluded from original-only staging. The observer retains the installation record from the committed slots.
 `--gl-shadow` prepares the bounded Phase 0 shadow request for the same
-`--live-candidate-gl` binding: `mode: "gl-shadow"`, the complete 36-site
+`--live-candidate-gl` binding: `mode: "gl-shadow"`, the complete registered site
 selection and explicit `duration_ms`/`max_bytes` limits (defaulting to 30 s and
 256 MiB only when omitted from the request). The launcher binds
 `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; the observer validates committed
-hook coverage against the compiled site index, retains reached/dispatched sets,
-the earliest issue with arguments/inputs/effects and its O frame (and paired G
-frame on a frame discrepancy), while G executes against independent state in an
-independent context. This is shadowed-original candidate evidence and is
-excluded from original staging.
+hook coverage against the compiled site index, retains reached/preparation/
+missing-producer/missing-boundary/dispatch outcomes, the earliest issue with
+full-width arguments, input digests and expected/actual effects, and the
+corresponding O frame (plus paired G frame on a frame discrepancy), while G
+executes against independent state in an independent context. Unrelated
+presentation flushes are excluded from comparison accounting; a context or
+thread mismatch makes the result incomplete, and isolation or context
+restoration failures terminate the run as operational failures. This is
+shadowed-original candidate evidence and is excluded from original staging.
 
 Use authenticated function traces for actual dispatch and corresponding
 observations for active-context rendering and state comparisons. A dedicated

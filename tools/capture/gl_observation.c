@@ -195,62 +195,16 @@ static Eu4Status read_attachment_image(Eu4GlObservation *observation,
                                        GLenum read_buf, int width, int height,
                                        int samples, uint8_t **image_out,
                                        char *reason, size_t reason_size) {
+    (void)fbo_target;
     size_t bytes = (size_t)width * (size_t)height * 4u;
     if (bytes == 0 || bytes > EU4_GL_MAX_IMAGE_BYTES) {
         return unsupported(reason, reason_size, "attachment_extent_unsupported");
     }
     uint8_t *image = take(observation, bytes);
     if (image == NULL) return execution(reason, reason_size, "out_of_memory");
-    GLint prev_read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
-    GLint prev_draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
-    GLint prev_read_buf = query_int(GL_READ_BUFFER);
-    GLint prev_draw_buf = query_int(GL_DRAW_BUFFER0);
-    GLuint resolve_fbo = 0, resolve_rb = 0;
-    bool resolved = false;
-    GLint prev_rb = 0;
-    bool prev_scissor = false, prev_srgb = false;
-    if (fbo_name != 0 && samples > 1) {
-        prev_rb = query_int(GL_RENDERBUFFER_BINDING);
-        prev_scissor = query_enabled(GL_SCISSOR_TEST);
-        prev_srgb = query_enabled(GL_FRAMEBUFFER_SRGB);
-        glGenFramebuffers(1, &resolve_fbo);
-        glGenRenderbuffers(1, &resolve_rb);
-        glBindRenderbuffer(GL_RENDERBUFFER, resolve_rb);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo);
-        glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                  GL_RENDERBUFFER, resolve_rb);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
-        glReadBuffer(read_buf);
-        glDrawBuffer(GL_COLOR_ATTACHMENT0);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_FRAMEBUFFER_SRGB);
-        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo);
-        resolved = true;
-    } else if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
-    }
-    GLint selected_read_buf = query_int(GL_READ_BUFFER);
-    glReadBuffer(resolved ? GL_COLOR_ATTACHMENT0 : read_buf);
-    GLenum readback = read_bound_color(width, height, image);
-    if (resolved) {
-        if (prev_scissor) glEnable(GL_SCISSOR_TEST);
-        if (prev_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw_fbo);
-        glReadBuffer((GLenum)prev_read_buf);
-        glDrawBuffer((GLenum)prev_draw_buf);
-        glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)prev_rb);
-        glDeleteRenderbuffers(1, &resolve_rb);
-        glDeleteFramebuffers(1, &resolve_fbo);
-    } else {
-        glReadBuffer((GLenum)selected_read_buf);
-        if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
-        }
-    }
+    GLenum readback = eu4_gl_read_framebuffer_color(
+        (GLuint)fbo_name, read_buf, width, height, fbo_name != 0 ? samples : 1,
+        GL_RGBA8, image);
     if (readback != GL_NO_ERROR) {
         return execution(reason, reason_size, "readback_failed");
     }
