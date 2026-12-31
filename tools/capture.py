@@ -1563,7 +1563,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             invocation = raw.get("invocation")
             if not _integer(invocation) or invocation < 1 or invocation <= previous_post or \
                     not _integer(raw.get("thread")) or raw["thread"] < 1 or \
-                    _address(raw.get("caller_rva")) in (None, 0):
+                    _address(raw.get("caller_rva")) is None:
                 integrity.append("a post-issue shadow invocation is malformed")
                 return
             if issue is None or invocation <= issue.get("invocation", 0):

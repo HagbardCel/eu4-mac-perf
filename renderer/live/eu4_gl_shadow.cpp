@@ -189,6 +189,13 @@ constexpr std::size_t kRasterExtent = 0x2c;
 constexpr std::size_t kBlendExtent = 0x48;
 constexpr std::size_t kDepthExtent = 0x4c;
 
+// Original initial-context snapshot queries called by _GfxInit before its
+// default-state setters. G invokes the same conversions against its own
+// context so its initial master is observed rather than imported from O.
+constexpr std::uint64_t kRvaGetOpenGLContextRasterizerState = 0x15e9dfa;
+constexpr std::uint64_t kRvaGetOpenGLContextDepthStencilState = 0x15e9e8e;
+constexpr std::uint64_t kRvaGetOpenGLContextBlendState = 0x15e9f78;
+
 
 void observer_emit_issue(const char *kind, int site, const char *reason) {
     if (g_observer.issue == nullptr) return;
@@ -682,6 +689,18 @@ bool observe_shadow_capabilities(Call &call, uint8_t *master) {
         return false;
     }
     const bool ok = query_shadow_capabilities(master + kGfxMasterCapsOffset);
+    if (ok && g_image_base != 0) {
+        using QueryState = void (*)(void *);
+        reinterpret_cast<QueryState>(
+            g_image_base + kRvaGetOpenGLContextRasterizerState)(
+            master + kGfxMasterRasterSnapshotOffset);
+        reinterpret_cast<QueryState>(
+            g_image_base + kRvaGetOpenGLContextDepthStencilState)(
+            master + kGfxMasterDepthSnapshotOffset);
+        reinterpret_cast<QueryState>(
+            g_image_base + kRvaGetOpenGLContextBlendState)(
+            master + kGfxMasterBlendSnapshotOffset);
+    }
     if (!set_current_context(previous)) {
         stop_restoration_failure(call.site, "original context restoration failed");
         return false;
