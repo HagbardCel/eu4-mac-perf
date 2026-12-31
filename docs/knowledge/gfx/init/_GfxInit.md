@@ -38,25 +38,6 @@ Indirect call instructions in the body: 14. An indirect site is not a resolved c
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
 - `runtime-observed`: The opt-in B0 run reached `_glewInit` inside this function and did not show that the function returned. See [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-census/v1/gfx-init-handoff.md). The stores after that call are not covered by that run.
 
-## G host-boundary assessment (Window 18, 2026-12-29)
-
-- **Decision: retain original in G; replace in M.** `_GfxInit` is the
-  SDL/OpenGL backend bootstrap: it creates the SDL_GL context, runs
-  `glewInit`, allocates/seeds the 0x198 master, default state objects,
-  4×4 texture and capability bytes, logs, and returns the master; `_GfxShutdown`
-  tears the context/master down. In reconstructed GL (G), the authentic host
-  bootstrap is deliberately retained so G observes the original SDL/GL context
-  creation and only patches renderer functions above it; re-implementing init
-  in G would duplicate the window/context/GLEW host bootstrap and risk
-  diverging display/lease behavior. `_GfxInit` therefore remains unpatched in
-  G, while its small cleanup companion `_GfxShutdown` has a static G site
-  (`shutdown`, O/G deferred until a reachable invocation is observed). In
-  exclusive Metal (M), `_GfxInit` is replaced by the Metal host init
-  (`gfx_init_begin/fill`, CAMetalLayer handoff, no GL context) with the
-  documented capability parity gap `caps[7..10]` below. No direct O/G live
-  contract is claimed for `_GfxInit` at this boundary; GPU-frame/init parity
-  remains tracked separately from this entry's CPU-side semantics.
-
 ## Open capability parity gap: `caps[7..10]` (2026-12-22)
 
 `kGfxInitCapsOffset = 0x188` (`renderer/engine/gfx_init_metal.hpp`).

@@ -74,35 +74,58 @@ Use exact symbol matches to open the function that owns the current effect. For 
   the trampoline RX, verifies both mappings and rolls back all slots on
   failure.
 - **Dispatch.** Each shadow wrapper records the caller, thread, invocation,
-  parent nesting, arguments and consumed input bytes, runs the original body
-  once through the trampoline, then executes the reconstructed body in an
-  independent legacy CGL context with its own offscreen drawable. Original
-  context restoration is checked on every return. Reconstructed refusal/error
+  parent nesting, full-width arguments, consumed input bytes and return value,
+  runs the original body once through the trampoline, then executes the
+  reconstructed body in an independent legacy CGL context with its own
+  offscreen drawable. One checked context-switch helper restores the original
+  context on every return and converts a failed restoration into an operational
+  stop, including after an earlier discrepancy. Reconstructed refusal/error
   paths throw `Eu4GlLiveFailure` through the shared `gl_live_runtime.h`
   transport; only the replacement ABI wrappers translate failures back to
   their established process exit.
 - **State and resources.** The shadow owns an independently initialized master
-  and applies only bytes or pointers that demonstrably changed in O between
-  calls. It owns independent state, shader, texture, render-target,
-  vertex/index-buffer, constant-buffer and sampler objects, G-side GL names,
-  index-buffer count/cache and a default framebuffer matching the observed
-  drawable extent, format, encoding, depth/stencil precision and samples.
-  Allocations are matched by address through creation, destruction and
-  recycled-address replacement. Vertex/index buffers, uploaded textures and
-  resolve destinations are read back through the existing GL readback owners
-  and compared O/G before later mutation; MSAA readback resolves through a
-  temporary FBO and restores draw/read bindings. Completed presentations pair
-  one observing O frame with one G presentation and compare the G frame digest.
-  The first issue stops further G work while O continues to the next completed
-  presentation.
+  whose self-pointer and every consequential pointer are rebased to shadow
+  identities; O's master is snapshotted before G execution and a change is an
+  immediate isolation failure. It applies only bytes or pointers that
+  demonstrably changed in O between calls, and rebinds all translated slots
+  from current mapping generations (including shared constant-buffer slots and
+  recycled addresses). It owns independent state, shader (attribute storage
+  owned and freed exactly once by the shader lifecycle), texture,
+  render-target, vertex/index-buffer, constant-buffer and sampler objects,
+  G-side GL names, index-buffer count/cache and a default framebuffer matching
+  the observed drawable extent, format, encoding, depth/stencil precision and
+  samples. Drawable samples are normalized for single-sample witnesses and the
+  drawable is re-observed on extent changes and presentations. Allocations are
+  matched by address through creation, destruction and recycled-address
+  replacement. Vertex/index buffers, uploaded textures and resolve destinations
+  are read back through the existing GL readback owners and compared O/G before
+  later mutation; allocation-only and partial updates compare only defined
+  storage. MSAA readback resolves through a temporary FBO and restores draw/read
+  bindings. Completed presentations pair one observing O frame with the exact
+  engine-present invocation and compare the G frame. The first issue stops
+  further G work while O continues to the next completed presentation.
+- **Missing-boundary disposition.** The 36 candidate registrations remain the
+  single G inventory. Three harness-owned shadow hooks cover known direct GL
+  callers without a G implementation and report
+  `missing_implementation` after O runs: `_GfxDestroyIndexBuffer`,
+  `_GfxGenerateMipMaps` and `_GfxSetScissorRectangle`. Their compiled shadow
+  index entries are marked with `eu4_gl_shadow_missing_` wrappers; live mode
+  does not install them. `_GfxInitializeRenderTargetTexture` and
+  `_GfxResolveTexture` are internal callees of shadowed parent bodies and are
+  not separate dispatch sites. `_GfxUpdateTextureRectangle`,
+  `_GfxWriteScreenshot`, `_GfxWriteTextureAsTGA` and `_GfxGetTextureBuffer`
+  remain partial or ABI-uncertain and block attribution until a callable
+  boundary is established.
 - **Observation report.** `observation.json["gl_shadow"]` records the committed
   hook coverage, per-selector reached/nested/dispatch/failure counts, first
   call identity, presentation counts, earliest issue (kind, selector, entry,
   invocation, parent, thread, caller, reason, arguments, consumed input
   digests and expected/actual effect), bounded elapsed/retained limits, optional
-  retained O frame and outcome (`discrepancy`, `clean_coverage` or
-  `incomplete`). The ordinary capture observer excludes only shadow-context GL
-  calls from O's observation stream.
+  retained O frame (plus the paired G frame on a frame discrepancy) and outcome
+  (`discrepancy`, `clean_coverage` or `incomplete`). The ordinary capture
+  observer records bounded O submission summaries while excluding
+  shadow-context GL calls, without entering workload projection or its
+  operation limit.
 - **Controls.** Python mode/request/admission/verification controls live in
   `tests/test_capture.py::ShadowCaptureTests`; native trampoline, actual
   36-prefix installation and preflight controls live in

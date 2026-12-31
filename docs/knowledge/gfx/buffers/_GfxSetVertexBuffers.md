@@ -584,23 +584,3 @@ The remaining producer setup callsites are the deferred null-state
 `_GfxSetBlendState` `0x146eaaa` and the post-first-draw `_GfxSetTextures`
 `0x146f745` (outside the admitted texture domain) plus
 `_GfxSetTextures` `0x14703c5` (unverified).
-
-## Window 19 current-artifact reviewed vertex-binding refresh (2026-12-29)
-
-- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
-  `77362b8c…`, G unchanged `00235f76…`), caller `0x14d2c6f`
-  (`CPrimitivesContainer::Render`) invocation 1 was re-established on current
-  artifacts: O `dsh-trace-9wtc72lr` (reused authentic O), fresh G
-  `dsh-trace-d_9zvk8r` (library `00235f76…`), fresh M `dsh-trace-9duurll5`
-  (artifact `77362b8c…`, `ops_executed:13302`, `events:64`,
-  `status:"initialized"`, `boundary:null`), selectors
-  `registers:["rdi","rsi","rdx","rcx","r8","r9","rax","rsp","rbp"]`,
-  `memory:["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"]`.
-- Reviewed exact comparisons (contract `28499874…`): O/G
-  `29cb9ca1-bbef-4e06-9f5e-c517f90898e3`, G/M
-  `d6c80fee-16c7-413f-8f85-ab3266ec01f9`, O/M
-  `31e4a800-3bed-478e-823d-96d54acbbbbf`, all effect
-  `["vertex-binding-state"]`, findings `[]`, excluded `[]`.
-- **Settlement:** investigation `8513b613-a5c7-452e-8716-2ea428a83d71` full
-  reviewed `ogm`; master vertex-binding state only (attribute-disable walk and
-  GPU draw submission remain outside this CPU trace).

@@ -100,6 +100,16 @@ bool shadow_prefix_copyable(const uint8_t *prefix, size_t length) {
             i += 2;
             continue;
         }
+        if (op == 0x8b && left >= 3 && prefix[i + 1] == 0x76 &&
+            prefix[i + 2] == 0x04) {
+            i += 3;
+            continue;
+        }
+        if (op == 0x0f && left >= 4 && prefix[i + 1] == 0xbf &&
+            prefix[i + 2] == 0x56 && prefix[i + 3] == 0x04) {
+            i += 4;
+            continue;
+        }
         if (op == 0x48 && left >= 3) {
             if ((prefix[i + 1] == 0x89 && (prefix[i + 2] == 0xe5 ||
                                            prefix[i + 2] == 0xf7)) ||

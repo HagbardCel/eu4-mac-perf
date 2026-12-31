@@ -469,9 +469,9 @@ the earliest issue with invocation/parent/arguments/input digests and
 expected/actual effects, and an optional retained O frame. A frame discrepancy
 also retains the paired G frame for `compare_pixels`. It has no `workload.json`
 or `observations.json` and its projection is `not_requested`; it is candidate
-shadow evidence, not original qualification evidence. The inner observer keeps
-O's ordinary submission observation while excluding shadow-context GL calls
-from O's stream.
+shadow evidence, not original qualification evidence. The inner observer keeps bounded O submission
+summaries while excluding shadow-context GL calls from O's stream; shadow
+mode never performs workload projection or acquisition operation limits.
 
 `tools.capture.verify` checks acquisition scope, identities, resource
 provenance and image association. It uses the native GL host's no-context

@@ -61,21 +61,3 @@ Indirect call instructions in the body: 3. An indirect site is not a resolved ca
   `9c50df56...`). Count is `8922`; headers `da220000ae000000` (O/G) and
   `da220000ad000000` (M). Comparisons `.build/r9-create-ib-og`,
   `.build/r9-create-ib-om`, and `.build/r9-create-ib-gm` are all `exact`.
-
-## Window 19 current-artifact reviewed index-create refresh (2026-12-29)
-
-- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
-  `77362b8c…`, G unchanged `00235f76…`), caller `0x14bfa60`
-  (`CreateIndexBuffer`) invocation 1 was re-established on current artifacts:
-  O `dsh-trace-av1mm9eo` (reused authentic O), fresh G `dsh-trace-b9fxmxjl`
-  (library `00235f76…`), fresh M `dsh-trace-dq6axxpo` (artifact `77362b8c…`,
-  `ops_executed:3`, `events:64`, `status:"initialized"`, `boundary:null`),
-  selectors `registers:["rdi","rsi","rdx","rcx","rax"]`,
-  `memory:["header@exit=rax:0:8"]`.
-- Reviewed exact comparisons (contract `28499874…`): O/G
-  `e01c4ab4-450b-4600-a590-e5a45c754fc5`, G/M
-  `c34d0ac5-85f9-4019-9bc3-0ae16bc14abc`, O/M
-  `a13d02ac-55db-4804-b190-2e9b7d2b7bb8`, all effect
-  `["index-create-header"]`, findings `[]`, excluded `0x4..0x7`.
-- **Settlement:** investigation `af37a46b-79b1-48a8-9fc9-84cd34f6b368` full
-  reviewed `ogm`; header fields only (padding excluded); no GPU content claim.

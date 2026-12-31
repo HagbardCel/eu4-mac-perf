@@ -77,26 +77,25 @@ shadow/replay loop is cut over under Phase 4.
 | — Engine reconstruction (`renderer/engine/gfx_set_textures.*`) | 59 | 0 | +59 |
 | — Qualification contracts (`validation/function_compare.py`) | 767 | 64 | +703 |
 | — Candidate contract controls (`tests/test_trace.py`) | 822 | 145 | +677 |
-| **Incremental Phase 0 harness** | **5,145** | **184** | **+4,961** |
-| — Live shadow runtime and transition integration (`renderer/live/`) | 3,695 | 51 | +3,644 |
-| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 963 | 112 | +851 |
-| — Qualification controls (`validation/live_host.mm`) | 85 | 0 | +85 |
-| — Harness controls (`tests/test_capture.py`) | 318 | 1 | +317 |
+| **Incremental Phase 0 harness** | **5,986** | **214** | **+5,772** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 4,253 | 80 | +4,173 |
+| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 1,142 | 113 | +1,029 |
+| — Qualification controls (`validation/live_host.mm`) | 113 | 0 | +113 |
+| — Harness controls (`tests/test_capture.py`) | 394 | 1 | +393 |
 | — Shared GL context helper (`renderer/gl/context.h`) | 53 | 0 | +53 |
 | — Shared evidence/launch plumbing (`tools/evidence.py`, `tools/original_process.py`) | 19 | 9 | +10 |
 | — Build (`CMakeLists.txt`) | 2 | 1 | +1 |
 | — Native agent routing (`dsh/run.py`) | 10 | 10 | 0 |
-| **Total maintained source census (transferred + incremental)** | **7,178** | **395** | **+6,783** |
-
+| **Total maintained source census (transferred + incremental)** | **8,019** | **425** | **+7,594** |
 The grouped census measures **88,456** maintained LOC at baseline `a2c543d7`
 (the preceding recorded total was 88,458, a pre-existing 2-line difference)
-and **95,239** at this candidate: **+6,783 net maintained LOC** (gross
-+7,178/−395). Of that increase, **1,822 net LOC** is the persistent candidate's
+and **96,050** at this candidate: **+7,594 net maintained LOC** (gross
++8,019/−425). Of that increase, **1,822 net LOC** is the persistent candidate's
 transferred renderer/qualification/test work listed above, reported separately
 so it is not presented as new harness design. The incremental Phase 0 harness
-is **+4,961 net harness LOC** (+5,145/−184). The plan estimate was 1,150–2,200
+is **+5,772 net harness LOC** (+5,986/−214). The plan estimate was 1,150–2,200
 net harness LOC; the measured incremental harness exceeds the estimate maximum
-by 2,761. No budget capacity is claimed by this section until that approval is
+by 3,572. No budget capacity is claimed by this section until that approval is
 recorded. **Operator approval for the incremental harness increase is required
 before merge.** The split above was calculated from the baseline/candidate/
 working file overlays; net attribution reconciles to the census total, while

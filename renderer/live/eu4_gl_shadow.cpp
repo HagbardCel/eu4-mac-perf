@@ -82,6 +82,9 @@ enum ShadowSite : int {
     SITE_SHUTDOWN,
     SITE_ADD_VERTEX_SHADER,
     SITE_ADD_PIXEL_SHADER,
+    SITE_MISSING_DESTROY_INDEX_BUFFER,
+    SITE_MISSING_GENERATE_MIPMAPS,
+    SITE_MISSING_SET_SCISSOR,
     SITE_COUNT
 };
 
@@ -94,6 +97,7 @@ struct MappedObject {
     void *object = nullptr;
     void *shadow = nullptr;
     ObjectKind kind = ObjectKind::State;
+    void *shader_attributes = nullptr;
     std::vector<uint8_t> auxiliary;
     std::vector<uint8_t> last_o;
 };
@@ -109,9 +113,13 @@ struct Call {
     uint64_t nested_invocation = 0;
     uint64_t nested_parent = 0;
     std::vector<uint8_t> snapshot[4];
+    bool input_null[4] = {};
     void *shadow_objects[8] = {};
     std::vector<void *> object_array[2];
     void *original_master = nullptr;
+    uint64_t return_value = 0;
+    bool has_return = false;
+    std::vector<uint8_t> original_master_before;
     uint32_t missing_fields = 0;
     uint32_t required_fields = 0;
 };
@@ -136,7 +144,7 @@ struct ObserverApi {
                   uint64_t invocation, uint64_t parent, uint64_t thread,
                   uint64_t caller, const char *reason, const char *detail) = nullptr;
     int (*presented)(const void *g_pixels, size_t g_size, uint32_t width,
-                     uint32_t height, const char *digest) = nullptr;
+                     uint32_t height, const char *digest, uint64_t invocation) = nullptr;
     void (*context)(void *context) = nullptr;
     int (*drawable)(Eu4GlShadowDrawable *drawable) = nullptr;
 };
@@ -219,7 +227,9 @@ uint32_t g_shadow_color_bits = 32;
 uint32_t g_shadow_depth_bits = 0;
 uint32_t g_shadow_stencil_bits = 0;
 int32_t g_shadow_internal_format = GL_RGBA8;
+int32_t g_shadow_color_format = GL_RGBA8;
 int32_t g_shadow_srgb = 0;
+int32_t g_shadow_framebuffer_srgb = 0;
 CGLContextObj g_original_context = nullptr;
 uint32_t g_shadow_width = 0;
 uint32_t g_shadow_height = 0;
@@ -244,9 +254,8 @@ constexpr std::size_t kBlendExtent = 0x48;
 constexpr std::size_t kDepthExtent = 0x4c;
 
 
-void observer_call_issue(const char *kind, int site, const char *reason) {
-    if (g_stopped || g_observer.issue == nullptr) return;
-    g_stopped = true;
+void observer_emit_issue(const char *kind, int site, const char *reason) {
+    if (g_observer.issue == nullptr) return;
     const bool valid = site >= 0 && site < static_cast<int>(g_sites.size());
     const char *selector = valid ? g_sites[site].selector : "shadow";
     const uint32_t entry_rva = valid ? g_sites[site].entry_rva : 0;
@@ -275,6 +284,11 @@ void observer_call_issue(const char *kind, int site, const char *reason) {
             detail += piece;
             first = false;
         }
+        if (call->has_return) {
+            std::snprintf(piece, sizeof piece, ";return=0x%llx",
+                          (unsigned long long)call->return_value);
+            detail += piece;
+        }
         if (call->nested_invocation != 0) {
             std::snprintf(piece, sizeof piece, ";nested_invocation=%llu;nested_parent=%llu",
                           (unsigned long long)call->nested_invocation,
@@ -298,7 +312,39 @@ void observer_call_issue(const char *kind, int site, const char *reason) {
 
 void stop_shadow(const char *kind, int site, const char *reason) {
     if (g_stopped) return;
-    observer_call_issue(kind, site, reason);
+    g_stopped = true;
+    observer_emit_issue(kind, site, reason);
+}
+
+void stop_restoration_failure(int site, const char *reason) {
+    g_stopped = true;
+    observer_emit_issue("restoration_failure", site, reason);
+}
+
+bool enter_context(CGLContextObj target, int site, CGLContextObj *previous) {
+    if (previous == nullptr) return false;
+    *previous = CGLGetCurrentContext();
+    if (*previous == nullptr) {
+        stop_restoration_failure(site, "original context unavailable");
+        return false;
+    }
+    if (target == nullptr) {
+        stop_restoration_failure(site, "target context unavailable");
+        return false;
+    }
+    if (*previous != target && CGLSetCurrentContext(target) != kCGLNoError) {
+        stop_restoration_failure(site, "context activation failed");
+        return false;
+    }
+    return true;
+}
+
+bool leave_context(CGLContextObj previous, int site) {
+    if (CGLSetCurrentContext(previous) != kCGLNoError) {
+        stop_restoration_failure(site, "context restoration failed");
+        return false;
+    }
+    return true;
 }
 
 uint64_t caller_rva(const void *address) {
@@ -325,6 +371,10 @@ MappedObject *replace_mapping(void *object, ObjectKind kind, void *shadow,
             if (entry.shadow != nullptr && entry.shadow != shadow &&
                 owned_shadow_object(entry.kind))
                 ::operator delete(entry.shadow);
+            if (entry.kind == ObjectKind::Shader && entry.shader_attributes != nullptr) {
+                ::operator delete(entry.shader_attributes);
+                entry.shader_attributes = nullptr;
+            }
             entry.kind = kind;
             entry.shadow = shadow;
             entry.auxiliary = std::move(auxiliary);
@@ -399,6 +449,7 @@ void sync_object_external(MappedObject &mapping, const void *o_object,
 
 uint32_t load_u32(const void *base, std::size_t offset);
 void *load_pointer(const void *base, std::size_t offset);
+void *shadow_allocate(std::size_t size);
 
 bool sync_shader_inputs(MappedObject &mapping, const void *o_shader) {
     if (o_shader == nullptr || !eu4_live_range_readable(o_shader, kShaderExtent) ||
@@ -415,29 +466,54 @@ bool sync_shader_inputs(MappedObject &mapping, const void *o_shader) {
     const uint32_t old_count = mapping.last_o.size() == kShaderExtent
         ? load_u32(mapping.last_o.data(), 0x18) : 0xffffffffu;
     if (records != old_records || count != old_count ||
-        (count != 0 && mapping.auxiliary.empty())) {
+        (count != 0 && mapping.shader_attributes == nullptr)) {
         if (count != 0) {
             const std::uint64_t bytes = static_cast<std::uint64_t>(count) *
                                         kGfxShaderAttributeStride;
             if (bytes > SIZE_MAX || records == nullptr ||
                 !eu4_live_range_readable(records, static_cast<std::size_t>(bytes)))
                 return false;
-            mapping.auxiliary.assign(static_cast<const uint8_t *>(records),
-                                     static_cast<const uint8_t *>(records) +
-                                         static_cast<std::size_t>(bytes));
-            void *pointer = mapping.auxiliary.data();
-            std::memcpy(g + 0x10, &pointer, sizeof pointer);
+            auto *attributes = static_cast<uint8_t *>(shadow_allocate(
+                static_cast<std::size_t>(bytes)));
+            if (attributes == nullptr) return false;
+            std::memcpy(attributes, records, static_cast<std::size_t>(bytes));
+            if (mapping.shader_attributes != nullptr)
+                ::operator delete(mapping.shader_attributes);
+            mapping.shader_attributes = attributes;
+            std::memcpy(g + 0x10, &attributes, sizeof attributes);
         } else {
-            mapping.auxiliary.clear();
+            if (mapping.shader_attributes != nullptr)
+                ::operator delete(mapping.shader_attributes);
+            mapping.shader_attributes = nullptr;
             void *pointer = nullptr;
             std::memcpy(g + 0x10, &pointer, sizeof pointer);
         }
         std::memcpy(g + 0x18, &count, sizeof count);
     } else if (count != 0) {
-        void *pointer = mapping.auxiliary.data();
+        void *pointer = mapping.shader_attributes;
         std::memcpy(g + 0x10, &pointer, sizeof pointer);
     }
     return true;
+}
+
+void record_first_difference(const char *effect, const void *o_data,
+                             const void *g_data, std::size_t size) {
+    const auto *o = static_cast<const uint8_t *>(o_data);
+    const auto *g = static_cast<const uint8_t *>(g_data);
+    char expected[160] = {}, actual[160] = {};
+    for (std::size_t i = 0; i < size; ++i) {
+        if (o[i] != g[i]) {
+            std::snprintf(expected, sizeof expected,
+                          "%s first differs at byte %zu: original 0x%02x", effect, i, o[i]);
+            std::snprintf(actual, sizeof actual, "candidate 0x%02x", g[i]);
+            g_issue_expected = expected;
+            g_issue_actual = actual;
+            return;
+        }
+    }
+    std::snprintf(expected, sizeof expected, "%s differs in extent (%zu bytes)", effect, size);
+    g_issue_expected = expected;
+    g_issue_actual = "candidate extent differs";
 }
 
 void commit_object_o(MappedObject &mapping, const void *o_object, std::size_t size) {
@@ -468,18 +544,11 @@ bool translate_pointer(const void *o_pointer, ObjectKind kind, void **out,
     return false;
 }
 
-void *lazy_state_object(void *o_object, std::size_t size) {
+void *mapped_state_object(void *o_object) {
     if (o_object == nullptr) return nullptr;
     MappedObject *mapping = find_mapping(o_object);
-    if (mapping != nullptr && mapping->kind == ObjectKind::State) return mapping->shadow;
-    if (!eu4_live_range_readable(o_object, size)) return nullptr;
-    auto *copy = static_cast<uint8_t *>(shadow_allocate(size));
-    if (copy == nullptr) return nullptr;
-    std::memcpy(copy, o_object, size);
-    MappedObject *state_mapping = replace_mapping(o_object, ObjectKind::State, copy);
-    state_mapping->last_o.assign(static_cast<const uint8_t *>(o_object),
-                                 static_cast<const uint8_t *>(o_object) + size);
-    return copy;
+    return mapping != nullptr && mapping->kind == ObjectKind::State
+        ? mapping->shadow : nullptr;
 }
 
 bool refresh_constant_buffer(std::size_t slot, void *o_buffer, uint32_t *missing_fields,
@@ -552,7 +621,7 @@ bool g_last_o_master_valid = false;
 
 bool master_pointer_offset(std::size_t offset) {
     static constexpr std::size_t fixed[] = {
-        kGfxDrawShaderOffset, kGfxDrawTargetOffset, 0x80, 0x88, 0x90,
+        0, kGfxDrawShaderOffset, kGfxDrawTargetOffset, 0x80, 0x88, 0x90,
         kGfxMasterFallbackTextureOffset};
     for (std::size_t field : fixed)
         if (offset >= field && offset < field + sizeof(void *)) return true;
@@ -579,7 +648,7 @@ void translate_master_pointer(std::size_t offset, ObjectKind kind, uint32_t bit,
             static constexpr std::size_t sizes[] = {kBlendExtent, kDepthExtent, kRasterExtent};
             for (std::size_t i = 0; i < 3; ++i)
                 if (offset == offsets[i]) {
-                    g_pointer = lazy_state_object(o_pointer, sizes[i]);
+                    g_pointer = mapped_state_object(o_pointer);
                     break;
                 }
         } else {
@@ -597,16 +666,14 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
     if (o_master == nullptr || !eu4_live_range_readable(o_master, kMasterExtent)) {
         return false;
     }
-    bool force_translate = false;
     if (g_master.empty()) {
-        force_translate = true;
         g_master.resize(kMasterExtent);
         std::memcpy(g_master.data(), o_master, kMasterExtent);
         g_last_o_master.assign(static_cast<const uint8_t *>(o_master),
                                static_cast<const uint8_t *>(o_master) + kMasterExtent);
         g_last_o_master_valid = true;
     } else if (!g_last_o_master_valid || g_last_o_master.size() != kMasterExtent) {
-        force_translate = true;
+        std::memcpy(g_master.data(), o_master, kMasterExtent);
         g_last_o_master.assign(static_cast<const uint8_t *>(o_master),
                                static_cast<const uint8_t *>(o_master) + kMasterExtent);
         g_last_o_master_valid = true;
@@ -618,22 +685,10 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
                 g_bytes[i] = o_bytes[i];
     }
     auto *master = static_cast<uint8_t *>(g_master.data());
+    void *self = g_master.data();
+    std::memcpy(master, &self, sizeof self);
     uint32_t missing = 0;
     const auto *o_bytes = static_cast<const uint8_t *>(o_master);
-    auto pointer_changed = [&](std::size_t offset) {
-        void *now = nullptr, *before = nullptr;
-        std::memcpy(&now, o_bytes + offset, sizeof now);
-        std::memcpy(&before, g_last_o_master.data() + offset, sizeof before);
-        return now != before;
-    };
-    const size_t state_offsets[] = {0x80, 0x88, 0x90};
-    const size_t state_sizes[] = {kBlendExtent, kDepthExtent, kRasterExtent};
-    (void)state_sizes;
-    for (std::size_t i = 0; i < 3; ++i) {
-        void *o_state = nullptr;
-        std::memcpy(&o_state, o_bytes + state_offsets[i], sizeof o_state);
-        if (o_state != nullptr) lazy_state_object(o_state, state_sizes[i]);
-    }
     const struct { std::size_t offset; ObjectKind kind; uint32_t bit; } fields[] = {
         {kGfxDrawShaderOffset, ObjectKind::Shader, 1u << 0},
         {kGfxDrawTargetOffset, ObjectKind::Target, 1u << 1},
@@ -642,12 +697,8 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
         {0x90, ObjectKind::State, 1u << 4},
         {kGfxMasterFallbackTextureOffset, ObjectKind::Texture, 1u << 5},
     };
-    for (const auto &field : fields) {
-        void *g_pointer = nullptr;
-        std::memcpy(&g_pointer, master + field.offset, sizeof g_pointer);
-        if (force_translate || pointer_changed(field.offset) || g_pointer == nullptr)
-            translate_master_pointer(field.offset, field.kind, field.bit, o_master, &missing);
-    }
+    for (const auto &field : fields)
+        translate_master_pointer(field.offset, field.kind, field.bit, o_master, &missing);
     for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
         const std::size_t offset = kBufferBase + slot * kSlotStride;
         void *o_pointer = nullptr;
@@ -657,16 +708,31 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
             std::memcpy(master + offset, &null, sizeof null);
         }
     }
+    // A shared constant buffer can move inside its mapping's vector; rebind
+    // every translated slot from the current mapping generation.
+    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
+        const std::size_t offset = kBufferBase + slot * kSlotStride;
+        void *o_pointer = nullptr;
+        std::memcpy(&o_pointer, o_bytes + offset, sizeof o_pointer);
+        void *g_pointer = nullptr;
+        if (o_pointer != nullptr) {
+            MappedObject *mapping = find_mapping(o_pointer);
+            if (mapping != nullptr && mapping->kind == ObjectKind::ConstantBuffer)
+                g_pointer = mapping->shadow;
+            else
+                missing |= 1u << (6u + slot);
+        }
+        std::memcpy(master + offset, &g_pointer, sizeof g_pointer);
+    }
     for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot) {
         const std::size_t offset = kGfxDrawVertexBuffer0Offset + slot * 8u;
-        void *g_pointer = nullptr;
-        std::memcpy(&g_pointer, master + offset, sizeof g_pointer);
-        if (force_translate || pointer_changed(offset) || g_pointer == nullptr)
-            translate_master_pointer(offset, ObjectKind::VertexBuffer, 1u << (12u + slot),
-                                     o_master, &missing);
+        translate_master_pointer(offset, ObjectKind::VertexBuffer, 1u << (12u + slot),
+                                 o_master, &missing);
     }
+    std::memcpy(master, &self, sizeof self);
     g_last_o_master.assign(o_bytes, o_bytes + kMasterExtent);
     call.original_master = o_master;
+    call.original_master_before.assign(o_bytes, o_bytes + kMasterExtent);
     call.missing_fields = missing;
     if (missing_fields != nullptr) *missing_fields |= missing;
     if (required_bits != nullptr && (missing & *required_bits) != 0) return false;
@@ -675,6 +741,10 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
 
 void reset_master_ptr() {
     g_shadow_master = g_master.empty() ? nullptr : g_master.data();
+    if (!g_master.empty()) {
+        void *self = g_master.data();
+        std::memcpy(g_master.data(), &self, sizeof self);
+    }
 }
 
 bool ensure_context() {
@@ -719,8 +789,12 @@ bool ensure_default_drawable(const Eu4GlShadowDrawable &drawable) {
         g_shadow_depth_bits == static_cast<uint32_t>(drawable.depth_bits) &&
         g_shadow_stencil_bits == static_cast<uint32_t>(drawable.stencil_bits) &&
         g_shadow_internal_format == drawable.internal_format &&
-        g_shadow_srgb == drawable.srgb)
+        g_shadow_srgb == drawable.srgb &&
+        g_shadow_framebuffer_srgb == drawable.framebuffer_srgb) {
+        if (drawable.framebuffer_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+        else glDisable(GL_FRAMEBUFFER_SRGB);
         return true;
+    }
     const bool first_creation = !g_shadow_default_ready;
     GLint previous_draw = 0, previous_read = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
@@ -730,11 +804,15 @@ bool ensure_default_drawable(const Eu4GlShadowDrawable &drawable) {
     if (g_shadow_color != 0) { glDeleteRenderbuffers(1, &g_shadow_color); g_shadow_color = 0; }
     if (g_shadow_depth_rb != 0) { glDeleteRenderbuffers(1, &g_shadow_depth_rb); g_shadow_depth_rb = 0; }
     if (g_shadow_stencil_rb != 0) { glDeleteRenderbuffers(1, &g_shadow_stencil_rb); g_shadow_stencil_rb = 0; }
-    const GLenum color_format = drawable.internal_format != 0
+    GLenum color_format = drawable.internal_format != 0
         ? static_cast<GLenum>(drawable.internal_format)
         : (drawable.color_bits[0] >= 8 ? GL_RGBA8 : GL_RGB8);
+    if (drawable.color_encoding == GL_SRGB &&
+        drawable.color_bits[0] >= 8 && drawable.color_bits[1] >= 8 &&
+        drawable.color_bits[2] >= 8)
+        color_format = drawable.color_bits[3] >= 8 ? GL_SRGB8_ALPHA8 : GL_SRGB8;
     if (color_format != GL_RGBA8 && color_format != GL_RGB8 &&
-        color_format != GL_SRGB8_ALPHA8) {
+        color_format != GL_SRGB8_ALPHA8 && color_format != GL_SRGB8) {
         g_shadow_default_ready = false;
         return false;
     }
@@ -809,7 +887,11 @@ bool ensure_default_drawable(const Eu4GlShadowDrawable &drawable) {
     g_shadow_depth_bits = depth_bits;
     g_shadow_stencil_bits = stencil_bits;
     g_shadow_internal_format = drawable.internal_format;
+    g_shadow_color_format = static_cast<int32_t>(color_format);
     g_shadow_srgb = drawable.srgb;
+    g_shadow_framebuffer_srgb = drawable.framebuffer_srgb;
+    if (drawable.framebuffer_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+    else glDisable(GL_FRAMEBUFFER_SRGB);
     g_shadow_default_ready = true;
     return true;
 }
@@ -818,16 +900,31 @@ bool refresh_shadow_drawable() {
     Eu4GlShadowDrawable drawable = {};
     if (!query_drawable(&drawable)) return false;
     if (!ensure_context()) return false;
-    CGLContextObj saved = CGLGetCurrentContext();
-    if (saved == nullptr) return false;
-    if (CGLSetCurrentContext(g_shadow_context) != kCGLNoError) return false;
+    CGLContextObj previous = nullptr;
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    if (!enter_context(g_shadow_context, site, &previous)) return false;
     const bool ok = ensure_default_drawable(drawable);
-    if (CGLSetCurrentContext(saved) != kCGLNoError) std::_Exit(3);
-    return ok;
+    const bool restored = leave_context(previous, site);
+    return ok && restored;
 }
 
-bool require_shadow_drawable(Call &call) {
-    if (g_shadow_default_ready) return true;
+bool drawable_extent_changed() {
+    CGLContextObj current = CGLGetCurrentContext();
+    if (current == nullptr) return true;
+    GLint extent[2] = {0, 0};
+    if (CGLGetParameter(current, kCGLCPSurfaceBackingSize, extent) == kCGLNoError &&
+        extent[0] > 0 && extent[1] > 0)
+        return static_cast<uint32_t>(extent[0]) != g_shadow_width ||
+               static_cast<uint32_t>(extent[1]) != g_shadow_height;
+    GLint viewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    return viewport[2] > 0 && viewport[3] > 0 &&
+           (static_cast<uint32_t>(viewport[2]) != g_shadow_width ||
+            static_cast<uint32_t>(viewport[3]) != g_shadow_height);
+}
+
+bool require_shadow_drawable(Call &call, bool force = false) {
+    if (g_shadow_default_ready && !force && !drawable_extent_changed()) return true;
     if (!refresh_shadow_drawable()) {
         stop_shadow("unsupported_observation", call.site,
                     "original drawable configuration could not be shadowed");
@@ -837,29 +934,24 @@ bool require_shadow_drawable(Call &call) {
 }
 
 bool begin_shadow_scope(CGLContextObj *saved) {
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    if (saved == nullptr) return false;
     *saved = CGLGetCurrentContext();
     if (*saved == nullptr) {
-        stop_shadow("missing_harness_input", -1, "original context unavailable");
+        stop_shadow("missing_harness_input", site, "original context unavailable");
         return false;
     }
     g_original_context = *saved;
     if (!ensure_context()) {
-        stop_shadow("candidate_refusal", -1, "shadow context creation failed");
+        stop_shadow("candidate_refusal", site, "shadow context creation failed");
         return false;
     }
-    if (CGLSetCurrentContext(g_shadow_context) != kCGLNoError) {
-        stop_shadow("restoration_failure", -1, "shadow context activation failed");
-        return false;
-    }
-    return true;
+    return enter_context(g_shadow_context, site, saved);
 }
 
 bool end_shadow_scope(CGLContextObj saved) {
-    if (CGLSetCurrentContext(saved) != kCGLNoError) {
-        stop_shadow("restoration_failure", -1, "original context restoration failed");
-        std::_Exit(3);
-    }
-    return true;
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    return leave_context(saved, site);
 }
 
 void begin_call(Call &call, int site, uint64_t caller, bool nested) {
@@ -909,9 +1001,24 @@ bool run_reconstructed(Call &call, const char *kind, Body body) {
     g_shadow_phase = 2;
     const uint32_t previous_default = eu4_gl_live_shadow_default_fbo;
     eu4_gl_live_shadow_default_fbo = g_shadow_fbo;
+    std::vector<uint8_t> original_master_before;
+    if (call.original_master != nullptr &&
+        eu4_live_range_readable(call.original_master, kMasterExtent))
+        original_master_before.assign(static_cast<const uint8_t *>(call.original_master),
+                                      static_cast<const uint8_t *>(call.original_master) +
+                                          kMasterExtent);
     try {
         body(call);
-        ok = true;
+        if (original_master_before.size() == kMasterExtent &&
+            !eu4_live_range_readable(call.original_master, kMasterExtent))
+            stop_shadow("cpu_divergence", call.site,
+                        "reconstructed execution invalidated the original master");
+        else if (original_master_before.size() == kMasterExtent &&
+                 std::memcmp(original_master_before.data(), call.original_master,
+                             kMasterExtent) != 0)
+            stop_shadow("cpu_divergence", call.site,
+                        "reconstructed execution modified the original master");
+        ok = !g_stopped;
     } catch (const Eu4GlLiveFailure &) {
         stop_shadow(kind, call.site, eu4_gl_live_shadow_reason[0]
                     ? eu4_gl_live_shadow_reason : "reconstructed entry refused");
@@ -921,7 +1028,7 @@ bool run_reconstructed(Call &call, const char *kind, Body body) {
     eu4_gl_live_shadow_default_fbo = previous_default;
     eu4_gl_live_shadow_trap = false;
     g_shadow_phase = 0;
-    end_shadow_scope(saved);
+    if (!end_shadow_scope(saved)) ok = false;
     dispatch_record(call.site, ok);
     return ok;
 }
@@ -933,9 +1040,21 @@ bool run_reconstructed_cpu(Call &call, Body body) {
     eu4_gl_live_shadow_trap = true;
     eu4_gl_live_shadow_reason[0] = '\0';
     g_shadow_phase = 2;
+    std::vector<uint8_t> original_master_before;
+    if (call.original_master != nullptr &&
+        eu4_live_range_readable(call.original_master, kMasterExtent))
+        original_master_before.assign(static_cast<const uint8_t *>(call.original_master),
+                                      static_cast<const uint8_t *>(call.original_master) +
+                                          kMasterExtent);
     try {
         body(call);
-        ok = true;
+        if (original_master_before.size() == kMasterExtent &&
+            (!eu4_live_range_readable(call.original_master, kMasterExtent) ||
+             std::memcmp(original_master_before.data(), call.original_master,
+                         kMasterExtent) != 0))
+            stop_shadow("cpu_divergence", call.site,
+                        "reconstructed execution modified the original master");
+        ok = !g_stopped;
     } catch (const Eu4GlLiveFailure &) {
         stop_shadow("candidate_refusal", call.site, eu4_gl_live_shadow_reason[0]
                     ? eu4_gl_live_shadow_reason : "reconstructed entry refused");
@@ -964,12 +1083,24 @@ bool compare_master(const uint8_t *o_master, const char *kind_reason) {
     if (g_master.empty() || o_master == nullptr) return true;
     auto *o_bytes = static_cast<const uint8_t *>(o_master);
     auto *g_bytes = g_master.data();
+    std::size_t offset = 0;
+    {
+        void *o_self = nullptr, *g_self = nullptr;
+        std::memcpy(&o_self, o_bytes, sizeof o_self);
+        std::memcpy(&g_self, g_bytes, sizeof g_self);
+        if (o_self != o_master || g_self != g_master.data()) {
+            record_issue_effect("master self-pointer", "original master identity",
+                                "candidate master identity");
+            stop_shadow("cpu_divergence", g_active_call ? g_active_call->site : -1,
+                        kind_reason ? kind_reason : "master self-pointer differs");
+            return false;
+        }
+    }
     const std::size_t fields[] = {
         kGfxDrawShaderOffset, kGfxDrawTargetOffset, 0x80, 0x88, 0x90,
         kGfxMasterFallbackTextureOffset};
     const ObjectKind kinds[] = {ObjectKind::Shader, ObjectKind::Target, ObjectKind::State,
                                 ObjectKind::State, ObjectKind::State, ObjectKind::Texture};
-    std::size_t offset = 0;
     for (std::size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
         const std::size_t field = fields[i];
         if (!compare_pointer_field(o_bytes, g_bytes, field, kinds[i])) {
@@ -995,7 +1126,7 @@ bool compare_master(const uint8_t *o_master, const char *kind_reason) {
             { offset = field; goto mismatch; }
     }
     for (std::size_t i = 0; i < kMasterExtent; ++i) {
-        bool pointer_field = false;
+        bool pointer_field = i < sizeof(void *);
         for (std::size_t field : fields)
             if (i >= field && i < field + sizeof(void *)) pointer_field = true;
         for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
@@ -1057,54 +1188,87 @@ void snapshot_bytes(Call &call, int index, const void *data, std::size_t size) {
 }
 
 
-void finish_state_create(Call &call, void *o_result, bool blend, const void *description,
-                         std::size_t descriptor_size) {
-    if (o_result == nullptr && description == nullptr) {
-        // Both implementations return null for a null descriptor; G still runs
-        // to preserve its refusal semantics and dispatch accounting.
+void finish_state_create(Call &call, void *o_result, bool blend,
+                         const void *description, std::size_t descriptor_size) {
+    if (description != nullptr && !eu4_live_range_readable(description, descriptor_size)) {
+        stop_shadow("missing_harness_input", call.site, "state descriptor is unreadable");
+        return;
+    }
+    if (description != nullptr && !call.input_null[0] &&
+        (!eu4_live_range_readable(description, descriptor_size) ||
+         std::memcmp(call.snapshot[0].data(), description, descriptor_size) != 0)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "original modified the state descriptor");
+        return;
+    }
+    if (description == nullptr && !call.input_null[0]) {
+        stop_shadow("missing_harness_input", call.site, "state descriptor is unreadable");
+        return;
+    }
+    const std::size_t extent = blend ? kBlendExtent : kDepthExtent;
+    if (o_result != nullptr && description != nullptr) {
+        const auto o_start = reinterpret_cast<uintptr_t>(o_result);
+        const auto d_start = reinterpret_cast<uintptr_t>(description);
+        if (o_start < d_start + descriptor_size && d_start < o_start + extent) {
+            stop_shadow("unsupported_observation", call.site,
+                        "original state object aliases its descriptor");
+            return;
+        }
     }
     void *g_result = nullptr;
-    bool ok = run_reconstructed_cpu(call, [&](Call &) {
-        void *desc = call.snapshot[0].empty() ? nullptr : call.snapshot[0].data();
+    run_reconstructed_cpu(call, [&](Call &) {
+        void *desc = call.input_null[0] ? nullptr : call.snapshot[0].data();
         if (blend)
             g_result = eu4_gl_live_create_blend_state(nullptr, desc);
         else
             g_result = eu4_gl_live_create_depth_stencil_state(nullptr, desc);
     });
-    (void)descriptor_size;
-    if (!ok) return;
+    if (g_stopped) return;
     if ((o_result == nullptr) != (g_result == nullptr)) {
+        record_issue_effect("return", o_result == nullptr ? "null" : "object",
+                            g_result == nullptr ? "null" : "object");
         stop_shadow("cpu_divergence", call.site, "state creation returned a different result");
         return;
     }
     if (o_result == nullptr) return;
+    if (description != nullptr && !call.input_null[0] &&
+        std::memcmp(call.snapshot[0].data(), description, descriptor_size) != 0) {
+        stop_shadow("cpu_divergence", call.site,
+                    "reconstructed state creation modified the descriptor");
+        return;
+    }
+    if (g_result != nullptr && description != nullptr) {
+        const auto g_start = reinterpret_cast<uintptr_t>(g_result);
+        const auto d_start = reinterpret_cast<uintptr_t>(call.snapshot[0].data());
+        if (g_start < d_start + descriptor_size && d_start < g_start + extent) {
+            stop_shadow("cpu_divergence", call.site,
+                        "reconstructed state object aliases its copied descriptor");
+            return;
+        }
+    }
     const auto *o_header = static_cast<const uint8_t *>(o_result);
     const auto *g_header = static_cast<const uint8_t *>(g_result);
-    if (!eu4_live_range_readable(o_result, blend ? kBlendExtent : kDepthExtent)) {
-        stop_shadow("cpu_divergence", call.site, "state creation result is unreadable");
+    if (!eu4_live_range_readable(o_result, extent)) {
+        stop_shadow("unsupported_observation", call.site, "state result is unreadable");
         return;
     }
-    bool same = true;
-    if (blend) {
-        const std::size_t offsets[] = {0, 1, 2, 4, 8, 0xc, 0x10, 0x14, 0x18, 0x1c,
-                                       0x20, 0x21, 0x22, 0x23};
-        for (std::size_t offset : offsets) same = same && o_header[offset] == g_header[offset];
-        for (std::size_t offset = 0x24; offset < kBlendExtent; ++offset)
-            same = same && o_header[offset] == g_header[offset];
-    } else {
-        const std::size_t offsets[] = {0, 1, 4, 8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20};
-        for (std::size_t offset : offsets) same = same && o_header[offset] == g_header[offset];
-        for (std::size_t offset = 0x24; offset < kDepthExtent; ++offset)
-            same = same && o_header[offset] == g_header[offset];
-    }
-    if (!same) {
-        record_issue_effect("state header", "original state header",
-                            "candidate state header");
-        stop_shadow("cpu_divergence", call.site, "state header differs from the original");
-        return;
+    auto skip = [&](std::size_t offset) {
+        if (blend) return offset == 0x03;
+        return offset == 0x02 || offset == 0x03 || offset == 0x09 ||
+               offset == 0x0a || offset == 0x0b;
+    };
+    for (std::size_t offset = 0; offset < extent; ++offset) {
+        if (skip(offset)) continue;
+        if (o_header[offset] != g_header[offset]) {
+            record_issue_effect_bytes("state header", o_header + offset,
+                                      g_header + offset, 1);
+            stop_shadow("cpu_divergence", call.site,
+                        "state header differs from the original");
+            return;
+        }
     }
     MappedObject *mapping = add_mapping(o_result, ObjectKind::State, g_result);
-    mapping->last_o.assign(o_header, o_header + (blend ? kBlendExtent : kDepthExtent));
+    mapping->last_o.assign(o_header, o_header + extent);
 }
 
 template <typename T>
@@ -1113,6 +1277,16 @@ uint64_t argument_word(T value) {
         return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(value));
     else
         return static_cast<uint64_t>(value);
+}
+
+template <typename T>
+uint64_t result_word(T value) {
+    if constexpr (std::is_pointer_v<T>)
+        return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(value));
+    else if constexpr (std::is_integral_v<T> || std::is_enum_v<T>)
+        return static_cast<uint64_t>(value);
+    else
+        return 0;
 }
 
 template <typename Prepare, typename Finish, typename R, typename... Args>
@@ -1125,8 +1299,18 @@ R call_site(int site, uint64_t caller, Prepare prepare, Finish finish,
     }
     if (g_shadow_call_depth != 0 || g_shadow_phase != 0) {
         Call call;
+        const uint64_t previous_parent = g_shadow_parent;
         begin_call(call, site, caller, true);
-        return original(args...);
+        g_shadow_parent = call.invocation;
+        if constexpr (std::is_void_v<R>) {
+            original(args...);
+            g_shadow_parent = previous_parent;
+            return;
+        } else {
+            R result = original(args...);
+            g_shadow_parent = previous_parent;
+            return result;
+        }
     }
     uint64_t owner = 0;
     pthread_threadid_np(nullptr, &owner);
@@ -1146,8 +1330,7 @@ R call_site(int site, uint64_t caller, Prepare prepare, Finish finish,
     {
         const uint64_t words[] = {argument_word(args)...};
         for (std::size_t i = 0; i < 6; ++i)
-            call.args[i] = i < sizeof words / sizeof words[0]
-                ? words[i] : 0;
+            call.args[i] = i < sizeof words / sizeof words[0] ? words[i] : 0;
     }
     ++g_shadow_call_depth;
     g_shadow_phase = 1;
@@ -1162,6 +1345,8 @@ R call_site(int site, uint64_t caller, Prepare prepare, Finish finish,
         return;
     } else {
         R result = original(args...);
+        call.return_value = result_word(result);
+        call.has_return = true;
         g_shadow_phase = 0;
         --g_shadow_call_depth;
         if (prepared && !g_stopped) finish(call, result);
@@ -1175,8 +1360,7 @@ void finish_master(Call &call) {
     if (call.original_master != nullptr) {
         const auto *o_master = static_cast<const uint8_t *>(call.original_master);
         compare_master(o_master, "engine master differs from the original");
-        if (!g_stopped)
-            g_last_o_master.assign(o_master, o_master + kMasterExtent);
+        if (!g_stopped) g_last_o_master.assign(o_master, o_master + kMasterExtent);
     }
 }
 
@@ -1190,14 +1374,14 @@ bool prepare_state_setter(Call &call, void **handle, const void *state, uint32_t
     void *o_master = *handle;
     if (o_master == nullptr || !eu4_live_range_readable(o_master, kMasterExtent)) return false;
     void *o_state = const_cast<void *>(state);
-    if (o_state == nullptr) {
-        o_state = load_pointer(o_master, field);
-    }
-    void *g_state = lazy_state_object(o_state, size);
+    if (o_state == nullptr) o_state = load_pointer(o_master, field);
+    void *g_state = mapped_state_object(o_state);
     if (o_state != nullptr && g_state == nullptr) {
-        stop_shadow("cpu_divergence", call.site, "state object is unreadable");
+        stop_shadow("missing_implementation", call.site,
+                    "missing producer state-object creation");
         return false;
     }
+    (void)size;
     call.shadow_objects[0] = g_state;
     if (!sync_master(call, o_master)) {
         stop_shadow("cpu_divergence", call.site, "engine master is unreadable");
@@ -1215,21 +1399,33 @@ void finish_state_setter(Call &call, Body body) {
 
 // ---- state creation ------------------------------------------------------
 bool prepare_blend_create(Call &call, const void *description) {
-    snapshot_bytes(call, 0, description, 0x24);
+    call.input_null[0] = description == nullptr;
+    if (description != nullptr && eu4_live_range_readable(description, 0x24))
+        snapshot_bytes(call, 0, description, 0x24);
+    else if (description != nullptr) {
+        stop_shadow("missing_harness_input", call.site, "blend descriptor is unreadable");
+        return false;
+    }
     return true;
 }
 
 bool prepare_depth_create(Call &call, const void *description) {
-    snapshot_bytes(call, 0, description, 0x28);
+    call.input_null[0] = description == nullptr;
+    if (description != nullptr && eu4_live_range_readable(description, 0x28))
+        snapshot_bytes(call, 0, description, 0x28);
+    else if (description != nullptr) {
+        stop_shadow("missing_harness_input", call.site, "depth descriptor is unreadable");
+        return false;
+    }
     return true;
 }
 
-void finish_blend_create(Call &call, void *result) {
-    finish_state_create(call, result, true, call.snapshot[0].data(), 0x24);
+void finish_blend_create(Call &call, void *result, const void *description) {
+    finish_state_create(call, result, true, description, 0x24);
 }
 
-void finish_depth_create(Call &call, void *result) {
-    finish_state_create(call, result, false, call.snapshot[0].data(), 0x28);
+void finish_depth_create(Call &call, void *result, const void *description) {
+    finish_state_create(call, result, false, description, 0x28);
 }
 
 // ---- shader --------------------------------------------------------------
@@ -1347,6 +1543,8 @@ bool prepare_destroy_shader(Call &call, void *shader) {
 void finish_destroy_shader(Call &call, void *result, void *shader) {
     (void)result;
     void *shadow = call.shadow_objects[0];
+    MappedObject *mapping = shader != nullptr ? find_mapping(shader) : nullptr;
+    if (mapping != nullptr) mapping->shader_attributes = nullptr;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
         eu4_gl_live_destroy_shader(shadow);
     });
@@ -1416,9 +1614,11 @@ bool texture_readback_supported(const uint8_t *header) {
 
 bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
                         std::vector<uint8_t> &out) {
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) return false;
-    if (context != previous && CGLSetCurrentContext(context) != kCGLNoError) return false;
+    if (context != previous && !enter_context(context, site, &previous))
+        return false;
     const GLenum binding = target == GL_ARRAY_BUFFER
         ? GL_ARRAY_BUFFER_BINDING : GL_ELEMENT_ARRAY_BUFFER_BINDING;
     GLint old = 0;
@@ -1434,7 +1634,7 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
         if (glGetError() != GL_NO_ERROR) ok = false;
     }
     glBindBuffer(target, static_cast<GLuint>(old));
-    if (context != previous) CGLSetCurrentContext(previous);
+    if (context != previous && !leave_context(previous, site)) return false;
     return ok;
 }
 
@@ -1444,15 +1644,18 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     const std::uint64_t bytes64 = static_cast<std::uint64_t>(width) * height * 4u;
     if (bytes64 > SIZE_MAX || width == 0 || height == 0) return false;
     if (!texture_readback_supported(header)) return false;
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) return false;
-    if (context != previous && CGLSetCurrentContext(context) != kCGLNoError) return false;
+    if (context != previous && !enter_context(context, site, &previous)) return false;
     GLint active = 0, old = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
     glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D
-                                          : GL_TEXTURE_BINDING_CUBE_MAP, &old);
-    glBindTexture(target, load_u32(header, 4));
+    const GLenum bind_target = target == GL_TEXTURE_2D ? GL_TEXTURE_2D
+                                                       : GL_TEXTURE_CUBE_MAP;
+    glGetIntegerv(bind_target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D
+                                               : GL_TEXTURE_BINDING_CUBE_MAP, &old);
+    glBindTexture(bind_target, load_u32(header, 4));
     GLint actual_width = 0, actual_height = 0;
     glGetTexLevelParameteriv(target, static_cast<GLint>(level), GL_TEXTURE_WIDTH,
                              &actual_width);
@@ -1466,9 +1669,9 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
         out.resize(static_cast<std::size_t>(bytes64));
         ok = read_bound_texture(target, static_cast<GLint>(level), out.data()) == GL_NO_ERROR;
     }
-    glBindTexture(target, static_cast<GLuint>(old));
+    glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
-    if (context != previous) CGLSetCurrentContext(previous);
+    if (context != previous && !leave_context(previous, site)) return false;
     return ok;
 }
 
@@ -1486,7 +1689,10 @@ bool compare_texture_level(Call &call, const uint8_t *o_header, const uint8_t *g
     }
     if (o_pixels.size() != g_pixels.size() ||
         std::memcmp(o_pixels.data(), g_pixels.data(), o_pixels.size()) != 0) {
-        record_issue_effect(what, "original texture", "candidate texture");
+        if (o_pixels.size() != g_pixels.size())
+            record_issue_effect(what, "texture extent differs", "candidate texture extent");
+        else
+            record_first_difference(what, o_pixels.data(), g_pixels.data(), o_pixels.size());
         stop_shadow("resource_divergence", call.site, what);
         return false;
     }
@@ -1517,19 +1723,37 @@ bool compare_initialized_textures(Call &call, const uint8_t *o_header,
 }
 
 bool compare_buffer_contents(Call &call, GLenum target, const void *o_header,
-                             const void *g_header, std::size_t name_offset) {
+                             const void *g_header, std::size_t name_offset,
+                             bool contents_defined, std::size_t offset,
+                             std::size_t length) {
     std::vector<uint8_t> o_bytes, g_bytes;
     const uint32_t o_name = load_u32(o_header, name_offset);
     const uint32_t g_name = load_u32(g_header, name_offset);
     if (!read_buffer_content(g_original_context, target, o_name, o_bytes) ||
         !read_buffer_content(g_shadow_context, target, g_name, g_bytes)) {
-        stop_shadow("unsupported_observation", call.site,
-                    "buffer readback is unsupported for this observation");
+        if (!g_stopped)
+            stop_shadow("unsupported_observation", call.site,
+                        "buffer readback is unsupported for this observation");
         return false;
     }
-    if (o_bytes.size() != g_bytes.size() ||
-        std::memcmp(o_bytes.data(), g_bytes.data(), o_bytes.size()) != 0) {
-        record_issue_effect("buffer contents", "original buffer", "candidate buffer");
+    if (o_bytes.size() != g_bytes.size()) {
+        char expected[96] = {}, actual[96] = {};
+        std::snprintf(expected, sizeof expected, "buffer extent %zu bytes", o_bytes.size());
+        std::snprintf(actual, sizeof actual, "candidate extent %zu bytes", g_bytes.size());
+        record_issue_effect("buffer extent", expected, actual);
+        stop_shadow("resource_divergence", call.site,
+                    "buffer extent differs from the original");
+        return false;
+    }
+    if (!contents_defined) return true;
+    if (offset > o_bytes.size() || length > o_bytes.size() - offset ||
+        std::memcmp(o_bytes.data() + offset, g_bytes.data() + offset, length) != 0) {
+        if (offset <= o_bytes.size() && length <= o_bytes.size() - offset)
+            record_first_difference("buffer contents", o_bytes.data() + offset,
+                                    g_bytes.data() + offset, length);
+        else
+            record_issue_effect("buffer contents", "defined range unavailable",
+                                "candidate range unavailable");
         stop_shadow("resource_divergence", call.site,
                     "uploaded buffer contents differ from the original");
         return false;
@@ -1964,11 +2188,24 @@ bool prepare_begin_scene(Call &call, void *o_master) {
         stop_shadow("cpu_divergence", call.site, "begin-scene master is unreadable");
         return false;
     }
+    if ((call.missing_fields & (1u << 2)) != 0) {
+        stop_shadow("missing_implementation", call.site,
+                    "missing producer blend-state creation");
+        return false;
+    }
     const void *shader = load_pointer(o_master, kGfxDrawShaderOffset);
     if (shader != nullptr && (call.missing_fields & 1u) != 0) {
         stop_shadow("unsupported_observation", call.site,
                     "missing producer current shader creation");
         return false;
+    }
+    if (shader != nullptr) {
+        MappedObject *mapping = find_mapping(const_cast<void *>(shader));
+        if (mapping == nullptr || !sync_shader_inputs(*mapping, shader)) {
+            stop_shadow("unsupported_observation", call.site,
+                        "current shader inputs are unreadable");
+            return false;
+        }
     }
     reset_master_ptr();
     return true;
@@ -2006,6 +2243,11 @@ bool prepare_draw(Call &call, void **handle) {
         return false;
     }
     if (target == nullptr && !require_shadow_drawable(call)) return false;
+    if ((call.missing_fields & ((1u << 2) | (1u << 3) | (1u << 4))) != 0) {
+        stop_shadow("missing_implementation", call.site,
+                    "missing producer state-object creation");
+        return false;
+    }
     const void *shader = load_pointer(o_master, kGfxDrawShaderOffset);
     if (shader == nullptr) {
         reset_master_ptr();
@@ -2200,9 +2442,16 @@ void finish_update_vertex_buffer(Call &call, const void *buffer, const void *dat
     });
     if (!g_stopped) {
         MappedObject *mapping = find_mapping(const_cast<void *>(buffer));
+        const std::int32_t stride = *reinterpret_cast<const std::int32_t *>(buffer);
+        const std::int32_t fallback = *reinterpret_cast<const std::int32_t *>(
+            static_cast<const uint8_t *>(buffer) + 4);
+        const std::int32_t elements = count_arg < 1 ? fallback : count_arg;
+        const std::size_t bytes = stride > 0 && elements > 0
+            ? static_cast<std::size_t>(stride) * static_cast<std::size_t>(elements) : 0;
         if (mapping != nullptr)
-            compare_buffer_contents(call, GL_ARRAY_BUFFER, buffer,
-                                    mapping->shadow, kGfxVertexBufferIdentityOffset);
+            compare_buffer_contents(call, GL_ARRAY_BUFFER, buffer, mapping->shadow,
+                                    kGfxVertexBufferIdentityOffset, bytes != 0,
+                                    mode == 0 ? 0u : offset, mode == 0 ? bytes : bytes);
         if (!g_stopped && mapping != nullptr)
             commit_object_o(*mapping, buffer, kGfxVertexBufferHeaderSize);
         if (!g_stopped) finish_master(call);
@@ -2221,7 +2470,8 @@ bool prepare_create_index_buffer(Call &call, const void *data, std::uint32_t cou
     return true;
 }
 
-void finish_create_index_buffer(Call &call, void *result, std::uint32_t count) {
+void finish_create_index_buffer(Call &call, void *result, const void *data,
+                                std::uint32_t count) {
     eu4_gl_live_shadow_index_state = &g_index_state;
     void *g_result = nullptr;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
@@ -2249,7 +2499,9 @@ void finish_create_index_buffer(Call &call, void *result, std::uint32_t count) {
         stop_shadow("cpu_divergence", call.site, "index-buffer header differs from the original");
         return;
     }
-    if (!compare_buffer_contents(call, GL_ELEMENT_ARRAY_BUFFER, result, g_result, 4))
+    if (!compare_buffer_contents(call, GL_ELEMENT_ARRAY_BUFFER, result, g_result, 4,
+                                 data != nullptr && count != 0, 0,
+                                 static_cast<std::size_t>(count) * 2u))
         return;
     MappedObject *mapping = add_mapping(result, ObjectKind::IndexBuffer, g_result);
     mapping->last_o.assign(static_cast<const uint8_t *>(result),
@@ -2290,8 +2542,12 @@ void finish_update_index_buffer(Call &call, void *buffer, const void *data,
     if (g_stopped) return;
     MappedObject *mapping = find_mapping(buffer);
     if (mapping == nullptr) return;
-    if (!compare_buffer_contents(call, GL_ELEMENT_ARRAY_BUFFER, buffer,
-                                 mapping->shadow, 4))
+    const std::int32_t fallback = *reinterpret_cast<const std::int32_t *>(buffer);
+    const std::int32_t elements = count_arg < 1 ? fallback : count_arg;
+    if (elements <= 0 ||
+        !compare_buffer_contents(call, GL_ELEMENT_ARRAY_BUFFER, buffer,
+                                 mapping->shadow, 4, true, 0,
+                                 static_cast<std::size_t>(elements) * 2u))
         return;
     commit_object_o(*mapping, buffer, kIndexExtent);
 }
@@ -2368,7 +2624,7 @@ bool prepare_present(Call &call, void *o_master) {
         stop_shadow("cpu_divergence", call.site, "present master is unreadable");
         return false;
     }
-    if (!require_shadow_drawable(call)) return false;
+    if (!require_shadow_drawable(call, true)) return false;
     reset_master_ptr();
     return true;
 }
@@ -2381,9 +2637,13 @@ bool read_shadow_frame(std::vector<uint8_t> &pixels, uint32_t &width, uint32_t &
     if (bytes64 > SIZE_MAX || bytes64 == 0) return false;
     pixels.resize(static_cast<std::size_t>(bytes64));
     GLint previous_read = 0, previous_draw = 0, previous_buffer = 0;
+    GLint previous_renderbuffer = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
     glGetIntegerv(GL_READ_BUFFER, &previous_buffer);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &previous_renderbuffer);
+    const bool previous_scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+    const bool previous_srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
     GLuint temporary_fbo = 0, temporary_color = 0;
     bool ok = false;
     if (g_shadow_samples > 1) {
@@ -2391,11 +2651,8 @@ bool read_shadow_frame(std::vector<uint8_t> &pixels, uint32_t &width, uint32_t &
         glBindFramebuffer(GL_FRAMEBUFFER, temporary_fbo);
         glGenRenderbuffers(1, &temporary_color);
         glBindRenderbuffer(GL_RENDERBUFFER, temporary_color);
-        const GLenum color_format = g_shadow_internal_format != 0 &&
-            (g_shadow_internal_format == GL_RGBA8 ||
-             g_shadow_internal_format == GL_RGB8 ||
-             g_shadow_internal_format == GL_SRGB8_ALPHA8)
-            ? static_cast<GLenum>(g_shadow_internal_format) : GL_RGBA8;
+        const GLenum color_format = g_shadow_color_format != 0
+            ? static_cast<GLenum>(g_shadow_color_format) : GL_RGBA8;
         glRenderbufferStorage(GL_RENDERBUFFER, color_format,
                               static_cast<GLsizei>(width), static_cast<GLsizei>(height));
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
@@ -2403,6 +2660,8 @@ bool read_shadow_frame(std::vector<uint8_t> &pixels, uint32_t &width, uint32_t &
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, g_shadow_fbo);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, temporary_fbo);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_FRAMEBUFFER_SRGB);
             glBlitFramebuffer(0, 0, static_cast<GLint>(width), static_cast<GLint>(height),
                               0, 0, static_cast<GLint>(width), static_cast<GLint>(height),
                               GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -2417,10 +2676,14 @@ bool read_shadow_frame(std::vector<uint8_t> &pixels, uint32_t &width, uint32_t &
         ok = read_bound_color(static_cast<GLsizei>(width),
                               static_cast<GLsizei>(height), pixels.data()) == GL_NO_ERROR;
     }
+    if (previous_scissor) glEnable(GL_SCISSOR_TEST);
+    else glDisable(GL_SCISSOR_TEST);
+    if (previous_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+    else glDisable(GL_FRAMEBUFFER_SRGB);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previous_read));
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previous_draw));
     if (previous_read != 0) glReadBuffer(static_cast<GLenum>(previous_buffer));
-    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previous_renderbuffer));
     if (temporary_fbo != 0) glDeleteFramebuffers(1, &temporary_fbo);
     if (temporary_color != 0) glDeleteRenderbuffers(1, &temporary_color);
     return ok;
@@ -2435,7 +2698,6 @@ void finish_present(Call &call, int result) {
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
         frame_ok = read_shadow_frame(pixels, width, height) &&
                    eu4_sha256_bytes(pixels.data(), pixels.size(), digest);
-        if (!frame_ok) throw Eu4GlLiveFailure{};
     });
     if (g_stopped) return;
     if (!frame_ok) {
@@ -2444,7 +2706,7 @@ void finish_present(Call &call, int result) {
     }
     if (g_observer.presented == nullptr) return;
     const int comparison = g_observer.presented(pixels.data(), pixels.size(), width,
-                                                height, digest);
+                                                height, digest, call.invocation);
     if (comparison == 1)
         stop_shadow("frame_divergence", call.site, "completed G frame differs from O");
     else if (comparison < 0)
@@ -2462,7 +2724,7 @@ extern "C" void *eu4_gl_shadow_create_depth_stencil_state(void *handle, const vo
         original_for(SITE_DEPTH_STATE));
     return call_site(SITE_DEPTH_STATE, caller,
         [&](Call &c) { return prepare_depth_create(c, description); },
-        [&](Call &c, void *r) { finish_depth_create(c, r); },
+        [&](Call &c, void *r) { finish_depth_create(c, r, description); },
         original, handle, description);
 }
 
@@ -2473,7 +2735,7 @@ extern "C" void *eu4_gl_shadow_create_blend_state(void *handle, const void *desc
         original_for(SITE_BLEND_STATE));
     return call_site(SITE_BLEND_STATE, caller,
         [&](Call &c) { return prepare_blend_create(c, description); },
-        [&](Call &c, void *r) { finish_blend_create(c, r); },
+        [&](Call &c, void *r) { finish_blend_create(c, r, description); },
         original, handle, description);
 }
 
@@ -2604,7 +2866,7 @@ extern "C" void *eu4_gl_shadow_create_index_buffer(void *handle, const void *dat
         original_for(SITE_CREATE_INDEX_BUFFER));
     return call_site(SITE_CREATE_INDEX_BUFFER, caller,
         [&](Call &c) { return prepare_create_index_buffer(c, data, count); },
-        [&](Call &c, void *r) { finish_create_index_buffer(c, r, count); },
+        [&](Call &c, void *r) { finish_create_index_buffer(c, r, data, count); },
         original, handle, data, count);
 }
 
@@ -2753,15 +3015,37 @@ extern "C" void eu4_gl_shadow_initialize_texture(void *handle, void *header,
 namespace {
 
 bool prepare_raster_create(Call &call, const void *description) {
-    snapshot_bytes(call, 0, description, kGfxRasterDescriptorSize);
+    call.input_null[0] = description == nullptr;
+    if (description != nullptr && eu4_live_range_readable(description, kGfxRasterDescriptorSize))
+        snapshot_bytes(call, 0, description, kGfxRasterDescriptorSize);
+    else if (description != nullptr) {
+        stop_shadow("missing_harness_input", call.site, "rasterizer descriptor is unreadable");
+        return false;
+    }
     return true;
 }
 
-void finish_raster_create(Call &call, void *result) {
+void finish_raster_create(Call &call, void *result, const void *description) {
+    if (description != nullptr && !call.input_null[0] &&
+        (!eu4_live_range_readable(description, kGfxRasterDescriptorSize) ||
+         std::memcmp(call.snapshot[0].data(), description, kGfxRasterDescriptorSize) != 0)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "original modified the rasterizer descriptor");
+        return;
+    }
+    if (result != nullptr && description != nullptr) {
+        const auto o_start = reinterpret_cast<uintptr_t>(result);
+        const auto d_start = reinterpret_cast<uintptr_t>(description);
+        if (o_start < d_start + kGfxRasterDescriptorSize && d_start < o_start + kRasterExtent) {
+            stop_shadow("unsupported_observation", call.site,
+                        "original rasterizer object aliases its descriptor");
+            return;
+        }
+    }
     void *g_result = nullptr;
     run_reconstructed_cpu(call, [&](Call &) {
-        g_result = gfx_create_rasterizer_state(call.snapshot[0].empty()
-                                                   ? nullptr : call.snapshot[0].data());
+        g_result = gfx_create_rasterizer_state(
+            call.input_null[0] ? nullptr : call.snapshot[0].data());
     });
     if (g_stopped) return;
     if ((result == nullptr) != (g_result == nullptr)) {
@@ -2771,26 +3055,35 @@ void finish_raster_create(Call &call, void *result) {
         return;
     }
     if (result == nullptr) return;
-    const auto *o = static_cast<const uint8_t *>(result);
-    const auto *g = static_cast<const uint8_t *>(g_result);
-    if (!eu4_live_range_readable(result, kRasterExtent)) {
-        stop_shadow("cpu_divergence", call.site, "rasterizer-state result is unreadable");
+    if (description != nullptr && !call.input_null[0] &&
+        std::memcmp(call.snapshot[0].data(), description, kGfxRasterDescriptorSize) != 0) {
+        stop_shadow("cpu_divergence", call.site,
+                    "reconstructed rasterizer creation modified the descriptor");
         return;
     }
-    const std::size_t fields[] = {0, 4, 8, 0xc, 0xd};
-    for (std::size_t offset : fields) {
-        if (o[offset] != g[offset]) {
-            record_issue_effect("header byte", "0x" + hex_byte(o[offset]),
-                                "0x" + hex_byte(g[offset]));
-            stop_shadow("cpu_divergence", call.site, "rasterizer-state header differs");
+    if (g_result != nullptr && description != nullptr) {
+        const auto g_start = reinterpret_cast<uintptr_t>(g_result);
+        const auto d_start = reinterpret_cast<uintptr_t>(call.snapshot[0].data());
+        if (g_start < d_start + kGfxRasterDescriptorSize &&
+            d_start < g_start + kRasterExtent) {
+            stop_shadow("cpu_divergence", call.site,
+                        "reconstructed rasterizer object aliases its copied descriptor");
             return;
         }
     }
-    for (std::size_t offset = 0x10; offset < 0x10 + kGfxRasterDescriptorSize; ++offset) {
+    const auto *o = static_cast<const uint8_t *>(result);
+    const auto *g = static_cast<const uint8_t *>(g_result);
+    if (!eu4_live_range_readable(result, kRasterExtent)) {
+        stop_shadow("unsupported_observation", call.site, "rasterizer-state result is unreadable");
+        return;
+    }
+    for (std::size_t offset = 0; offset < kRasterExtent; ++offset) {
+        if (offset == 0x0e || offset == 0x0f || offset == 0x2a || offset == 0x2b) continue;
         if (o[offset] != g[offset]) {
-            record_issue_effect("header byte", "0x" + hex_byte(o[offset]),
-                                "0x" + hex_byte(g[offset]));
-            stop_shadow("cpu_divergence", call.site, "rasterizer-state descriptor differs");
+            record_issue_effect_bytes("rasterizer-state header", o + offset,
+                                      g + offset, 1);
+            stop_shadow("cpu_divergence", call.site,
+                        "rasterizer-state header differs from the original");
             return;
         }
     }
@@ -2845,7 +3138,9 @@ void finish_create_shader(Call &call, void *result) {
         stop_shadow("cpu_divergence", call.site, "shader creation header differs");
         return;
     }
+    std::memset(static_cast<uint8_t *>(g_result) + 0x0c, 0, kShaderExtent - 0x0c);
     MappedObject *mapping = add_mapping(result, ObjectKind::Shader, g_result);
+    mapping->shader_attributes = nullptr;
     mapping->last_o.assign(o, o + kShaderExtent);
 }
 
@@ -2924,11 +3219,52 @@ bool prepare_create_sampler(Call &call, void *master, const void *description) {
 }
 
 void finish_create_sampler(Call &call, void *result) {
+    const void *description = call.snapshot[0].data();
+    if (call.original_master != nullptr && call.original_master_before.size() == kMasterExtent &&
+        (!eu4_live_range_readable(call.original_master, kMasterExtent) ||
+         std::memcmp(call.original_master_before.data(), call.original_master,
+                     kMasterExtent) != 0)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "original sampler creation modified the master");
+        return;
+    }
+    if (description != nullptr &&
+        (!eu4_live_range_readable(description, kGfxSamplerDescriptorSize) ||
+         std::memcmp(call.snapshot[0].data(), description, kGfxSamplerDescriptorSize) != 0)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "original sampler creation modified the descriptor");
+        return;
+    }
+    if (result != nullptr) {
+        const auto r = reinterpret_cast<uintptr_t>(result);
+        if (description != nullptr) {
+            const auto d = reinterpret_cast<uintptr_t>(description);
+            if (r < d + kGfxSamplerDescriptorSize && d < r + kGfxSamplerHeaderSize) {
+                stop_shadow("unsupported_observation", call.site,
+                            "original sampler aliases its descriptor");
+                return;
+            }
+        }
+        if (call.original_master != nullptr) {
+            const auto m = reinterpret_cast<uintptr_t>(call.original_master);
+            if (r < m + kMasterExtent && m < r + kGfxSamplerHeaderSize) {
+                stop_shadow("unsupported_observation", call.site,
+                            "original sampler aliases the master");
+                return;
+            }
+        }
+    }
+    const std::vector<uint8_t> master_before = g_master;
     void *g_result = nullptr;
     run_reconstructed_cpu(call, [&](Call &) {
         g_result = eu4_gl_live_create_sampler(g_master.data(), call.snapshot[0].data());
     });
     if (g_stopped) return;
+    if (g_master != master_before) {
+        stop_shadow("cpu_divergence", call.site,
+                    "reconstructed sampler creation modified the master");
+        return;
+    }
     if ((result == nullptr) != (g_result == nullptr)) {
         record_issue_effect("return", result == nullptr ? "null" : "object",
                             g_result == nullptr ? "null" : "object");
@@ -2936,9 +3272,36 @@ void finish_create_sampler(Call &call, void *result) {
         return;
     }
     if (result == nullptr) return;
+    if (description != nullptr &&
+        std::memcmp(call.snapshot[0].data(), description, kGfxSamplerDescriptorSize) != 0) {
+        stop_shadow("cpu_divergence", call.site,
+                    "reconstructed sampler creation modified the descriptor");
+        return;
+    }
+    if (g_result != nullptr) {
+        const auto g = reinterpret_cast<uintptr_t>(g_result);
+        if (description != nullptr) {
+            const auto d = reinterpret_cast<uintptr_t>(call.snapshot[0].data());
+            if (g < d + kGfxSamplerDescriptorSize && d < g + kGfxSamplerHeaderSize) {
+                stop_shadow("cpu_divergence", call.site,
+                            "reconstructed sampler aliases its copied descriptor");
+                return;
+            }
+        }
+        const auto m = reinterpret_cast<uintptr_t>(g_master.data());
+        if (g < m + kMasterExtent && m < g + kGfxSamplerHeaderSize) {
+            stop_shadow("cpu_divergence", call.site,
+                        "reconstructed sampler aliases the shadow master");
+            return;
+        }
+    }
     const auto *o = static_cast<const uint8_t *>(result);
     const auto *g = static_cast<const uint8_t *>(g_result);
-    for (std::size_t offset = 4; offset < kGfxSamplerHeaderSize; ++offset) {
+    if (!eu4_live_range_readable(result, kGfxSamplerHeaderSize)) {
+        stop_shadow("unsupported_observation", call.site, "sampler result is unreadable");
+        return;
+    }
+    for (std::size_t offset = 0; offset < kGfxSamplerHeaderSize; ++offset) {
         if (o[offset] != g[offset]) {
             record_issue_effect_bytes("sampler field", o + offset, g + offset, 1);
             stop_shadow("cpu_divergence", call.site, "sampler header differs");
@@ -2964,13 +3327,14 @@ bool prepare_create_vertex_buffer(Call &call, const void *data, std::uint32_t si
 }
 
 void finish_create_vertex_buffer(Call &call, void *result, const void *data,
-                                 std::uint32_t size, std::uint32_t stride) {
+                                 std::uint32_t size, std::uint32_t stride,
+                                 std::uint32_t usage) {
     eu4_gl_live_shadow_vertex_count = &g_vertex_count;
     void *g_result = nullptr;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
         g_result = eu4_gl_live_create_vertex_buffer(nullptr,
             call.snapshot[0].empty() ? data : call.snapshot[0].data(),
-            size, stride, 0, nullptr);
+            size, stride, usage, nullptr);
     });
     eu4_gl_live_shadow_vertex_count = nullptr;
     if (g_stopped) return;
@@ -2988,8 +3352,11 @@ void finish_create_vertex_buffer(Call &call, void *result, const void *data,
         stop_shadow("cpu_divergence", call.site, "vertex-buffer header differs");
         return;
     }
+    const std::uint64_t bytes = static_cast<std::uint64_t>(size) * stride;
     if (!compare_buffer_contents(call, GL_ARRAY_BUFFER, result, g_result,
-                                 kGfxVertexBufferIdentityOffset))
+                                 kGfxVertexBufferIdentityOffset,
+                                 data != nullptr && bytes != 0, 0,
+                                 static_cast<std::size_t>(bytes)))
         return;
     MappedObject *mapping = add_mapping(result, ObjectKind::VertexBuffer, g_result);
     mapping->last_o.assign(static_cast<const uint8_t *>(result),
@@ -3043,13 +3410,17 @@ void finish_viewport(Call &call) {
 }
 
 bool prepare_reset_context(Call &call, void *master, bool reset) {
-    (void)reset;
     if (master == nullptr || !eu4_live_range_readable(master, kMasterExtent)) {
         stop_shadow("missing_harness_input", call.site, "reset master is unreadable");
         return false;
     }
     if (!sync_master(call, master)) {
         stop_shadow("cpu_divergence", call.site, "reset master is unreadable");
+        return false;
+    }
+    if (!reset && (call.missing_fields & ((1u << 2) | (1u << 3) | (1u << 4))) != 0) {
+        stop_shadow("missing_implementation", call.site,
+                    "missing producer state-object creation");
         return false;
     }
     reset_master_ptr();
@@ -3077,9 +3448,12 @@ void finish_reset_context(Call &call, int result) {
     finish_master(call);
 }
 
+bool g_shadow_context_restore_failed = false;
+
 void shadow_delete_context(void *) {
     if (g_shadow_context != nullptr) {
-        CGLSetCurrentContext(nullptr);
+        if (CGLSetCurrentContext(nullptr) != kCGLNoError)
+            g_shadow_context_restore_failed = true;
         CGLDestroyContext(g_shadow_context);
         g_shadow_context = nullptr;
     }
@@ -3114,10 +3488,15 @@ void finish_shutdown(Call &call) {
     // O's shutdown destroys the original context; G still owns its independent
     // context until the reconstructed shutdown disposes it.
     bool ok = false;
+    g_shadow_context_restore_failed = false;
     eu4_gl_live_shadow_trap = true;
     eu4_gl_live_shadow_reason[0] = '\0';
-    if (g_shadow_context != nullptr &&
-        CGLSetCurrentContext(g_shadow_context) == kCGLNoError) {
+    bool activated = false;
+    if (g_shadow_context != nullptr) {
+        if (CGLSetCurrentContext(g_shadow_context) == kCGLNoError) activated = true;
+        else stop_restoration_failure(call.site, "shadow shutdown context activation failed");
+    }
+    if (activated) {
         g_shadow_phase = 2;
         try {
             eu4_gl_live_shutdown_body(g_master.data(), shadow_delete_context,
@@ -3136,8 +3515,9 @@ void finish_shutdown(Call &call) {
                     "shadow context is unavailable for shutdown");
     }
     eu4_gl_live_shadow_trap = false;
-    CGLSetCurrentContext(nullptr);
-    dispatch_record(call.site, ok);
+    if (CGLSetCurrentContext(nullptr) != kCGLNoError || g_shadow_context_restore_failed)
+        stop_restoration_failure(call.site, "shadow shutdown context restoration failed");
+    dispatch_record(call.site, ok && !g_stopped);
 }
 
 }  // namespace
@@ -3194,7 +3574,9 @@ extern "C" void *eu4_gl_shadow_create_vertex_buffer(void *handle, const void *da
         original_for(SITE_CREATE_VERTEX_BUFFER));
     return call_site(SITE_CREATE_VERTEX_BUFFER, caller,
         [&](Call &c) { return prepare_create_vertex_buffer(c, data, size, stride); },
-        [&](Call &c, void *r) { finish_create_vertex_buffer(c, r, data, size, stride); },
+        [&](Call &c, void *r) {
+            finish_create_vertex_buffer(c, r, data, size, stride, usage);
+        },
         original, handle, data, size, stride, usage, name);
 }
 
@@ -3215,7 +3597,7 @@ extern "C" void *eu4_gl_shadow_create_rasterizer_state(void *handle,
         original_for(SITE_RASTER_STATE));
     return call_site(SITE_RASTER_STATE, caller,
         [&](Call &c) { return prepare_raster_create(c, description); },
-        [&](Call &c, void *r) { finish_raster_create(c, r); },
+        [&](Call &c, void *r) { finish_raster_create(c, r, description); },
         original, handle, description);
 }
 
@@ -3248,6 +3630,45 @@ extern "C" int eu4_gl_shadow_reset(void *master) {
         original, master);
 }
 
+extern "C" void eu4_gl_shadow_missing_destroy_index_buffer(void *header) {
+    uint64_t caller = caller_rva(__builtin_return_address(0));
+    auto original = reinterpret_cast<void (*)(void *)>(
+        original_for(SITE_MISSING_DESTROY_INDEX_BUFFER));
+    call_site(SITE_MISSING_DESTROY_INDEX_BUFFER, caller,
+        [&](Call &) { return true; },
+        [&](Call &c) {
+            dispatch_record(c.site, false);
+            stop_shadow("missing_implementation", c.site,
+                        "missing reconstructed implementation for _GfxDestroyIndexBuffer");
+        }, original, header);
+}
+
+extern "C" void eu4_gl_shadow_missing_generate_mipmaps(void *master, void *header) {
+    uint64_t caller = caller_rva(__builtin_return_address(0));
+    auto original = reinterpret_cast<void (*)(void *, void *)>(
+        original_for(SITE_MISSING_GENERATE_MIPMAPS));
+    call_site(SITE_MISSING_GENERATE_MIPMAPS, caller,
+        [&](Call &) { return true; },
+        [&](Call &c) {
+            dispatch_record(c.site, false);
+            stop_shadow("missing_implementation", c.site,
+                        "missing reconstructed implementation for _GfxGenerateMipMaps");
+        }, original, master, header);
+}
+
+extern "C" void eu4_gl_shadow_missing_set_scissor(void *master, const void *rectangle) {
+    uint64_t caller = caller_rva(__builtin_return_address(0));
+    auto original = reinterpret_cast<void (*)(void *, const void *)>(
+        original_for(SITE_MISSING_SET_SCISSOR));
+    call_site(SITE_MISSING_SET_SCISSOR, caller,
+        [&](Call &) { return true; },
+        [&](Call &c) {
+            dispatch_record(c.site, false);
+            stop_shadow("missing_implementation", c.site,
+                        "missing reconstructed implementation for _GfxSetScissorRectangle");
+        }, original, master, rectangle);
+}
+
 extern "C" void eu4_gl_shadow_shutdown(void *master) {
     uint64_t caller = caller_rva(__builtin_return_address(0));
     auto original = reinterpret_cast<void (*)(void *)>(original_for(SITE_SHUTDOWN));
@@ -3256,3 +3677,43 @@ extern "C" void eu4_gl_shadow_shutdown(void *master) {
         [&](Call &c) { finish_shutdown(c); },
         original, master);
 }
+
+#ifdef EU4_LIVE_TESTING
+extern "C" int eu4_gl_shadow_test_master_self_pointer(void *o_master) {
+    if (o_master == nullptr) return 0;
+    uint8_t original[0x198] = {};
+    std::memcpy(original, o_master, sizeof original);
+    Call call;
+    if (!sync_master(call, o_master)) return 0;
+    void *self = nullptr;
+    std::memcpy(&self, g_master.data(), sizeof self);
+    return self == g_master.data() && call.original_master == o_master &&
+           std::memcmp(original, o_master, sizeof original) == 0;
+}
+#endif
+
+#ifdef EU4_LIVE_TESTING
+extern "C" int eu4_gl_shadow_test_reset_isolation(void *o_master) {
+    if (o_master == nullptr) return 0;
+    uint8_t before[0x198] = {};
+    std::memcpy(before, o_master, sizeof before);
+    const std::size_t offsets[] = {0x80, 0x88, 0x90};
+    const std::size_t sizes[] = {kBlendExtent, kDepthExtent, kRasterExtent};
+    for (std::size_t i = 0; i < 3; ++i) {
+        void *o_state = nullptr;
+        std::memcpy(&o_state, static_cast<uint8_t *>(o_master) + offsets[i],
+                    sizeof o_state);
+        if (o_state != nullptr && eu4_live_range_readable(o_state, sizes[i]) &&
+            find_mapping(o_state) == nullptr) {
+            void *copy = shadow_allocate(sizes[i]);
+            if (copy == nullptr) return 0;
+            std::memcpy(copy, o_state, sizes[i]);
+            add_mapping(o_state, ObjectKind::State, copy);
+        }
+    }
+    Call call;
+    if (!sync_master(call, o_master)) return 0;
+    eu4_gl_live_on_reset_master_context(g_master.data());
+    return std::memcmp(before, o_master, sizeof before) == 0;
+}
+#endif

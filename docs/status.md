@@ -6,7 +6,9 @@ The [Phase 0 plan](plans/live-shadow-outer-loop.md) harness is implemented in
 candidate form against the persistent candidate's **36 registered G sites**.
 All 36 reconstructed implementations, the shared `gfx_create_sampler` engine
 rule and the corresponding `LIVE_CONTRACTS` were carried forward from
-`b72d411`; no missing-boundary stubs remain. `gl-shadow` direct acquisition
+`b72d411`; three harness-owned missing-boundary hooks cover known direct GL
+callers without a G implementation and report missing implementation after O
+runs. `gl-shadow` direct acquisition
 shares the existing launch, lease, display, settings, candidate-snapshot and
 receipt owners; the patcher retains callable original trampolines, validates
 complete supported instruction sequences and installs the real 36-prefix set.
@@ -21,13 +23,15 @@ presentation effects with O. O's ordinary submission observation continues
 while shadow-context calls are excluded.
 
 Verification completed locally: both Release architectures build; `eu4-live-host`
-passes 417 arm64 / 424 x86-64 native checks, including all 36 real shadow
-prefixes installed together; the full Python suite passes 412 tests (18
-skipped for unavailable native/platform prerequisites); DSH plugin integration
-passes 35/35. **Authentic Phase 0 launch and exit evidence have not yet been
-acquired**, so this remains a development candidate. The budget split between
-transferred candidate work and incremental Phase 0 harness work, and the
-remaining approval requirement, are recorded in the Phase 0 budget entry.
+passes 419 arm64 / 426 x86-64 native checks, including all 36 candidate
+prefixes plus three harness-owned missing-boundary prefixes installed
+together, master self-pointer/reset-isolation controls and preflight negatives;
+the full Python suite passes 412 tests (18 skipped for unavailable
+native/platform prerequisites); DSH plugin integration passes 35/35.
+**Authentic Phase 0 launch and exit evidence have not yet been acquired**, so
+this remains a development candidate. The budget split between transferred
+candidate work and incremental Phase 0 harness work, and the remaining approval
+requirement, are recorded in the Phase 0 budget entry.
 
 ## Migration orientation
 

@@ -34,6 +34,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "gl/context.h"
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_draw.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
@@ -57,6 +58,8 @@ void eu4_live_test_get_config(Eu4LiveMetalConfig *out);
 void eu4_live_test_set_report_adapter(void *adapter);
 void *eu4_gl_live_create_depth_stencil_state(void *handle, const void *description);
 bool eu4_gl_live_shadow_prefixes_supported(void);
+int eu4_gl_shadow_test_master_self_pointer(void *o_master);
+int eu4_gl_shadow_test_reset_isolation(void *o_master);
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
                                 uint32_t *entry_rva, uint32_t *hook_rva);
@@ -3502,15 +3505,40 @@ void control_patch_transaction() {
                                  nullptr, &shadow_failed) && shadow_failed == 0,
               c, "shadow preflight accepted a relative branch in the relocated window");
         {
+            uint8_t fake_master[0x198] = {};
+            check(eu4_gl_shadow_test_master_self_pointer(fake_master),
+                  c, "shadow master self-pointer was not rebased without mutating O");
+            void *context = nullptr, *format = nullptr;
+            char reason[128] = {};
+            if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) == EU4_OK &&
+                context != nullptr) {
+                CGLSetCurrentContext(static_cast<CGLContextObj>(context));
+                uint8_t original_master[0x198] = {};
+                uint8_t *o = original_master;
+                void *self = o;
+                std::memcpy(o, &self, sizeof self);
+                void *blend = o + 0x0c;
+                void *depth = o + 0x30;
+                void *raster = o + 0x54;
+                std::memcpy(o + 0x80, &blend, sizeof blend);
+                std::memcpy(o + 0x88, &depth, sizeof depth);
+                std::memcpy(o + 0x90, &raster, sizeof raster);
+                check(eu4_gl_shadow_test_reset_isolation(o),
+                      c, "shadow reset execution mutated the original master");
+                CGLSetCurrentContext(nullptr);
+                eu4_gl_context_close_impl(context, format);
+            }
+        }
+        {
             constexpr size_t kTextExtent = 0x1600000u;
             auto *text = static_cast<uint8_t *>(mmap(nullptr, kTextExtent,
                 PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
             if (text == MAP_FAILED) {
                 check(false, c, "real prefix fixture mmap failed");
             } else {
-                Eu4LiveSite real[36] = {};
+                Eu4LiveSite real[40] = {};
                 bool fits = true;
-                for (int i = 0; i < 36; ++i) {
+                for (int i = 0; i < 39; ++i) {
                     const char *selector = nullptr;
                     const uint8_t *prefix = nullptr;
                     size_t length = 0;
@@ -3534,7 +3562,7 @@ void control_patch_transaction() {
                 if (mprotect(text, kTextExtent, PROT_READ | PROT_EXEC) != 0) fits = false;
                 Eu4PatchTx real_tx{};
                 int real_failed = -1;
-                check(fits && eu4_patch_install(&real_tx, text, 0, kTextExtent, real, 36,
+                check(fits && eu4_patch_install(&real_tx, text, 0, kTextExtent, real, 39,
                                                 nullptr, nullptr, &real_failed) &&
                       real_failed == -1,
                       c, "all real shadow prefixes did not install together");

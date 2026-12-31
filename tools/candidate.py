@@ -268,6 +268,22 @@ def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadli
         raise ValueError(f"replacement symbol {symbol!r} is not exported by {library.name}")
 
 
+def verify_exported_symbols(library: Path, symbols: list[str], *, cancelled=None,
+                            deadline=None) -> None:
+    """Confirm all symbols are defined external exports in one inspection."""
+    completed = _run_inspection(
+        [_tool("nm"), "-gU", "-arch", "x86_64", str(library)],
+        cancelled=cancelled, deadline=deadline, label="symbol")
+    if completed.returncode != 0:
+        raise InspectionError(_inspection_failure(completed, "symbol"))
+    exported = {parts[-1] for line in completed.stdout.splitlines()
+                if len(parts := line.split()) >= 2}
+    missing = [name for name in symbols if f"_{name}" not in exported]
+    if missing:
+        raise ValueError(
+            f"candidate symbols are not exported: {', '.join(missing[:4])}")
+
+
 def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, tuple[str, int]] | None:
     """Read the embedded ``__TEXT,__eu4_gl_sites`` selector, wrapper and RVA index."""
     rows = _embedded_rows(library, "__eu4_gl_sites", 3,
@@ -316,6 +332,28 @@ def verify_snapshot(library: Path, *, mode: str, symbol: str | None = None,
     if mode == "gl-live":
         verify_gl_live_site(library, site, symbol=symbol, rva=rva,
                             cancelled=cancelled, deadline=deadline)
+    elif mode == "gl-shadow":
+        live = gl_live_sites(library, cancelled=cancelled, deadline=deadline)
+        shadow = gl_shadow_sites(library, cancelled=cancelled, deadline=deadline)
+        if live is None or shadow is None:
+            raise ValueError(
+                "the candidate GL library has no complete shadow site index; "
+                "rebuild it to shadow reconstructed GL")
+        if not set(live) <= set(shadow):
+            raise ValueError(
+                "the compiled shadow and replacement site indexes disagree")
+        for selector, entry in shadow.items():
+            if selector in live:
+                if live[selector][1] != entry["entry"]:
+                    raise ValueError(
+                        f"the shadow entry RVA for {selector} disagrees with the replacement index")
+            elif not str(entry["wrapper"]).startswith("eu4_gl_shadow_missing_"):
+                raise ValueError(
+                    f"the shadow index has an undeclared extra site: {selector}")
+        verify_exported_symbols(
+            library, [row["wrapper"] for row in shadow.values()] +
+                     ["eu4_gl_live_installed", "eu4_gl_live_shadow_installed"],
+            cancelled=cancelled, deadline=deadline)
 
 
 def dependency_closure(dependencies: list[str]) -> None:

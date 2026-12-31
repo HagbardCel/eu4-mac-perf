@@ -3860,7 +3860,9 @@ class ShadowCaptureTests(unittest.TestCase):
         live = artifacts.gl_live_sites(fixture.candidate)
         self.assertIsNotNone(compiled)
         self.assertIsNotNone(live)
-        self.assertEqual(set(compiled), set(live))
+        self.assertTrue(set(live) <= set(compiled))
+        for selector in live:
+            self.assertEqual(live[selector][1], compiled[selector]["entry"])
         installed_text = "".join(
             f"{selector} {row['entry']:08x} {row['symbol']}\n"
             for selector, row in compiled.items())
@@ -3900,13 +3902,14 @@ class ShadowCaptureTests(unittest.TestCase):
                 "parent": 0, "thread": 1, "caller_rva": "0x1234",
                 "reason": "uploaded texture contents differ",
                 "detail": "args=0x1,0x2;inputs=4:abcd;expected=original;actual=candidate",
-                "site_presentation": 0, "issue_ms": 5, "frame": frame,
+                "site_presentation": 0, "issue_ms": 5,
+                "presentation_invocation": 1, "frame": frame,
             }
         if frame:
             report["frame"] = {
                 "file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixels),
                 "width": 1, "height": 1, "layout": "BGRA8",
-                "origin": "lower_left",
+                "origin": "lower_left", "presentation_invocation": 1,
             }
         return report, pixels
 
@@ -4009,6 +4012,14 @@ class ShadowCaptureTests(unittest.TestCase):
         self.assertEqual(seen["effective"]["site"], "all")
         self.assertEqual(result["shadow"]["outcome"], "discrepancy")
         self.assertEqual(result["shadow"]["issue"]["selector"], "create_shader")
+        broken = fixture.scratch / "replacement-only.dylib"
+        payload = fixture.candidate.read_bytes()
+        name = b"depth_state eu4_gl_shadow_create_depth_stencil_state"
+        at = payload.find(name)
+        self.assertGreater(at, 0)
+        broken.write_bytes(payload[:at] + b"\0" * len(name) + payload[at + len(name):])
+        with self.assertRaises((ValueError, artifacts.InspectionError)):
+            artifacts.verify_snapshot(broken, mode="gl-shadow", site="all")
         inspection = evidence_tools.inspect_gl_capture(result["acquisition"])
         self.assertEqual(inspection["mode"], "gl-shadow")
         self.assertIn("gl_shadow", inspection["observation"])
@@ -4071,6 +4082,16 @@ class ShadowCaptureTests(unittest.TestCase):
         report["presentations"] = {"observed": 2, "compared": 2, "matched": 2,
                                    "mismatched": 0, "missing": 0}
         report["limits"]["retained_bytes"] = 0
+        compiled, _installed_text, _hooks = self.records(fixture)
+        present = compiled["present"]
+        report["sites"]["present"] = {
+            "reached": 1, "nested": 0, "dispatched": 1,
+            "dispatch_failures": 0,
+            "first_entry_rva": f"0x{present['entry']:x}",
+            "first_hook_rva": f"0x{present['hook']:x}",
+            "first_invocation": 2, "first_thread": 1,
+            "first_caller_rva": "0x1234", "first_parent": 0,
+        }
         result, _ = self.acquire(fixture, report=report, pixels=None)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["shadow"]["outcome"], "clean_coverage")
@@ -4085,10 +4106,64 @@ class ShadowCaptureTests(unittest.TestCase):
                                          outcome="clean_coverage")
             report["presentations"] = {"observed": 2, "compared": 2, "matched": 2,
                                        "mismatched": 0, "missing": 0}
+            compiled, _installed_text, _hooks = self.records(fixture)
+            present = compiled["present"]
+            report["sites"]["present"] = {
+                "reached": 1, "nested": 0, "dispatched": 1,
+                "dispatch_failures": 0,
+                "first_entry_rva": f"0x{present['entry']:x}",
+                "first_hook_rva": f"0x{present['hook']:x}",
+                "first_invocation": 2, "first_thread": 1,
+                "first_caller_rva": "0x1234", "first_parent": 0,
+            }
             result, _ = self.acquire(fixture, report=report, pixels=None,
                                      mutate=mutate)
             self.assertFalse(result["ok"], result)
             self.assertIn(fragment, " ".join(all_problems(result)))
+
+        for mutation, fragment in (
+                (lambda report: report["sites"].pop("present", None),
+                 "clean bounded run"),
+                (lambda report: report["sites"]["create_shader"].update(
+                    reached=400, dispatched=1, nested=0, dispatch_failures=0),
+                 "clean bounded run")):
+            fixture = self.fixture()
+            report, pixels = self.report(fixture)
+            # A clean report has no issue/frame and a present dispatch.
+            report.pop("issue", None)
+            report.pop("frame", None)
+            report["outcome"] = "clean_coverage"
+            report["presentations"] = {"observed": 2, "compared": 2, "matched": 2,
+                                       "mismatched": 0, "missing": 0}
+            report["limits"]["retained_bytes"] = 0
+            compiled, _installed_text, _hooks = self.records(fixture)
+            present = compiled["present"]
+            report["sites"]["present"] = {
+                "reached": 1, "nested": 0, "dispatched": 1,
+                "dispatch_failures": 0,
+                "first_entry_rva": f"0x{present['entry']:x}",
+                "first_hook_rva": f"0x{present['hook']:x}",
+                "first_invocation": 2, "first_thread": 1,
+                "first_caller_rva": "0x1234", "first_parent": 0,
+            }
+            mutation(report)
+            result, _ = self.acquire(fixture, report=report, pixels=None)
+            self.assertFalse(result["ok"], result)
+            self.assertIn(fragment, " ".join(all_problems(result)))
+
+        fixture = self.fixture()
+        report, pixels = self.report(fixture)
+        report["limits"]["retained_bytes"] = 0
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("retained bytes", " ".join(all_problems(result)))
+
+        fixture = self.fixture()
+        report, pixels = self.report(fixture)
+        report["issue"].update(invocation=2, parent=2, thread=99, detail="")
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("attribution", " ".join(all_problems(result)))
 
         for candidate_pixels, expected_ok in (
                 (b"\x00\x00\x01\xff", True), (b"\x00\x00\x00\xff", False)):
@@ -4106,6 +4181,7 @@ class ShadowCaptureTests(unittest.TestCase):
             }
             report["issue"].update(kind="frame_divergence", selector="present",
                                    entry_rva=f"0x{present['entry']:x}",
+                                   presentation_invocation=1,
                                    reason="completed G frame differs from O")
             report["presentations"].update(compared=1, observed=1, mismatched=1,
                                            matched=0, missing=0)

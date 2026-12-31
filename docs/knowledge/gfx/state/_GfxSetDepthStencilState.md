@@ -129,25 +129,3 @@ storage`). Limits: O invocations 1 and 2 (`GfxInit` /
 G direct GL setter effects are established by static reconstruction and
 execution, not rendered pixel comparison; old-state non-default transitions,
 wireframe interaction and qualification remain open.
-
-## Window 19 current-artifact pre-M-init M reach limit (2026-12-29)
-
-- After the stable Metal wrapper export rebuild (M artifact `77362b8c…`, G
-  `00235f76…`), the `_GfxSetDepthStencilState` startup caller `0x15e9a48`
-  invocation 1 was re-observed: fresh G `dsh-trace-6nxezkq3`
-  (`build_current:true`, library `00235f76…`, selectors `handle=rdi:0:8`,
-  `master=rdi:0:140:indirect`, `state=rsi:0:36`) is reviewed exact against
-  authentic O `dsh-trace-xa1wjj7f` (record `ccbdd6bb-81f2-4601-9367-94d4025f1e09`,
-  effect `depth-state-transition`, excluded `0x32,0x33,0x39,0x3a,0x3b`).
-- A fresh current-artifact M trace at the same caller/selectors
-  (`dsh-trace-r6qu_mpg`) was operational (`operational.ok:true`, restoration
-  settled, `status:"initialized"`, `events:64`) but scientifically incomplete:
-  `breakpoint_hit_count:0`, `caller_match_count:0`, `ops_executed:343775`,
-  `status:"incomplete"`, finding `the retained invocation sequence is
-  incomplete`. The original O/G invocation at caller `0x15e9a48` is part of
-  pre-`_GfxInit` startup; exclusive-Metal tracing begins after `_GfxInit` and
-  the replacement init path does not re-execute that callsite.
-- Investigation `570080e9-1de4-4bac-b7dd-162b920ce256` is deferred on this
-  pre-M-init pairing boundary. Historical post-init caller `0x149d061`
-  correspondence remains retained; no current-artifact G/M or O/M claim is
-  added for the pre-init invocation.

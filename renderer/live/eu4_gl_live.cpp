@@ -23,6 +23,7 @@
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "live/live_patch.h"
+#include "live/gl_shadow_missing_sites.h"
 #include "live/gl_live_runtime.h"
 #include "live/readable_range.h"
 #include "process_identity.h"
@@ -1928,8 +1929,12 @@ static const char eu4_gl_live_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME)
 #undef EU4_GL_SITE_NAME
 
 #define EU4_GL_SHADOW_SITE_NAME(sel, entry, hook, sym, pro, spro, fn, sfn) sel " " #sfn " " #entry " " #hook " " sym "\n"
+#define EU4_GL_SHADOW_MISSING_SITE_NAME(sel, entry, hook, sym, pre, sfn) sel " " #sfn " " #entry " " #hook " " sym "\n"
 __attribute__((used, section("__TEXT,__eu4_gl_shadow")))
-static const char eu4_gl_shadow_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SHADOW_SITE_NAME);
+static const char eu4_gl_shadow_site_index[] =
+    EU4_GL_LIVE_SITES(EU4_GL_SHADOW_SITE_NAME)
+    EU4_GL_SHADOW_MISSING_SITES(EU4_GL_SHADOW_MISSING_SITE_NAME);
+#undef EU4_GL_SHADOW_MISSING_SITE_NAME
 #undef EU4_GL_SHADOW_SITE_NAME
 
 extern "C" __attribute__((visibility("default")))
@@ -1949,6 +1954,17 @@ int eu4_gl_live_shadow_describe(int index, const char **selector,
         }
         EU4_GL_LIVE_SITES(EU4_GL_DESCRIBE)
 #undef EU4_GL_DESCRIBE
+#define EU4_GL_DESCRIBE_MISSING(sel, entry, hook, sym, pre, sfn) \
+        if (i++ == index) { \
+            if (selector) *selector = sel; \
+            if (prefix) *prefix = pre; \
+            if (length) *length = sizeof pre; \
+            if (entry_rva) *entry_rva = entry; \
+            if (hook_rva) *hook_rva = hook; \
+            return 1; \
+        }
+        EU4_GL_SHADOW_MISSING_SITES(EU4_GL_DESCRIBE_MISSING)
+#undef EU4_GL_DESCRIBE_MISSING
         return 0;
     }();
     return found;
@@ -1961,8 +1977,12 @@ bool eu4_gl_live_shadow_prefixes_supported(void) {
 #define EU4_GL_CHECK_SHADOW_PREFIX(sel, entry, hook, sym, pro, spro, fn, sfn) \
     do { ++count; ok = ok && eu4_patch_shadow_prefix_supported(spro, sizeof spro); } while (0);
     EU4_GL_LIVE_SITES(EU4_GL_CHECK_SHADOW_PREFIX)
+#define EU4_GL_CHECK_MISSING_PREFIX(sel, entry, hook, sym, pre, sfn) \
+    do { ++count; ok = ok && eu4_patch_shadow_prefix_supported(pre, sizeof pre); } while (0);
+    EU4_GL_SHADOW_MISSING_SITES(EU4_GL_CHECK_MISSING_PREFIX)
+#undef EU4_GL_CHECK_MISSING_PREFIX
 #undef EU4_GL_CHECK_SHADOW_PREFIX
-    return ok && count == 36;
+    return ok && count == 39;
 }
 
 // Bounded newline-delimited committed slot identities, read by trusted observers.
@@ -2035,6 +2055,11 @@ __attribute__((visibility("default"))) void * eu4_gl_shadow_create_render_target
                                          std::uint32_t depth_flag,
                                          std::uint32_t samples);
 }
+extern "C" {
+void eu4_gl_shadow_missing_destroy_index_buffer(void *header);
+void eu4_gl_shadow_missing_generate_mipmaps(void *master, void *header);
+void eu4_gl_shadow_missing_set_scissor(void *master, const void *rectangle);
+}
 extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
                                                const Eu4LiveSite *sites,
                                                int count, uint8_t *image_base);
@@ -2075,9 +2100,14 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     {sel, entry, hook, sym, static_cast<uint8_t>(sizeof pro), \
      static_cast<uint8_t>(sizeof spro), pro, spro, \
      reinterpret_cast<void (*)(void)>(fn), reinterpret_cast<void (*)(void)>(sfn), #sfn},
+#define EU4_GL_MISSING_ROW(sel, entry, hook, sym, pre, sfn) \
+    {sel, entry, hook, sym, 0, static_cast<uint8_t>(sizeof pre), nullptr, pre, \
+     nullptr, reinterpret_cast<void (*)(void)>(sfn), #sfn},
     static const GlLiveRegistration registrations[] = {
         EU4_GL_LIVE_SITES(EU4_GL_SITE_ROW)
+        EU4_GL_SHADOW_MISSING_SITES(EU4_GL_MISSING_ROW)
     };
+#undef EU4_GL_MISSING_ROW
 #undef EU4_GL_SITE_ROW
     const char *selection = std::getenv("EU4_GL_LIVE_SITE");
     if (selection == nullptr) selection = "depth_state";
@@ -2089,6 +2119,7 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     Eu4LiveSite sites[capacity];
     int count = 0;
     for (const auto &registration : registrations) {
+        if (!shadow && registration.wrapper == nullptr) continue;
         if (!shadow && !all && std::strcmp(selection, registration.selector) != 0) continue;
         if (registration.entry_rva == 0 || registration.hook_rva == 0)
             refuse("invalid GL registration RVA");
