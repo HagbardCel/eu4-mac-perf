@@ -1860,14 +1860,31 @@ bool texture_readback_supported(const uint8_t *header) {
 }
 
 bool read_compressed_texture_level(GLenum target, GLint level, std::size_t bytes,
-                                   void *pixels) {
+                                   void *pixels, const char **why) {
+    (void)bytes;
     using GetCompressed = void (*)(GLenum, GLint, void *);
-    void *symbol = dlsym(RTLD_DEFAULT, "___glewGetCompressedTexImage");
-    if (symbol == nullptr) return false;
-    auto get = *reinterpret_cast<GetCompressed *>(symbol);
-    if (get == nullptr) return false;
+    GetCompressed get = nullptr;
+    if (g_image_base != 0) {
+        static constexpr std::uint64_t kRvaGlewGetCompressedTexImage = 0x2251ed0;
+        get = *reinterpret_cast<GetCompressed *>(
+            g_image_base + kRvaGlewGetCompressedTexImage);
+    }
+    if (get == nullptr) {
+        void *symbol = dlsym(RTLD_DEFAULT, "___glewGetCompressedTexImage");
+        if (symbol != nullptr)
+            get = *reinterpret_cast<GetCompressed *>(symbol);
+    }
+    if (get == nullptr) {
+        if (why != nullptr) *why = "compressed readback entry unavailable";
+        return false;
+    }
+    (void)glGetError();
     get(target, level, pixels);
-    return glGetError() == GL_NO_ERROR;
+    if (glGetError() != GL_NO_ERROR) {
+        if (why != nullptr) *why = "compressed readback failed";
+        return false;
+    }
+    return true;
 }
 
 
@@ -1899,7 +1916,7 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
 
 bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum target,
                           uint32_t level, uint32_t width, uint32_t height,
-                          std::vector<uint8_t> &out) {
+                          std::vector<uint8_t> &out, const char **why = nullptr) {
     const uint32_t format = load_u32(header, 0x30);
     const bool compressed = texture_format_compressed(format);
     const std::uint64_t blocks =
@@ -1908,8 +1925,14 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     const std::uint64_t bytes64 = compressed
         ? blocks * (format <= 2u ? 8u : 16u)
         : static_cast<std::uint64_t>(width) * height * 4u;
-    if (bytes64 > SIZE_MAX || width == 0 || height == 0) return false;
-    if (!texture_readback_supported(header)) return false;
+    if (bytes64 > SIZE_MAX || width == 0 || height == 0) {
+        if (why != nullptr) *why = "texture extent is unavailable";
+        return false;
+    }
+    if (!texture_readback_supported(header)) {
+        if (why != nullptr) *why = "texture format is unsupported";
+        return false;
+    }
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) return false;
@@ -1935,8 +1958,13 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
         out.resize(static_cast<std::size_t>(bytes64));
         ok = compressed
             ? read_compressed_texture_level(target, static_cast<GLint>(level),
-                                            static_cast<std::size_t>(bytes64), out.data())
+                                            static_cast<std::size_t>(bytes64),
+                                            out.data(), why)
             : read_bound_texture(target, static_cast<GLint>(level), out.data()) == GL_NO_ERROR;
+        if (!ok && why != nullptr && *why == nullptr)
+            *why = compressed ? "compressed readback failed" : "texture readback failed";
+    } else if (why != nullptr) {
+        *why = "texture level extent differs from the input record";
     }
     glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
@@ -1948,12 +1976,23 @@ bool compare_texture_level(Call &call, const uint8_t *o_header, const uint8_t *g
                            GLenum target, uint32_t level, uint32_t width, uint32_t height,
                            const char *what) {
     std::vector<uint8_t> o_pixels, g_pixels;
-    if (!read_texture_content(g_original_context, o_header, target, level, width, height,
-                              o_pixels) ||
-        !read_texture_content(g_shadow_context, g_header, target, level, width, height,
-                              g_pixels)) {
-        stop_shadow("unsupported_observation", call.site,
-                    "texture readback is unsupported for this observation");
+    const char *o_why = nullptr;
+    const char *g_why = nullptr;
+    const bool o_ok = read_texture_content(g_original_context, o_header, target, level,
+                                           width, height, o_pixels, &o_why);
+    const bool g_ok = o_ok
+        ? read_texture_content(g_shadow_context, g_header, target, level, width, height,
+                               g_pixels, &g_why)
+        : false;
+    if (!o_ok || !g_ok) {
+        char reason[256] = {};
+        std::snprintf(reason, sizeof reason,
+                      "texture readback is unsupported for this observation: %s %s (format %u)",
+                      o_ok ? "candidate" : "original",
+                      o_ok ? (g_why != nullptr ? g_why : "unknown")
+                           : (o_why != nullptr ? o_why : "unknown"),
+                      load_u32(o_header, 0x30));
+        stop_shadow("unsupported_observation", call.site, reason);
         return false;
     }
     if (o_pixels.size() != g_pixels.size() ||
