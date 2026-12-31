@@ -2230,7 +2230,7 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
     def test_native_observer_safety_controls(self):
         # The preexisting-error case establishes the observer's entry boundary
         # only. Internal descriptor-query error propagation is established by
-        # source inspection of the drain_errors calls.
+        # source inspection of the shared eu4_gl_readback_drain calls.
         for flag, code, reason in (
                 ("--observe-cube-inconsistent", 7, "cube_face_extent_mismatch"),
                 ("--observe-preexisting-error", 9, "preexisting_gl_error")):

@@ -241,13 +241,10 @@ static inline GLenum eu4_gl_read_framebuffer_color(GLuint fbo, GLenum read_buffe
         else glDisable(GL_SCISSOR_TEST);
         if (previous_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
         else glDisable(GL_FRAMEBUFFER_SRGB);
-        if (fbo != 0) {
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-            glReadBuffer((GLenum)selected_read_buffer);
-        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        glReadBuffer((GLenum)selected_read_buffer);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous_read_fbo);
-        if (previous_read_fbo != 0)
-            glReadBuffer((GLenum)previous_read_buffer);
+        glReadBuffer((GLenum)previous_read_buffer);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)previous_draw_fbo);
         glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)previous_renderbuffer);
         glDeleteRenderbuffers(1, &resolve_rb);
@@ -257,10 +254,9 @@ static inline GLenum eu4_gl_read_framebuffer_color(GLuint fbo, GLenum read_buffe
         glGetIntegerv(GL_READ_BUFFER, &selected_read_buffer);
         glReadBuffer(effective_read);
         error = read_bound_color(width, height, pixels);
-        if (fbo != 0) glReadBuffer((GLenum)selected_read_buffer);
+        glReadBuffer((GLenum)selected_read_buffer);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous_read_fbo);
-        if (previous_read_fbo != 0)
-            glReadBuffer((GLenum)previous_read_buffer);
+        glReadBuffer((GLenum)previous_read_buffer);
     }
     return error;
 }

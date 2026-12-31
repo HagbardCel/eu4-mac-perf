@@ -1241,7 +1241,7 @@ eu4_gl_live_set_render_target(void *handle, void *target) {
     const std::uint32_t old_b8 = load_u32(master, 0xb8);
     std::uint32_t width = 0, height = 0;
     if (target == nullptr) {
-        glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_default_fbo));
+        glBindFramebufferEXT(0x8d40, 0);
         width = load_u32(master, 0xa0);
         height = load_u32(master, 0xa4);
     } else {
@@ -1784,7 +1784,7 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
         store_u32(header, 0x0c, load_u32(header, 8));
     }
     glCheckFramebufferStatusEXT(0x8d40);
-    glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_default_fbo));
+    glBindFramebufferEXT(0x8d40, 0);
     store_u32(header, 0x30, format);
     store_u32(header, 0x28, width);
     store_u32(header, 0x2c, height);
@@ -1907,7 +1907,6 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     eu4_gl_live_index_state = &g_live_index_state;
     eu4_gl_live_vertex_count =
         reinterpret_cast<std::int32_t *>(image_base + kRvaGlVbCount);
-    eu4_gl_live_default_fbo = 0;
     eu4_gl_live_master_slot = reinterpret_cast<void **>(image_base + 0x2238570u);
     uint64_t text_lo = 0, text_hi = 0;
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {

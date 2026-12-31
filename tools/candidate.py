@@ -92,9 +92,48 @@ def gl_live_registration_inventory() -> dict[str, dict]:
             raise InspectionError("an authoritative GL registration symbol is malformed")
         return value[1:-1]
 
+    def argument_types(params: str) -> list[str]:
+        if not (params.startswith("(") and params.endswith(")")):
+            raise InspectionError("an authoritative GL registration parameter list is malformed")
+        declarations = params[1:-1].strip()
+        if not declarations or declarations == "void":
+            return ["none"] * 6
+        parts: list[str] = []
+        depth = 0
+        current: list[str] = []
+        for char in declarations:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            if char == "," and depth == 0:
+                parts.append("".join(current).strip())
+                current = []
+            else:
+                current.append(char)
+        parts.append("".join(current).strip())
+        result: list[str] = []
+        for part in parts:
+            if not part:
+                raise InspectionError("an authoritative GL registration parameter is malformed")
+            if "*" in part:
+                result.append("ptr")
+            elif "double" in part or "float" in part:
+                result.append("float")
+            elif any(token in part for token in ("uint", "unsigned", "size_t")):
+                result.append("unsigned")
+            elif any(token in part for token in ("int", "short", "long", "ssize_t")):
+                result.append("signed")
+            else:
+                raise InspectionError(
+                    "an authoritative GL registration parameter type is unsupported")
+        if len(result) > 6:
+            raise InspectionError("an authoritative GL registration has too many parameters")
+        return result + ["none"] * (6 - len(result))
+
     live = {}
     for fields in rows("EU4_GL_LIVE_SITES"):
-        if len(fields) < 10:
+        if len(fields) < 12:
             raise InspectionError("an authoritative gl-live row is malformed")
         selector = fields[0]
         if selector in live:
@@ -102,13 +141,13 @@ def gl_live_registration_inventory() -> dict[str, dict]:
         live[selector] = {
             "entry": int(fields[2], 16), "hook": int(fields[3], 16),
             "symbol": quoted(fields[4]), "live_wrapper": fields[8],
-            "shadow_wrapper": fields[9],
+            "shadow_wrapper": fields[9], "arguments": argument_types(fields[10]),
         }
     boundaries = {}
     for macro, kind in (("EU4_GL_SHADOW_MISSING_SITES", "missing"),
                         ("EU4_GL_SHADOW_UNCERTAIN_SITES", "uncertain")):
         for fields in rows(macro):
-            if len(fields) < 7:
+            if len(fields) < 9:
                 raise InspectionError("an authoritative shadow-boundary row is malformed")
             selector = fields[0]
             if selector in boundaries or selector in live:
@@ -116,6 +155,7 @@ def gl_live_registration_inventory() -> dict[str, dict]:
             boundaries[selector] = {
                 "entry": int(fields[2], 16), "hook": int(fields[3], 16),
                 "symbol": quoted(fields[4]), "wrapper": fields[6], "kind": kind,
+                "arguments": argument_types(fields[7]),
             }
     return {"live": live, "boundaries": boundaries}
 

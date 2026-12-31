@@ -117,21 +117,6 @@ static bool extension_supported(const char *extensions, const char *token) {
     return false;
 }
 
-/* One transaction-level finalization: consume every outstanding observation-
- * induced error. The first failure wins; a successful phase fails if any error
- * remains. Context-change failures return before this is reached. */
-static Eu4Status drain_errors(Eu4Status status, char *reason,
-                              size_t reason_size) {
-    GLenum first = GL_NO_ERROR;
-    for (GLenum error = glGetError(); error != GL_NO_ERROR;
-         error = glGetError()) {
-        if (first == GL_NO_ERROR) first = error;
-    }
-    if (first == GL_NO_ERROR || status != EU4_OK) return status;
-    return execution(reason, reason_size, "observation_gl_error 0x%x",
-                     (unsigned)first);
-}
-
 static GLint query_int(GLenum name) {
     GLint value = 0;
     glGetIntegerv(name, &value);
@@ -1006,7 +991,7 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     const bool cube = target == GL_TEXTURE_CUBE_MAP;
     GLint max_size = 0;
     glGetIntegerv(cube ? 0x851Cu : GL_MAX_TEXTURE_SIZE, &max_size);
-    Eu4Status limit_status = drain_errors(EU4_OK, reason, reason_size);
+    Eu4Status limit_status = eu4_gl_readback_drain(EU4_OK, reason, reason_size);
     if (limit_status != EU4_OK) return limit_status;
     if (max_size <= 0) {
         return unsupported(reason, reason_size,
@@ -1393,7 +1378,7 @@ static Eu4Status begin_phase(Eu4GlObservation *observation, int phase,
  * publish the phase only when it succeeded. */
 static Eu4Status finish_phase(Eu4Status status, Eu4GlObservation *observation,
                               int phase, char *reason, size_t reason_size) {
-    Eu4Status final = drain_errors(status, reason, reason_size);
+    Eu4Status final = eu4_gl_readback_drain(status, reason, reason_size);
     if (final == EU4_OK) {
         observation->state_present[phase] = true;
         observation->continuity_present[phase] = true;
@@ -2004,7 +1989,7 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
     } else {
         status = collect_continuity(observation, 1, reason, reason_size);
     }
-    Eu4Status final = drain_errors(status, reason, reason_size);
+    Eu4Status final = eu4_gl_readback_drain(status, reason, reason_size);
     if (final == EU4_OK) observation->continuity_present[1] = true;
     return final;
 }

@@ -71,10 +71,14 @@ int eu4_gl_shadow_test_drawable_change(void);
 int eu4_gl_shadow_test_restoration_failure(void);
 int eu4_gl_shadow_test_isolation_failure(void);
 int eu4_gl_shadow_test_missing_boundary(void);
+int eu4_gl_shadow_test_foreign_owner(void);
 int eu4_gl_shadow_test_missing_2d_line_width(void);
+int eu4_gl_shadow_test_texture_level_descriptors(void);
 int eu4_gl_shadow_test_update_vertex_buffer_multiple_inputs(void);
 int eu4_gl_shadow_test_master_binding_transition(void);
 int eu4_gl_shadow_test_missing_producer_attribution(void);
+int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle);
+void eu4_gl_capture_shadow_test_cleanup(void);
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
                                 uint32_t *entry_rva, uint32_t *hook_rva);
@@ -3411,8 +3415,12 @@ void control_shadow_execution_controls() {
           c, "shadow drawable update destroyed live G resources or failed lifecycle handling");
     check(eu4_gl_shadow_test_missing_boundary(),
           c, "callable missing boundary did not report missing implementation without a dispatch");
+    check(eu4_gl_shadow_test_foreign_owner(),
+          c, "a foreign shadow entry touched runtime state or entered reconstructed G");
     check(eu4_gl_shadow_test_missing_2d_line_width(),
           c, "draw2d-lines width argument did not retain its IEEE bits and type");
+    check(eu4_gl_shadow_test_texture_level_descriptors(),
+          c, "texture level descriptor mismatch was not a resource divergence");
     check(eu4_gl_shadow_test_update_vertex_buffer_multiple_inputs(),
           c, "update-vertex-buffer-multiple evidence omitted its upload ranges");
     check(eu4_gl_shadow_test_master_binding_transition(),
@@ -3736,6 +3744,33 @@ static bool render_native_drawable_frame(bool g_side, NSOpenGLContext *o_context
     return error == GL_NO_ERROR;
 }
 
+void control_shadow_timing_controls() {
+    const char *c = "shadow_timing_controls";
+    const int base = g_failures;
+    NSWindow *window = nil;
+    NSOpenGLContext *context = nil;
+    check(fixture_make_gl(4, 4, false, &window, &context),
+          c, "native timing test drawable could not be created");
+    if (window == nil || context == nil) return;
+    [context makeCurrentContext];
+    for (int settle = 1; settle >= 0; --settle) {
+        NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"eu4-shadow-timing-%d-%d", getpid(), settle]];
+        [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
+        [[NSFileManager defaultManager] createDirectoryAtPath:directory
+            withIntermediateDirectories:NO attributes:nil error:nil];
+        check(eu4_gl_capture_shadow_test_deadline(
+                  directory.fileSystemRepresentation, settle) == 1,
+              c, settle ? "cutoff did not settle the admitted invocation before publishing"
+                        : "an unsettled invocation was published before the hard deadline");
+        [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
+    }
+    eu4_gl_capture_shadow_test_cleanup();
+    [NSOpenGLContext clearCurrentContext];
+    [window orderOut:nil];
+    if (g_failures == base) pass(c);
+}
+
 void control_texture_readback_helpers() {
     const char *c = "texture_readback_helpers";
     const int base = g_failures;
@@ -3756,6 +3791,47 @@ void control_texture_readback_helpers() {
           c, "native readback test drawable could not be created");
     if (window == nil || context == nil) return;
     [context makeCurrentContext];
+    {
+        static const GLfloat clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
+        glClear(GL_COLOR_BUFFER_BIT);
+        GLuint restore_texture = 0, restore_fbo = 0;
+        glGenTextures(1, &restore_texture);
+        glBindTexture(GL_TEXTURE_2D, restore_texture);
+        uint8_t attachment[4 * 4 * 4] = {};
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, attachment);
+        glGenFramebuffers(1, &restore_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, restore_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, restore_texture, 0);
+        const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
+                              GL_FRAMEBUFFER_COMPLETE;
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        GLint saved_distinct_read = 0;
+        glGetIntegerv(GL_READ_BUFFER, &saved_distinct_read);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glReadBuffer(GL_FRONT);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, restore_fbo);
+        while (glGetError() != GL_NO_ERROR) {}
+        std::vector<uint8_t> default_pixels(4 * 4 * 4, 0);
+        const GLenum read_error = eu4_gl_read_framebuffer_color(
+            0, GL_BACK, 4, 4, 1, GL_RGBA8, default_pixels.data());
+        GLint bound_read_fbo = 0, distinct_read = 0, default_read = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound_read_fbo);
+        glGetIntegerv(GL_READ_BUFFER, &distinct_read);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glGetIntegerv(GL_READ_BUFFER, &default_read);
+        check(complete && read_error == GL_NO_ERROR &&
+                  bound_read_fbo == (GLint)restore_fbo &&
+                  distinct_read == saved_distinct_read &&
+                  default_read == GL_FRONT,
+              c, "framebuffer readback did not restore the default read buffer");
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+        glDeleteFramebuffers(1, &restore_fbo);
+        glDeleteTextures(1, &restore_texture);
+    }
     GLuint texture = 0;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
@@ -4639,6 +4715,7 @@ int main() {
         control_patch_transaction();
         control_reconstructed_gl_entry();
         control_shadow_execution_controls();
+        control_shadow_timing_controls();
         control_shared_drawable_equivalence();
         control_texture_readback_helpers();
     }

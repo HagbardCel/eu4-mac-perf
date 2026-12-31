@@ -119,8 +119,10 @@ target_link_options(eu4-metal-live PRIVATE
 
 add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
   renderer/live/eu4_gl_live.cpp renderer/live/eu4_gl_shadow.cpp
-  renderer/gl/drawable.mm)
-target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
+  renderer/gl/drawable.mm
+  tools/capture/gl_observation.c tools/capture/gl_serialize.mm
+  tools/capture/gl_interpose.mm)
+target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING EU4_GL_CAPTURE_TEST_HOST)
 target_compile_options(eu4-live-host PRIVATE -fvisibility=hidden)
 target_link_options(eu4-live-host PRIVATE
   "-Wl,-unexported_symbol,_eu4_gl_live_present"

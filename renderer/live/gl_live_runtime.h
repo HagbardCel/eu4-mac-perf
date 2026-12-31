@@ -37,9 +37,8 @@ struct Eu4GlLiveIndexState final {
 inline thread_local Eu4GlLiveIndexState *eu4_gl_live_index_state = nullptr;
 inline thread_local std::int32_t *eu4_gl_live_vertex_count = nullptr;
 
-/* Replacement wrappers bind the native drawable frame 0; shadow supplies the
- * same explicit state with its private drawable. */
-inline thread_local std::uint32_t eu4_gl_live_default_fbo = 0;
+/* Replacement wrappers bind the native default framebuffer directly; shadow
+ * supplies its own explicit state with its private drawable. */
 inline thread_local void **eu4_gl_live_master_slot = nullptr;
 
 #endif

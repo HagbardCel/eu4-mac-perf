@@ -4594,26 +4594,85 @@ class ShadowCaptureTests(unittest.TestCase):
         line_args = "0x1,0x5,0x2,0x3,0x3fc00000,0x0"
         line_inputs = (f"408:{sha256_bytes(bytes(408))},16:{sha256_bytes(bytes(16))},"
                        f"40:{sha256_bytes(bytes(40))},120:{sha256_bytes(bytes(120))}")
+        line_witness = {
+            "boundary_invocation": 2, "caller_rva": "0x15eae7c",
+            "context": "0x2000", "expected_missing_boundary": "missing_draw_2d_lines",
+            "forwarded": True, "kind": "glEnd", "sequence": 0, "thread": 1,
+        }
+
+        def line_acquire(report, pixels, *, witness=None):
+            def observation(observation):
+                if witness is not None:
+                    observation["submissions"].append(dict(witness))
+            return self.acquire(fixture, report=report, pixels=pixels,
+                                mutate=observation)
+
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
             args=line_args, inputs=line_inputs)
-        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        result, _ = line_acquire(report, pixels, witness=line_witness)
         self.assertTrue(result["ok"], result)
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,unsigned,none",
             args=line_args, inputs=line_inputs)
-        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        result, _ = line_acquire(report, pixels, witness=line_witness)
         self.assertFalse(result["ok"], result)
         self.assertIn("argument types disagree with its ABI", " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
             args=line_args, inputs=f"1:{sha256_bytes(b'x')}")
-        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        result, _ = line_acquire(report, pixels, witness=line_witness)
         self.assertFalse(result["ok"], result)
         self.assertIn("lacks its complete typed input evidence",
                       " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args="0x1,0x100000005,0x2,0x3,0x3fc00000,0x0", inputs=line_inputs)
+        result, _ = line_acquire(report, pixels, witness=line_witness)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("argument widths or unused slots disagree with its ABI",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args="0x1,0x5,0x2,0x3,0x3fc00000,0x1", inputs=line_inputs)
+        result, _ = line_acquire(report, pixels, witness=line_witness)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("argument widths or unused slots disagree with its ABI",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_inputs)
+        result, _ = line_acquire(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its pinned glEnd witness", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_inputs)
+        result, _ = line_acquire(report, pixels,
+                                 witness={**line_witness, "caller_rva": "0x1234"})
+        self.assertFalse(result["ok"], result)
+        self.assertIn("not its pinned glEnd", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_inputs)
+        report["invocations"][-1] = self.invocation(
+            compiled, "draw", "unimplemented")
+        report["issue"].update(
+            selector="draw",
+            entry_rva=f"0x{compiled['draw']['entry']:x}",
+            detail=(report["issue"]["detail"].replace(
+                "missing callable boundary for _GfxDraw2dLines",
+                "missing callable boundary for _GfxDraw")))
+        result, _ = line_acquire(report, pixels, witness=line_witness)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no callable missing boundary", " ".join(all_problems(result)))
 
         update_args = "0x1,0x2,0x3,0x4,0x1,0x0"
         update_inputs = (f"408:{sha256_bytes(bytes(408))},12:{sha256_bytes(bytes(12))},"

@@ -1276,6 +1276,8 @@ SHADOW_STARTUP_PATHS = (
     (0x12ED010, 0x12EF7F0, "sdl_gl_splash"),
     (0x15ED388, 0x15ED9FC, "graphics_settings_probe"),
 )
+# The pinned _GfxDraw2dLines body ends before _GfxCreateShader at 0x15eae97.
+SHADOW_DRAW_2D_LINES_BODY = (0x15EAD87, 0x15EAE97)
 
 
 def _shadow_detail(detail: object) -> dict[str, str] | None:
@@ -1309,14 +1311,6 @@ def _shadow_detail(detail: object) -> dict[str, str] | None:
     return fields
 
 
-SHADOW_MISSING_BOUNDARY_TYPES = {
-    "missing_destroy_index_buffer": "ptr,none,none,none,none,none",
-    "missing_generate_mipmaps": "ptr,ptr,none,none,none,none",
-    "missing_set_scissor": "ptr,ptr,none,none,none,none",
-    "missing_draw_indexed_instanced": "ptr,signed,signed,none,none,none",
-    "missing_draw_2d_lines": "ptr,signed,ptr,ptr,float,none",
-    "missing_update_vertex_buffer_multiple": "ptr,ptr,ptr,ptr,signed,none",
-}
 SHADOW_BOUNDARY_INPUT_LIMIT = 16 * 1024 * 1024
 
 
@@ -1333,15 +1327,33 @@ def _shadow_input_extents(fields: dict[str, str]) -> list[int]:
 
 
 def _verify_shadow_missing_boundary(selector: str, fields: dict[str, str],
-                                    integrity: list[str]) -> bool:
-    expected_types = SHADOW_MISSING_BOUNDARY_TYPES.get(selector)
-    if expected_types is None:
-        return True
+                                    boundary: dict, integrity: list[str]) -> bool:
+    arguments = boundary.get("arguments")
+    if not isinstance(arguments, list) or len(arguments) != 6 or \
+            any(kind not in ("ptr", "signed", "unsigned", "float", "none")
+                for kind in arguments):
+        integrity.append("the authoritative shadow-boundary ABI is malformed")
+        return False
+    expected_types = ",".join(arguments)
     if fields.get("arg_types") != expected_types:
         integrity.append(
             f"the callable boundary {selector} argument types disagree with its ABI")
         return False
     values = [int(item, 16) for item in fields["args"].split(",")]
+    for kind, value in zip(arguments, values):
+        if kind == "none":
+            fits = value == 0
+        elif kind == "signed":
+            fits = value <= 0x7FFFFFFF or 0xFFFFFFFF80000000 <= value <= 0xFFFFFFFFFFFFFFFF
+        elif kind in ("unsigned", "float"):
+            fits = value <= 0xFFFFFFFF
+        else:
+            fits = True
+        if not fits:
+            integrity.append(
+                f"the callable boundary {selector} argument widths or unused slots "
+                "disagree with its ABI")
+            return False
     sizes = _shadow_input_extents(fields)
     valid = True
     if selector == "missing_destroy_index_buffer":
@@ -1421,9 +1433,13 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         return
     try:
         expected_shadow = artifacts.gl_shadow_expected_inventory()
+        inventory = artifacts.gl_live_registration_inventory()
+        boundaries = inventory["boundaries"]
+        missing_boundaries = {selector for selector, row in boundaries.items()
+                              if row["kind"] == "missing"}
         expected_live = {
             selector: (row["live_wrapper"], row["entry"])
-            for selector, row in artifacts.gl_live_registration_inventory()["live"].items()
+            for selector, row in inventory["live"].items()
         }
         live_index = artifacts.gl_live_sites(Path(library["path"]))
     except (artifacts.InspectionError, OSError, KeyError) as error:
@@ -1553,6 +1569,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             integrity.append("a shadow invocation attribution is malformed")
             return
         selector = hook_order[site]
+        if record_outcome == "unimplemented" and selector not in missing_boundaries:
+            integrity.append("an unimplemented outcome names no callable missing boundary")
+            return
         if parent == 0 and _address(caller) == 0:
             integrity.append("a top-level shadow invocation has no caller identity")
             return
@@ -1646,6 +1665,10 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         if detail_fields is None:
             integrity.append("the first shadow issue lacks input or effect evidence")
             return
+        if issue["kind"] == "missing_implementation" and selector not in missing_boundaries:
+            integrity.append(
+                "a missing-implementation issue names no callable missing boundary")
+            return
         if issue["kind"] in SHADOW_DISCREPANCY_KINDS and (
                 "expected" not in detail_fields or not detail_fields["expected"] or
                 "actual" not in detail_fields or not detail_fields["actual"]):
@@ -1658,7 +1681,8 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     detail_fields.get("actual") != actual:
                 integrity.append("a missing-implementation issue lacks its callable boundary evidence")
                 return
-            if not _verify_shadow_missing_boundary(selector, detail_fields, integrity):
+            if not _verify_shadow_missing_boundary(
+                    selector, detail_fields, boundaries[selector], integrity):
                 return
         if issue["kind"] in SHADOW_DISCREPANCY_KINDS and \
                 detail_fields.get("inputs") == "none":
@@ -1741,6 +1765,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
     if not isinstance(submissions, list):
         integrity.append("the shadow submission evidence is malformed")
         return
+    line_end_witness = False
     for event in submissions:
         if not isinstance(event, dict):
             integrity.append("a shadow submission record is malformed")
@@ -1764,6 +1789,12 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     not _integer(event.get("thread")) or event["thread"] != issue.get("thread"):
                 integrity.append("unsupported work inside a missing boundary lacks its issue binding")
                 return
+            if boundary == "missing_draw_2d_lines":
+                if event.get("kind") != "glEnd" or not (
+                        SHADOW_DRAW_2D_LINES_BODY[0] <= caller < SHADOW_DRAW_2D_LINES_BODY[1]):
+                    integrity.append("the draw2d-lines boundary witness is not its pinned glEnd")
+                    return
+                line_end_witness = True
             continue
         if "startup_unobserved" in event:
             caller = _address(event.get("caller_rva"))
@@ -1776,6 +1807,10 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     not event.get("startup_unobserved"):
                 integrity.append("unclassified startup O work is not an independent pinned path")
                 return
+    if isinstance(issue, dict) and issue.get("kind") == "missing_implementation" and \
+            issue.get("selector") == "missing_draw_2d_lines" and not line_end_witness:
+        integrity.append("the draw2d-lines missing boundary lacks its pinned glEnd witness")
+        return
     if outcome == "clean_coverage" and issue is not None:
         integrity.append("a shadow issue is present without a discrepancy or incomplete outcome")
         return
