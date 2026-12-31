@@ -37,8 +37,8 @@ presentation, missing-boundary/missing-producer attribution, terminal
 isolation/restoration failures and all 46 shadow prefixes; DSH plugin
 integration passes 35/35; `git diff --check` is clean.
 
-**Authentic Phase 0 exit result (2026-12-31, clean revision `6da59c2b`):**
-acquisition `/Users/fabian/eu4-science/research/dsh-gl-ohuax1n7/gl-shadow`
+**Authentic Phase 0 exit result (2026-12-31, clean revision `8124dd52`):**
+acquisition `/Users/fabian/eu4-science/research/dsh-gl-afnza30_/gl-shadow`
 started the pinned EU4 executable from initialization with the 60 s bounded
 shadow request and the pinned `venice_paused.eu4` save from a clean worktree
 (`worktree_dirty: false`, verified candidate and observer digests, process

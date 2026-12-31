@@ -129,8 +129,8 @@ single-sample presentation, missing-boundary and missing-producer attribution,
 master self-pointer/reset isolation, terminal isolation/restoration failure
 exits and all 46 shadow prefixes; DSH plugin integration passes 35/35; `git
 diff --check` is clean. The repeated clean-revision operator-bound acquisition
-at `6da59c2b` (acquisition
-`/Users/fabian/eu4-science/research/dsh-gl-ohuax1n7/gl-shadow`) passed with
+at `8124dd52` (acquisition
+`/Users/fabian/eu4-science/research/dsh-gl-afnza30_/gl-shadow`) passed with
 `worktree_dirty: false`, all 46 hooks installed, 22 reached selectors with
 105 reached calls and 101 dispatches (one failure), `_GfxPresent` invocation
 105 dispatch and failure, one exact O/G comparison

@@ -138,8 +138,8 @@ Use exact symbol matches to open the function that owns the current effect. For 
   capture observer records bounded O submission summaries while excluding
   shadow-context GL calls, and classifies unsupported or immediate-mode
   operations instead of silently bypassing them.
-- **Authentic Phase 0 result (2026-12-31, clean `6da59c2b`).** Acquisition
-  `dsh-gl-ohuax1n7` re-ran the pinned executable from initialization with the
+- **Authentic Phase 0 result (2026-12-31, clean `8124dd52`).** Acquisition
+  `dsh-gl-afnza30_` re-ran the pinned executable from initialization with the
   pinned save after the review corrections. All 46 hooks installed; 22
   selectors were reached across 105 calls with 101 dispatches (one failure),
   and G executed through the observed startup route to `_GfxPresent`
