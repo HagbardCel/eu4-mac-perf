@@ -74,6 +74,12 @@ struct MappedObject {
     std::vector<uint8_t> last_o;
 };
 
+struct ReleasedObject {
+    void *object = nullptr;
+    ObjectKind kind = ObjectKind::State;
+    void *shadow = nullptr;
+};
+
 enum class ArgumentType : uint8_t {
     None = 0,
     Pointer,
@@ -161,6 +167,7 @@ uint64_t g_owner_thread_id = 0;
 int32_t g_vertex_count = 0;
 
 std::vector<MappedObject> g_objects;
+std::vector<ReleasedObject> g_released;
 std::vector<uint8_t> g_master;
 void *g_shadow_master = nullptr;
 CGLContextObj g_shadow_context = nullptr;
@@ -368,6 +375,11 @@ bool owned_shadow_object(ObjectKind kind) {
 
 MappedObject *replace_mapping(void *object, ObjectKind kind, void *shadow,
                               std::vector<uint8_t> auxiliary = {}) {
+    g_released.erase(std::remove_if(g_released.begin(), g_released.end(),
+                                    [&](const ReleasedObject &entry) {
+                                        return entry.object == object;
+                                    }),
+                     g_released.end());
     for (auto &entry : g_objects) {
         if (entry.object == object) {
             if (entry.shadow != nullptr && entry.shadow != shadow &&
@@ -416,6 +428,37 @@ void destroy_mapping_object(void *object, bool free_shadow) {
         g_objects.erase(it);
         return;
     }
+}
+
+// A destroyed engine binding remains in the master until the next setter, so
+// keep the O/G pointer pair as a tombstone for master comparison without
+// exposing it to active producer lookups. Address reuse clears it.
+void release_mapping(void *object, bool free_shadow) {
+    for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
+        if (it->object != object) continue;
+        g_released.push_back({object, it->kind, it->shadow});
+        if (free_shadow && it->shadow != nullptr && owned_shadow_object(it->kind))
+            ::operator delete(it->shadow);
+        if (it->shader_attributes != nullptr) ::operator delete(it->shader_attributes);
+        g_objects.erase(it);
+        return;
+    }
+}
+
+bool has_released_identity(const void *object, ObjectKind kind) {
+    for (const auto &entry : g_released)
+        if (entry.object == object && entry.kind == kind) return true;
+    return false;
+}
+
+bool texture_kind(ObjectKind kind);
+
+bool has_object_identity(const void *object, ObjectKind kind) {
+    MappedObject *mapping = find_mapping(const_cast<void *>(object));
+    if (mapping != nullptr && (mapping->kind == kind ||
+        (texture_kind(kind) && texture_kind(mapping->kind))))
+        return true;
+    return has_released_identity(object, kind);
 }
 
 void record_issue_effect(const char *effect, const std::string &expected,
@@ -871,11 +914,10 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
         MappedObject *mapping = find_mapping(o_pointer);
         if (field.kind == ObjectKind::State) {
             if (mapping == nullptr) mapping = map_default_state(o_pointer);
-            if (mapping == nullptr || mapping->kind != ObjectKind::State)
+            if ((mapping == nullptr || mapping->kind != ObjectKind::State) &&
+                !has_released_identity(o_pointer, ObjectKind::State))
                 missing |= field.bit;
-        } else if (field.kind == ObjectKind::Texture) {
-            if (mapping == nullptr || !texture_kind(mapping->kind)) missing |= field.bit;
-        } else if (mapping == nullptr || mapping->kind != field.kind) {
+        } else if (!has_object_identity(o_pointer, field.kind)) {
             missing |= field.bit;
         }
     }
@@ -884,8 +926,7 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields = nullptr,
         void *o_pointer = nullptr;
         std::memcpy(&o_pointer, o_bytes + offset, sizeof o_pointer);
         if (o_pointer == nullptr) continue;
-        MappedObject *mapping = find_mapping(o_pointer);
-        if (mapping == nullptr || mapping->kind != ObjectKind::VertexBuffer)
+        if (!has_object_identity(o_pointer, ObjectKind::VertexBuffer))
             missing |= 1u << (12u + slot);
     }
     // Constant-buffer slots are documented external inputs owned by the
@@ -1221,8 +1262,12 @@ bool compare_pointer_field(const uint8_t *o_bytes, const uint8_t *g_bytes,
     std::memcpy(&g_pointer, g_bytes + offset, sizeof g_pointer);
     if (o_pointer == nullptr) return g_pointer == nullptr;
     MappedObject *mapping = find_mapping(o_pointer);
-    if (mapping == nullptr || mapping->kind != kind) return g_pointer == nullptr;
-    return g_pointer == mapping->shadow;
+    if (mapping != nullptr && mapping->kind == kind)
+        return g_pointer == mapping->shadow;
+    for (const auto &released : g_released)
+        if (released.object == o_pointer && released.kind == kind)
+            return g_pointer == released.shadow;
+    return g_pointer == nullptr;
 }
 
 bool compare_master(const uint8_t *o_master, const char *kind_reason) {
@@ -1792,7 +1837,7 @@ void finish_destroy_shader(Call &call, void *result, void *shader) {
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
         eu4_gl_live_destroy_shader(shadow);
     });
-    if (!g_stopped && shader != nullptr) remove_mapping(shader);
+    if (!g_stopped && shader != nullptr) release_mapping(shader, false);
 }
 
 // ---- texture -------------------------------------------------------------
@@ -2205,7 +2250,7 @@ void finish_clear_texture(Call &call, void *result, void *header) {
         return;
     }
     commit_object_o(*mapping, header, kTextureExtent);
-    destroy_mapping_object(header, true);
+    release_mapping(header, true);
 }
 
 bool prepare_create_render_target(Call &call, void *handle, uint32_t samples) {
@@ -3712,7 +3757,7 @@ void finish_destroy_vertex_buffer(Call &call, void *header) {
         eu4_gl_live_destroy_vertex_buffer(call.shadow_objects[0]);
     });
     eu4_gl_live_vertex_count = nullptr;
-    if (!g_stopped && header != nullptr) remove_mapping(header);
+    if (!g_stopped && header != nullptr) release_mapping(header, false);
 }
 
 bool prepare_viewport(Call &call, void *master, const void *viewport) {
@@ -4458,6 +4503,7 @@ void test_reset_shadow(void) {
             ::operator delete(entry.shader_attributes);
     }
     g_objects.clear();
+    g_released.clear();
     g_master.clear();
     g_shadow_master = nullptr;
     g_stopped = false;
