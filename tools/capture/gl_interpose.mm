@@ -635,6 +635,7 @@ static CGLContextObj g_shadow_present_context;
 static bool g_shadow_present_active;
 static bool g_shadow_present_observed;
 static bool g_shadow_engine_started;
+static bool g_shadow_close_after_dispatch;
 
 struct Transaction {
     Eu4GlAcquisition acquisition;
@@ -946,6 +947,10 @@ void eu4_gl_capture_shadow_left(const char *selector, uint64_t invocation) {
             g_shadow_present_active = false;
             g_shadow_present_observed = false;
         }
+        if (g_shadow_close_after_dispatch) {
+            g_shadow_close_after_dispatch = false;
+            if (g_acquisition.load() != nullptr) close_transaction();
+        }
         pthread_mutex_unlock(&g_transaction_lock);
     }
 }
@@ -992,6 +997,10 @@ void eu4_gl_capture_shadow_dispatched(const char *selector, uint32_t entry_rva,
         NSMutableDictionary *site = shadow_site(selector);
         shadow_update_count(site, @"dispatched");
         if (status != 0) shadow_update_count(site, @"dispatch_failures");
+        if (g_shadow_close_after_dispatch) {
+            g_shadow_close_after_dispatch = false;
+            if (g_acquisition.load() != nullptr) close_transaction();
+        }
         pthread_mutex_unlock(&g_transaction_lock);
     }
 }
@@ -1043,11 +1052,11 @@ void eu4_gl_capture_shadow_issue(const char *kind, const char *selector,
                 }
                 close_transaction();
             }
-        } else {
-            Transaction *tx = g_acquisition.load();
-            if (tx != nullptr && g_shadow_issue_frame_seen &&
-                strcmp(g_shadow_issue_selector, "present") == 0)
-                close_transaction();
+        } else if (g_shadow_issue_frame_seen &&
+                   strcmp(g_shadow_issue_selector, "present") == 0) {
+            // The active present dispatch reports its outcome next; keep the
+            // transaction open until then so dispatch accounting is retained.
+            g_shadow_close_after_dispatch = true;
         }
         pthread_mutex_unlock(&g_transaction_lock);
     }
