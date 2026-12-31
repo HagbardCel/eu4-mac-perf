@@ -1709,6 +1709,20 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                 integrity.append("unsupported O work precedes or contradicts the shadow verdict")
                 return
             continue
+        if "expected_missing_boundary" in event:
+            caller = _address(event.get("caller_rva"))
+            context = _address(event.get("context"))
+            boundary = event.get("expected_missing_boundary")
+            boundary_invocation = event.get("boundary_invocation")
+            if not isinstance(issue, dict) or issue.get("kind") != "missing_implementation" or \
+                    issue.get("selector") != boundary or \
+                    issue.get("invocation") != boundary_invocation or \
+                    caller in (None, 0) or context in (None, 0) or \
+                    engine_context in (None, 0) or context != engine_context or \
+                    not _integer(event.get("thread")) or event["thread"] != issue.get("thread"):
+                integrity.append("unsupported work inside a missing boundary lacks its issue binding")
+                return
+            continue
         if "startup_unobserved" in event:
             caller = _address(event.get("caller_rva"))
             context = _address(event.get("context"))

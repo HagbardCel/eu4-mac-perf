@@ -604,6 +604,14 @@ static NSMutableArray *g_shadow_post_issue_invocations;
 static const NSUInteger kShadowInvocationBound = 65536;
 static bool g_shadow_invocation_overflow;
 static bool g_shadow_issue_set;
+
+struct ShadowActiveFrame {
+    uint64_t invocation;
+    uint64_t thread;
+    char selector[64];
+};
+static ShadowActiveFrame g_shadow_active_frames[64];
+static int g_shadow_active_depth;
 static char g_shadow_issue_kind[64];
 static char g_shadow_issue_selector[64];
 static char g_shadow_issue_reason[512];
@@ -873,6 +881,7 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
                            installed != nullptr ? installed : "");
         shadow_copy_string(g_shadow_hooks_record, sizeof g_shadow_hooks_record,
                            hooks != nullptr ? hooks : "");
+        g_shadow_active_depth = 0;
         if (g_shadow_invocations == nil) g_shadow_invocations = [NSMutableArray array];
         if (g_shadow_invocation_index == nil)
             g_shadow_invocation_index = [NSMutableDictionary dictionary];
@@ -910,6 +919,15 @@ void eu4_gl_capture_shadow_entered(const char *selector, uint32_t entry_rva,
             if (current != nullptr) {
                 shadow_adopt_transaction_context(*active, current, thread);
             }
+        }
+        if (selector != nullptr && g_shadow_active_depth < 64) {
+            ShadowActiveFrame &frame = g_shadow_active_frames[g_shadow_active_depth];
+            frame.invocation = invocation;
+            frame.thread = thread;
+            shadow_copy_string(frame.selector, sizeof frame.selector, selector);
+            ++g_shadow_active_depth;
+        } else if (selector != nullptr) {
+            shadow_mark_incomplete(active, @"shadow_active_depth_overflow");
         }
         if (!nested && selector != nullptr && strcmp(selector, "present") == 0) {
             if (g_shadow_present_active) {
@@ -963,6 +981,9 @@ void eu4_gl_capture_shadow_left(const char *selector, uint64_t invocation) {
     if (!g_config.gl_shadow) return;
     @autoreleasepool {
         pthread_mutex_lock(&g_transaction_lock);
+        if (g_shadow_active_depth > 0 &&
+            g_shadow_active_frames[g_shadow_active_depth - 1].invocation == invocation)
+            --g_shadow_active_depth;
         if (selector != nullptr && strcmp(selector, "present") == 0 &&
             g_shadow_present_active && g_shadow_present_invocation == invocation) {
             if (!g_shadow_present_observed) {
@@ -1982,11 +2003,19 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             if (blocked != nil) {
                 event[@"context"] = current_context != nullptr
                     ? [NSString stringWithFormat:@"%p", current_context] : @"";
+                const ShadowActiveFrame *active_frame = g_shadow_active_depth > 0
+                    ? &g_shadow_active_frames[g_shadow_active_depth - 1] : nullptr;
+                const bool missing_boundary = active_frame != nullptr &&
+                    strncmp(active_frame->selector, "missing_", 8) == 0 &&
+                    !g_shadow_issue_set;
                 NSString *startup_path = shadow_independent_startup_path(
                     tx, caller_rva, current_context);
                 if (startup_path != nil) {
                     event[@"startup_unobserved"] = blocked;
                     event[@"startup_path"] = startup_path;
+                } else if (missing_boundary) {
+                    event[@"expected_missing_boundary"] = text(active_frame->selector);
+                    event[@"boundary_invocation"] = @(active_frame->invocation);
                 } else {
                     tx->status = fatal ? @"failed" : @"unsupported";
                     tx->failure = blocked;
