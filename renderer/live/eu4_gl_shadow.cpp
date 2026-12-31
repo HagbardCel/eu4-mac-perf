@@ -1377,6 +1377,12 @@ bool prepare_state_setter(Call &call, void **handle, const void *state, uint32_t
     if (o_state == nullptr) o_state = load_pointer(o_master, field);
     void *g_state = mapped_state_object(o_state);
     if (o_state != nullptr && g_state == nullptr) {
+        if (eu4_live_range_readable(o_state, size))
+            snapshot_bytes(call, 0, o_state, size);
+        record_issue_effect("state producer",
+                            "state object created by the reconstructed state producer",
+                            "no mapped reconstructed state object");
+        dispatch_record(call.site, false);
         stop_shadow("missing_implementation", call.site,
                     "missing producer state-object creation");
         return false;

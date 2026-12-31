@@ -26,11 +26,26 @@ Verification completed locally: both Release architectures build; `eu4-live-host
 passes 419 arm64 / 426 x86-64 native checks, including all 36 candidate
 prefixes plus three harness-owned missing-boundary prefixes installed
 together, master self-pointer/reset-isolation controls and preflight negatives;
-the full Python suite passes 412 tests (18 skipped for unavailable
-native/platform prerequisites); DSH plugin integration passes 35/35.
-**Authentic Phase 0 launch and exit evidence have not yet been acquired**, so
-this remains a development candidate. The budget split between transferred
-candidate work and incremental Phase 0 harness work, and the remaining approval
+the ASAN native host passes 419 checks with no sanitizer finding; the full
+Python suite passes 412 tests (4 skipped in the final environment); DSH plugin integration passes 35/35.
+
+**Authentic Phase 0 exit result (2026-12-31):** acquisition
+`/Users/fabian/eu4-science/research/dsh-gl-09jv3dov/gl-shadow` started the
+pinned EU4 executable from initialization with the 60 s bounded shadow
+request and the pinned `venice_paused.eu4` save. It retained all 39 installed
+shadow hooks, 22 reached selectors (105 reached calls, 2 dispatched, 1 failed
+dispatch), an earliest confirmed **missing-implementation discrepancy**, and
+the retained 1728×1117 O frame (`frame-0-pre.bgra`, SHA-256 `69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`).
+The first issue is at invocation 2, caller `0x15e9a38`, `_GfxSetBlendState`
+entry `0x15ea0bf`: reason `missing producer state-object creation`; the 72-byte
+supplied state descriptor digest is
+`3526109838aa194753bc639db2ce6d71ba5ce5a7ad5d602262782008d802fdbf`.
+The launch was isolated and loaded, stopped by the owner, and reaped;
+display settings and the staged continuation were restored. This is the
+current Phase 0 handoff item: produce the default state objects supplied by
+the unshadowed initialization path through registered G state production
+rather than copying O state. The budget split between transferred candidate
+work and incremental Phase 0 harness work, and the remaining approval
 requirement, are recorded in the Phase 0 budget entry.
 
 ## Migration orientation

@@ -126,6 +126,18 @@ Use exact symbol matches to open the function that owns the current effect. For 
   observer records bounded O submission summaries while excluding
   shadow-context GL calls, without entering workload projection or its
   operation limit.
+- **Authentic Phase 0 finding (2026-12-31).** Acquisition
+  `dsh-gl-09jv3dov` ran the pinned executable from initialization with the
+  pinned paused save and all 39 shadow hooks. Before any presentation was
+  compared, `_GfxSetBlendState` invocation 2 (caller `0x15e9a38`, entry
+  `0x15ea0bf`) supplied a 72-byte state object that had no registered G
+  producer; the run retained that as the first `missing_implementation`
+  discrepancy, stopped G dispatch, observed the next O presentation
+  (invocation 105) and retained its O frame. The 22 reached selectors included
+  one successful `initialize_texture` dispatch; the remainder were observed
+  after the stop. This identifies default state production on the unshadowed
+  initialization path as the next renderer work item, not a reason to copy O
+  state into the shadow.
 - **Controls.** Python mode/request/admission/verification controls live in
   `tests/test_capture.py::ShadowCaptureTests`; native trampoline, actual
   36-prefix installation and preflight controls live in

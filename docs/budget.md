@@ -77,25 +77,25 @@ shadow/replay loop is cut over under Phase 4.
 | — Engine reconstruction (`renderer/engine/gfx_set_textures.*`) | 59 | 0 | +59 |
 | — Qualification contracts (`validation/function_compare.py`) | 767 | 64 | +703 |
 | — Candidate contract controls (`tests/test_trace.py`) | 822 | 145 | +677 |
-| **Incremental Phase 0 harness** | **5,986** | **214** | **+5,772** |
-| — Live shadow runtime and transition integration (`renderer/live/`) | 4,253 | 80 | +4,173 |
-| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 1,142 | 113 | +1,029 |
+| **Incremental Phase 0 harness** | **6,011** | **214** | **+5,797** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 4,259 | 80 | +4,179 |
+| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 1,161 | 113 | +1,048 |
 | — Qualification controls (`validation/live_host.mm`) | 113 | 0 | +113 |
 | — Harness controls (`tests/test_capture.py`) | 394 | 1 | +393 |
 | — Shared GL context helper (`renderer/gl/context.h`) | 53 | 0 | +53 |
 | — Shared evidence/launch plumbing (`tools/evidence.py`, `tools/original_process.py`) | 19 | 9 | +10 |
 | — Build (`CMakeLists.txt`) | 2 | 1 | +1 |
 | — Native agent routing (`dsh/run.py`) | 10 | 10 | 0 |
-| **Total maintained source census (transferred + incremental)** | **8,019** | **425** | **+7,594** |
+| **Total maintained source census (transferred + incremental)** | **8,044** | **425** | **+7,619** |
 The grouped census measures **88,456** maintained LOC at baseline `a2c543d7`
 (the preceding recorded total was 88,458, a pre-existing 2-line difference)
-and **96,050** at this candidate: **+7,594 net maintained LOC** (gross
-+8,019/−425). Of that increase, **1,822 net LOC** is the persistent candidate's
+and **96,075** at this candidate: **+7,619 net maintained LOC** (gross
++8,044/−425). Of that increase, **1,822 net LOC** is the persistent candidate's
 transferred renderer/qualification/test work listed above, reported separately
 so it is not presented as new harness design. The incremental Phase 0 harness
-is **+5,772 net harness LOC** (+5,986/−214). The plan estimate was 1,150–2,200
+is **+5,797 net harness LOC** (+6,011/−214). The plan estimate was 1,150–2,200
 net harness LOC; the measured incremental harness exceeds the estimate maximum
-by 3,572. No budget capacity is claimed by this section until that approval is
+by 3,597. No budget capacity is claimed by this section until that approval is
 recorded. **Operator approval for the incremental harness increase is required
 before merge.** The split above was calculated from the baseline/candidate/
 working file overlays; net attribution reconciles to the census total, while
@@ -103,13 +103,17 @@ gross attribution can differ where a transferred line was later modified by
 the harness.
 
 Verification (candidate worktree): both Release architectures build;
-`python3.14 -m unittest discover -s tests` passes 412 tests (18 skipped for
-unavailable native/platform prerequisites); DSH plugin integration passes
-35/35; `eu4-live-host` passes 417 arm64 / 424 x86-64 native checks including
-all 36 real shadow prefixes installed together, trampoline execution and
-preflight negatives; `git diff --check` is clean. Authentic EU4 shadow execution
-and its first real route issue remain unrun in this candidate; they are the
-Phase 0 exit evidence and belong to the operator-bound live run.
+`python3.14 -m unittest discover -s tests` passes 412 tests (4 skipped in the final environment); DSH plugin integration passes
+35/35; `eu4-live-host` passes 419 arm64 / 426 x86-64 native checks including
+all 36 candidate shadow prefixes plus the three harness-owned missing-boundary
+prefixes installed together, master self-pointer/reset-isolation controls,
+trampoline execution and preflight negatives; the ASAN native host passes 419
+checks with no sanitizer finding; `git diff --check` is clean. The
+operator-bound authentic acquisition `dsh-gl-09jv3dov` ran from initialization
+and retained a confirmed first `missing_implementation` discrepancy (no
+registered producer for the default state object supplied to `_GfxSetBlendState`
+at invocation 2), with its O frame and clean display/settings/process
+restoration; this is the Phase 0 exit result and handoff item.
 
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 

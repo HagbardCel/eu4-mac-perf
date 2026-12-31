@@ -922,9 +922,9 @@ void eu4_gl_capture_shadow_issue(const char *kind, const char *selector,
             g_shadow_issue_caller = caller;
             shadow_copy_string(g_shadow_issue_detail, sizeof g_shadow_issue_detail,
                                detail != nullptr ? detail : "");
-            g_shadow_issue_ms = monotonic_ms();
-            g_shadow_issue_presentation = g_shadow_presentation_count;
             Transaction *tx = g_acquisition.load();
+            g_shadow_issue_ms = tx != nullptr ? monotonic_ms() - tx->start_ms : 0;
+            g_shadow_issue_presentation = g_shadow_presentation_count;
             if (tx != nullptr && strcmp(g_shadow_issue_kind, "restoration_failure") == 0) {
                 if (!tx->failure) {
                     tx->failure = @"shadow_restoration_failure";
@@ -1350,7 +1350,15 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                                           context.CGLContextObj];
             }
             bool mine = tx && !tx->failure && current &&
-                tx->context == context.CGLContextObj && tx->thread == thread;
+                (CGLContextObj)current != g_shadow_context;
+            if (mine && tx->context == nullptr) {
+                tx->context = context.CGLContextObj;
+                tx->share_group = CGLGetShareGroup(context.CGLContextObj);
+                tx->thread = thread;
+                tx->report[@"thread"] = @(thread);
+                tx->report[@"context"] = [NSString stringWithFormat:@"%p",
+                                          context.CGLContextObj];
+            }
             bool close = false;
             if (mine) {
                 Eu4GlObservation observation = {};
@@ -2228,7 +2236,18 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
             CGLContextObj current = CGLGetCurrentContext();
-            shadow_adopt_transaction_context(tx, current, thread);
+            if (g_config.gl_shadow) {
+                shadow_adopt_transaction_context(tx, current, thread);
+                retain_metadata(tx, tx.lifecycle, @{
+                    @"before_submission": @(tx.submissions.count),
+                    @"kind": kind, @"name": @(name), @"action": action,
+                    @"thread": @(thread),
+                    @"context": [NSString stringWithFormat:@"%p", current],
+                    @"resolved": @(resolved),
+                });
+                pthread_mutex_unlock(&g_transaction_lock);
+                return;
+            }
             reanchor_empty_transaction(tx, current, thread);
             if (thread != tx.thread || current != tx.context) {
                 tx.status = @"incomplete";
