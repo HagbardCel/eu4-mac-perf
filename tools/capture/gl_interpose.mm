@@ -1024,7 +1024,9 @@ void eu4_gl_capture_shadow_issue(const char *kind, const char *selector,
             shadow_record_issue(kind, selector, entry_rva, invocation, parent, thread,
                                 caller, reason, detail);
             Transaction *tx = g_acquisition.load();
-            if (tx != nullptr && strcmp(g_shadow_issue_selector, "present") == 0) {
+            if (tx != nullptr && strcmp(g_shadow_issue_selector, "present") == 0 &&
+                g_shadow_present_active && g_shadow_present_observed &&
+                g_shadow_last_present_invocation == g_shadow_present_invocation) {
                 shadow_write_issue_frame(*tx);
             }
         }
