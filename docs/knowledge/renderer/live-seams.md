@@ -138,6 +138,16 @@ Use exact symbol matches to open the function that owns the current effect. For 
   capture observer records bounded O submission summaries while excluding
   shadow-context GL calls, and classifies unsupported or immediate-mode
   operations instead of silently bypassing them.
+- **Authentic Phase 0 result (2026-12-31, clean `6da59c2b`).** Acquisition
+  `dsh-gl-ohuax1n7` re-ran the pinned executable from initialization with the
+  pinned save after the review corrections. All 46 hooks installed; 22
+  selectors were reached across 105 calls with 101 dispatches (one failure),
+  and G executed through the observed startup route to `_GfxPresent`
+  invocation 105. The first issue is a verified `frame_divergence`
+  with exact presentation correspondence: O frame `69d41a88…`, paired G frame
+  `1de26c7a…`, 239 differing UI-region pixels, one present dispatch and one
+  dispatch failure. The acquisition `discrepancy` is accepted by the verifier;
+  the earlier `dsh-gl-09jv3dov` default-state issue is superseded.
 - **Controls.** Python mode/request/admission/verification controls live in
   `tests/test_capture.py::ShadowCaptureTests`; native trampoline, all 46-prefix
   installation, default-state production, constant-buffer aliases, recycled

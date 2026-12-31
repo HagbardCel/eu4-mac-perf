@@ -37,18 +37,31 @@ presentation, missing-boundary/missing-producer attribution, terminal
 isolation/restoration failures and all 46 shadow prefixes; DSH plugin
 integration passes 35/35; `git diff --check` is clean.
 
-**Historical authentic Phase 0 result (2026-12-31):** acquisition
-`/Users/fabian/eu4-science/research/dsh-gl-09jv3dov/gl-shadow` started the
-pinned executable from initialization with the 60 s bounded shadow request and
-the pinned `venice_paused.eu4` save. It retained all 39 hooks installed at that
-revision, an earliest `missing_implementation` issue for the default state
-supplied to `_GfxSetBlendState` invocation 2, and the O frame. That attribution
-was superseded by this correction: default states are now produced through
-shared initialization rules, preparation failures no longer manufacture a
-failed dispatch, and presentation accounting excludes unrelated startup
-flushes. The clean-revision operator-bound acquisition replaces this historical
-run as the Phase 0 exit evidence once executed; the budget split and remaining
-approval requirement are recorded in the Phase 0 budget entry.
+**Authentic Phase 0 exit result (2026-12-31, clean revision `6da59c2b`):**
+acquisition `/Users/fabian/eu4-science/research/dsh-gl-ohuax1n7/gl-shadow`
+started the pinned EU4 executable from initialization with the 60 s bounded
+shadow request and the pinned `venice_paused.eu4` save from a clean worktree
+(`worktree_dirty: false`, verified candidate and observer digests, process
+reaped, display settings and continuation restored). All 46 shadow hooks were
+installed; 22 selectors were reached across 105 calls, with 101 reconstructed
+dispatches (one failure), and the first confirmed issue is a genuine
+**frame divergence** at `_GfxPresent` invocation 105 (`caller_rva 0x149db0e`,
+`entry_rva 0x15ea6cb`). The O frame
+(`frame-0-pre.bgra`, 1728×1117 BGRA8, SHA-256
+`69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`) and the
+paired G frame (`frame-0-g.bgra`, SHA-256
+`1de26c7a35703a102ef1b1a7817b82573e964a3e25fef0248b5ceffa6afd5d2d`) differ
+on 239 pixels in the upper UI region while matching in extent and layout.
+Presentation correspondence is exact: one observed engine presentation
+(`observed_invocations: [105]`), one compared, zero matched, one mismatched;
+the present site records one reconstructed dispatch and one dispatch failure;
+retained bytes equal the two retained frames (`15,441,408`) and the verifier
+accepts the acquisition with outcome `discrepancy`. This is the first Phase 0
+discrepancy for the inner loop: reconstructed G differs from O by a bounded
+UI-region pixel set on the recorded startup frame. The earlier historical
+acquisition `dsh-gl-09jv3dov` and its default-state `missing_implementation`
+attribution are superseded by this result. The budget split, operator approval
+requirement and verification record are in the Phase 0 budget entry.
 
 ## Migration orientation
 
