@@ -601,7 +601,7 @@ static char g_shadow_installed_record[8192];
 static NSMutableArray *g_shadow_invocations;
 static NSMutableDictionary *g_shadow_invocation_index;
 static NSMutableArray *g_shadow_post_issue_invocations;
-static const NSUInteger kShadowInvocationBound = 4096;
+static const NSUInteger kShadowInvocationBound = 65536;
 static bool g_shadow_invocation_overflow;
 static bool g_shadow_issue_set;
 static char g_shadow_issue_kind[64];

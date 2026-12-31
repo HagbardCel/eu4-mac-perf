@@ -1425,7 +1425,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         return
     raw_invocations = report.get("invocations")
     if not isinstance(raw_invocations, list) or not raw_invocations or \
-            len(raw_invocations) > 4096:
+            len(raw_invocations) > 65536:
         integrity.append("the shadow invocation sequence is missing, empty or unbounded")
         return
     sequence: list[dict] = []
@@ -1546,7 +1546,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             integrity.append("the post-issue shadow coverage is malformed")
             return
         raw_post = post.get("invocations")
-        if not isinstance(raw_post, list) or not raw_post or len(raw_post) > 4096:
+        if not isinstance(raw_post, list) or not raw_post or len(raw_post) > 65536:
             integrity.append("the post-issue shadow coverage is missing or unbounded")
             return
         previous_post = 0

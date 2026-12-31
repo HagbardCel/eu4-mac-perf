@@ -2806,12 +2806,14 @@ void finish_update_vertex_buffer(Call &call, const void *buffer, const void *dat
 // ---- index buffers -------------------------------------------------------
 bool prepare_create_index_buffer(Call &call, const void *data, std::uint32_t count) {
     const std::uint64_t bytes = static_cast<std::uint64_t>(count) * 2u;
-    if (bytes > SIZE_MAX || (count != 0 && (data == nullptr ||
-        !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))))) {
+    if (bytes > SIZE_MAX ||
+        (data != nullptr && bytes != 0 &&
+         !eu4_live_range_readable(data, static_cast<std::size_t>(bytes)))) {
         stop_shadow("missing_harness_input", call.site, "index payload is unreadable");
         return false;
     }
-    if (bytes != 0) snapshot_bytes(call, 0, data, static_cast<std::size_t>(bytes));
+    if (data != nullptr && bytes != 0)
+        snapshot_bytes(call, 0, data, static_cast<std::size_t>(bytes));
     return true;
 }
 
