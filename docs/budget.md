@@ -58,44 +58,59 @@ Before work requiring approval begins, document the immediate need, existing own
 Implements the Phase 0 harness in a new PR for the operator-requested
 [Live Shadow Outer Loop](plans/live-shadow-outer-loop.md): a `gl-shadow` direct
 acquisition mode, shadow entry transactions with callable original trampolines,
-observer-owned coverage/issue/frame evidence, candidate/launch/receipt
-admission, an independent-context reconstructed-GL shadow runtime with copied
-state and resource readback, and DSH routing to the new mode. No renderer
-function was newly reconstructed (the shadow creates rasterizer state through
-the existing engine rule and otherwise reuses the 25 registered G sites); the
-known missing producers listed in the live-seams dossier report missing
-implementation through pinned hooks. The existing `gl-live` replacement
-semantics, O capture semantics, validator authority and evidence ownership are
-unchanged. Temporary overlap is zero. Retirement: the new shadow-only hooks and
-runtime remain until the live shadow/replay loop is cut over under Phase 4.
+observer-owned compiled-index coverage/issue/frame evidence, explicit
+time/size limits, candidate/launch/receipt admission, an
+independent-context reconstructed-GL shadow runtime with independent state and
+shared GL readback comparisons, and DSH routing to the new mode. The persistent
+candidate's complete **36-site** renderer inventory, its shared
+`gfx_create_sampler` engine rule, the corresponding `LIVE_CONTRACTS` and their
+controls/dossiers are carried forward from `b72d411`; no missing-boundary stubs
+remain. The existing `gl-live` replacement semantics, O capture semantics,
+validator authority and evidence ownership are unchanged. Temporary overlap is
+zero. Retirement: the new shadow-only hooks and runtime remain until the live
+shadow/replay loop is cut over under Phase 4.
 
 | Role / Responsibility | Added | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — Shadow runtime and observation (`renderer/live/eu4_gl_shadow.cpp`, `gl_live_runtime.h`, `eu4_gl_live.cpp`, `tools/capture/gl_interpose.mm`) | 3,159 | 63 | +3,096 |
-| Harness — Patch transaction, request/launch plumbing, evidence inspection and DSH routing (`renderer/live/live_patch.*`, `tools/capture.py`, `tools/candidate.py`, `tools/original_process.py`, `tools/evidence.py`, `dsh/plugin/tools.js`, `dsh/run.py`, `CMakeLists.txt`) | 402 | 63 | +339 |
-| Harness — Controls (`tests/test_capture.py`, `validation/live_host.mm`) | 271 | 0 | +271 |
-| **Total Harness (ΔH)** | **3,832** | **126** | **+3,706** |
-| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+| **Transferred candidate work (not incremental Phase 0 harness)** | **2,033** | **211** | **+1,822** |
+| — Live reconstruction (`renderer/live/eu4_gl_live.cpp`) | 385 | 2 | +383 |
+| — Engine reconstruction (`renderer/engine/gfx_set_textures.*`) | 59 | 0 | +59 |
+| — Qualification contracts (`validation/function_compare.py`) | 767 | 64 | +703 |
+| — Candidate contract controls (`tests/test_trace.py`) | 822 | 145 | +677 |
+| **Incremental Phase 0 harness** | **5,145** | **184** | **+4,961** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 3,695 | 51 | +3,644 |
+| — Acquisition and observer (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 963 | 112 | +851 |
+| — Qualification controls (`validation/live_host.mm`) | 85 | 0 | +85 |
+| — Harness controls (`tests/test_capture.py`) | 318 | 1 | +317 |
+| — Shared GL context helper (`renderer/gl/context.h`) | 53 | 0 | +53 |
+| — Shared evidence/launch plumbing (`tools/evidence.py`, `tools/original_process.py`) | 19 | 9 | +10 |
+| — Build (`CMakeLists.txt`) | 2 | 1 | +1 |
+| — Native agent routing (`dsh/run.py`) | 10 | 10 | 0 |
+| **Total maintained source census (transferred + incremental)** | **7,178** | **395** | **+6,783** |
 
 The grouped census measures **88,456** maintained LOC at baseline `a2c543d7`
 (the preceding recorded total was 88,458, a pre-existing 2-line difference)
-and **92,162** at this candidate: **+3,706 net maintained LOC** (gross
-+3,832/−126), all classified to the harness role because this is execution
-harness rather than renderer reconstruction. The plan estimate was
-1,150–2,200 net harness LOC; the measured **3,706 net harness LOC** exceeds
-the estimate maximum by 1,506 and exceeds the previously recorded harness
-working ceiling. **Operator approval for this
-+3,706 harness increase is required before merge.** No budget capacity is
-claimed by this section until that approval is recorded.
+and **95,239** at this candidate: **+6,783 net maintained LOC** (gross
++7,178/−395). Of that increase, **1,822 net LOC** is the persistent candidate's
+transferred renderer/qualification/test work listed above, reported separately
+so it is not presented as new harness design. The incremental Phase 0 harness
+is **+4,961 net harness LOC** (+5,145/−184). The plan estimate was 1,150–2,200
+net harness LOC; the measured incremental harness exceeds the estimate maximum
+by 2,761. No budget capacity is claimed by this section until that approval is
+recorded. **Operator approval for the incremental harness increase is required
+before merge.** The split above was calculated from the baseline/candidate/
+working file overlays; net attribution reconciles to the census total, while
+gross attribution can differ where a transferred line was later modified by
+the harness.
 
 Verification (candidate worktree): both Release architectures build;
-`python3.14 -m unittest discover -s tests` passes 395 tests (18 skipped for
+`python3.14 -m unittest discover -s tests` passes 412 tests (18 skipped for
 unavailable native/platform prerequisites); DSH plugin integration passes
-35/35; `eu4-live-host` passes 415 arm64 / 422 x86-64 native checks including
-the shadow trampoline and preflight controls; `git diff --check` is clean.
-Authentic EU4 shadow execution and its first real route issue remain unrun in
-this candidate; they are the Phase 0 exit evidence and belong to the
-operator-bound live run.
+35/35; `eu4-live-host` passes 417 arm64 / 424 x86-64 native checks including
+all 36 real shadow prefixes installed together, trampoline execution and
+preflight negatives; `git diff --check` is clean. Authentic EU4 shadow execution
+and its first real route issue remain unrun in this candidate; they are the
+Phase 0 exit evidence and belong to the operator-bound live run.
 
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 

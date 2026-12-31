@@ -457,3 +457,21 @@ artifact is `.build/translate-auth-2frame-v2/program.json` (SHA-256
 `tests.test_shader_translation` and `tests.test_trace` pass (155 tests,
 10 skipped). The shared Metal replay using this translation is recorded in
 `../init/_GfxPresent.md#native-metal-replay-of-the-complete-authentic-two-frame-workload-2026-12-24`.
+
+## Window 19 current-artifact reviewed link invocation 68 refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x1511f76` invocation 68 was
+  re-established on current artifacts: O `dsh-trace-666020o5` (reused authentic
+  O), fresh G `dsh-trace-ogtz6jig` (library `00235f76…`, `rax=1`),
+  fresh M `dsh-trace-lthin2aq` (artifact `77362b8c…`, `ops_executed:3`,
+  `events:64`, `status:"initialized"`, `boundary:null`, `rax=1`), selectors
+  `registers:["rdi","rsi","rax"]`, `memory:["shader=rsi:0:120"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `c673c041-273c-4450-9628-c38487235582`, G/M
+  `a0160b31-bbe2-485c-ad58-532e8b0643eb`, O/M
+  `58047246-e7ef-4b11-a3b8-ea4feb0f50f4`, all effect
+  `["shader-link-cpu-transition"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `83aa03e7-8f1f-4e5e-bea5-ef517bec051b` full
+  reviewed `ogm`; CPU link state/shader header only (GPU consuming draw remains
+  separately tracked).

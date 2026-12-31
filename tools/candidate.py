@@ -136,52 +136,81 @@ def gl_installation(record: object, site: str | None) -> dict[str, int]:
     return entries
 
 
-SHADOW_HOOK_OFFSETS = {
-    "destroy_shader": 5, "clear_texture": 9, "update_texture": 9,
-    "set_index_buffer": 5, "resolve": 5,
-}
-# Known missing rendering producers receive harness hooks with their pinned
-# exact-entry identity; their callable shadow bodies report missing work.
-SHADOW_EXTRA_SITES = {
-    "create_shader": (0x15eae97, 0, "_GfxCreateShader"),
-    "add_vertex_shader": (0x15eafae, 0, "_GfxAddVertexShader"),
-    "add_pixel_shader": (0x15eb425, 0, "_GfxAddPixelShader"),
-    "create_vertex_buffer": (0x15ebcb3, 0, "_GfxCreateVertexBuffer"),
-    "destroy_vertex_buffer": (0x15ebd4c, 5, "_GfxDestroyVertexBuffer"),
-    "create_rasterizer_state": (0x15e9db2, 0, "_GfxCreateRasterizerState"),
-    "set_viewport": (0x15ea4f8, 0, "_GfxSetViewPort"),
-}
+def _embedded_rows(library: Path, section: str, columns: int,
+                   *, cancelled=None, deadline=None) -> list[list[str]] | None:
+    completed = _run_inspection(
+        [_tool("otool"), "-arch", "x86_64", "-s", "__TEXT", section, str(library)],
+        cancelled=cancelled, deadline=deadline, label="site index")
+    if completed.returncode != 0:
+        raise InspectionError(_inspection_failure(completed, "site-index"))
+    lines = completed.stdout.splitlines()
+    marker = f"Contents of (__TEXT,{section}) section"
+    try:
+        start = next(i + 1 for i, line in enumerate(lines) if marker in line)
+    except StopIteration:
+        return None
+    raw = bytearray()
+    for line in lines[start:]:
+        parts = line.split()
+        if len(parts) < 2:
+            break
+        try:
+            raw.extend(bytes.fromhex("".join(parts[1:])))
+        except ValueError as error:
+            raise InspectionError(f"the embedded {section} index is malformed") from error
+    rows = []
+    for row in raw.decode("utf-8", errors="ignore").replace("\x00", "").splitlines():
+        parts = row.split()
+        if not parts:
+            continue
+        if len(parts) != columns:
+            raise InspectionError(f"the embedded {section} index is malformed")
+        rows.append(parts)
+    return rows or None
 
 
-def gl_shadow_hooks(record: object, installed: dict[str, int]) -> dict[str, dict[str, int]]:
-    """Validate committed shadow hook coverage against the admitted site index."""
+def gl_shadow_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, dict[str, object]] | None:
+    """Read the compiled shadow library's selector, wrapper, entry and hook index."""
+    rows = _embedded_rows(library, "__eu4_gl_shadow", 5,
+                          cancelled=cancelled, deadline=deadline)
+    if rows is None:
+        return None
+    entries = {}
+    for selector, wrapper, entry_text, hook_text, symbol in rows:
+        try:
+            entry, hook = int(entry_text, 16), int(hook_text, 16)
+        except ValueError as error:
+            raise InspectionError("the embedded shadow site index is malformed") from error
+        if selector in entries or entry == 0 or hook < entry:
+            raise InspectionError("the embedded shadow site index is inconsistent")
+        entries[selector] = {"wrapper": wrapper, "entry": entry, "hook": hook,
+                             "symbol": symbol}
+    return entries or None
+
+
+def gl_shadow_hooks(record: object, compiled: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
+    """Validate committed shadow hooks against the compiled site index."""
     if not isinstance(record, str) or not record.endswith("\n") or len(record) >= 8192:
         raise ValueError("the shadow hook record is missing or malformed")
     rows = record.splitlines()
-    expected = set(installed) | set(SHADOW_EXTRA_SITES)
-    if len(rows) != len(expected):
-        raise ValueError("the shadow hook record disagrees with the admitted hook count")
+    if len(rows) != len(compiled):
+        raise ValueError("the shadow hook record disagrees with the compiled inventory")
     entries = {}
     for row in rows:
         match = re.fullmatch(
-            r"([a-z0-9_]+) ([0-9a-f]{8}) ([0-9a-f]{8}) (_Gfx[A-Za-z0-9]+)", row)
+            r"([a-z0-9_]+) ([a-z0-9_]+) ([0-9a-f]{8}) ([0-9a-f]{8}) (_Gfx[A-Za-z0-9]+)", row)
         if not match:
             raise ValueError("a shadow hook entry is malformed")
-        selector, entry_text, hook_text, symbol = match.groups()
-        if selector in entries or selector not in expected:
-            raise ValueError("the shadow hook selector disagrees with the site index")
-        entry, hook = int(entry_text, 16), int(hook_text, 16)
-        if selector in installed:
-            expected_entry = installed[selector]
-            offset = SHADOW_HOOK_OFFSETS.get(selector, 0)
-            expected_symbol = None
-        else:
-            expected_entry, offset, expected_symbol = SHADOW_EXTRA_SITES[selector]
-        if entry != expected_entry or hook < entry or hook - entry != offset or \
-                (expected_symbol is not None and symbol != expected_symbol):
-            raise ValueError("a shadow hook address disagrees with its verified entry")
-        entries[selector] = {"entry": entry, "hook": hook, "symbol": symbol}
-    if set(entries) != expected:
+        selector, wrapper, entry_text, hook_text, symbol = match.groups()
+        if selector in entries or selector not in compiled:
+            raise ValueError("the shadow hook selector disagrees with the compiled index")
+        expected = compiled[selector]
+        if (wrapper != expected["wrapper"] or int(entry_text, 16) != expected["entry"] or
+                int(hook_text, 16) != expected["hook"] or symbol != expected["symbol"]):
+            raise ValueError("a shadow hook disagrees with the compiled index")
+        entries[selector] = {"wrapper": wrapper, "entry": expected["entry"],
+                             "hook": expected["hook"], "symbol": symbol}
+    if set(entries) != set(compiled):
         raise ValueError("the shadow hook record is incomplete")
     return entries
 
@@ -241,35 +270,14 @@ def verify_exported_symbol(library: Path, symbol: str, *, cancelled=None, deadli
 
 def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, tuple[str, int]] | None:
     """Read the embedded ``__TEXT,__eu4_gl_sites`` selector, wrapper and RVA index."""
-    completed = _run_inspection(
-        [_tool("otool"), "-arch", "x86_64", "-s", "__TEXT", "__eu4_gl_sites", str(library)],
-        cancelled=cancelled, deadline=deadline, label="site index")
-    if completed.returncode != 0:
-        raise InspectionError(_inspection_failure(completed, "site-index"))
-    lines = completed.stdout.splitlines()
-    marker = "Contents of (__TEXT,__eu4_gl_sites) section"
-    try:
-        start = next(i + 1 for i, line in enumerate(lines) if marker in line)
-    except StopIteration:
+    rows = _embedded_rows(library, "__eu4_gl_sites", 3,
+                          cancelled=cancelled, deadline=deadline)
+    if rows is None:
         return None
-    raw = bytearray()
-    for line in lines[start:]:
-        parts = line.split()
-        if len(parts) < 2:
-            break
-        try:
-            raw.extend(bytes.fromhex("".join(parts[1:])))
-        except ValueError as error:
-            raise InspectionError("the embedded gl-live site index is malformed") from error
     sites = {}
-    for row in raw.decode("utf-8", errors="ignore").replace("\x00", "").splitlines():
-        parts = row.split()
-        if not parts:
-            continue
-        if len(parts) != 3:
-            raise InspectionError("the embedded gl-live site index is malformed")
+    for selector, wrapper, address in rows:
         try:
-            sites[parts[0]] = (parts[1], int(parts[2], 16))
+            sites[selector] = (wrapper, int(address, 16))
         except ValueError as error:
             raise InspectionError("the embedded gl-live site index is malformed") from error
     return sites or None

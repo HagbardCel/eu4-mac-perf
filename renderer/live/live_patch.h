@@ -28,6 +28,8 @@ typedef struct {
      * entry when the hook is placed after a verified leading guard. */
     uint32_t entry_rva;
     uint32_t flags;
+    /* Registration-table selector for shadow reporting; null for test sites. */
+    const char *selector;
 } Eu4LiveSite;
 
 typedef struct {
@@ -53,6 +55,8 @@ bool eu4_patch_query_rx(uintptr_t addr, vm_prot_t *out_prot);
 void eu4_patch_restore(Eu4PatchTx *tx);
 /* The relocated original body for one installed shadow site, or null. */
 void *eu4_patch_original(const Eu4PatchTx *tx, uintptr_t site_address);
+/* Validate one relocated prologue against the supported instruction forms. */
+bool eu4_patch_shadow_prefix_supported(const uint8_t *prefix, size_t length);
 bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
                        size_t text_hi, const Eu4LiveSite *sites, int count,
                        Eu4PatchProtectFn protect_override, void *protect_ctx,

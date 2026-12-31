@@ -47,3 +47,23 @@ Indirect call instructions in the body: 4. An indirect site is not a resolved ca
   `dsh-trace-ohl8zqri` (caller `0x14bfa60` sequence). Comparisons
   `.build/r9-update-vb-og`, `.build/r9-update-vb-om`, and
   `.build/r9-update-vb-gm` are all `exact`.
+
+## Window 19 current-artifact reviewed vertex-update refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), the caller `0x14d2bfa`
+  (`CPrimitivesContainer::UpdateVertices`) invocation 1 was re-established on
+  current artifacts: O `dsh-trace-m4x4wsl4` (reused authentic O), fresh G
+  `dsh-trace-oj7i285a` (library `00235f76…`), fresh M `dsh-trace-bv124i1z`
+  (artifact `77362b8c…`, `ops_executed:2`, `events:64`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rdx","rcx","r8","r9"]`,
+  `memory:["handle=rdi:0:8","master=rdi:0:376:indirect","buffer=rsi:0:12"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `f44cde98-8634-4188-96e9-9022e022c01c`, G/M
+  `3ebe05a8-0790-4c8f-a1a7-f8d01546637c`, O/M
+  `18e3683c-927b-40c5-8c52-b2c8a43f1ce4`, all effect
+  `["vertex-update-state"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `3c2191a0-9cb0-4a1b-8c72-ebe3665fe989` full
+  reviewed `ogm`; CPU buffer-header/data-store and shader-attribute-disable
+  state only (GPU buffer content remains outside this CPU trace).

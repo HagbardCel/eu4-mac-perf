@@ -20,6 +20,7 @@ inline constexpr std::size_t kGfxTextureCubeFlagOffset = 0x18;
 inline constexpr std::size_t kGfxTextureMipCountOffset = 0x40;
 
 inline constexpr std::size_t kGfxSamplerHeaderSize = 0x2c;
+inline constexpr std::size_t kGfxSamplerDescriptorSize = 0x28;
 inline constexpr std::size_t kGfxSamplerCacheSignatureOffset = 0x00;
 inline constexpr std::size_t kGfxSamplerTextureUnitOffset = 0x04;
 inline constexpr std::size_t kGfxSamplerEnvModeOffset = 0x08;
@@ -75,6 +76,12 @@ Eu4Status gfx_set_textures(void *const *handle, std::uint32_t count,
                           std::uint32_t base_unit, void *const *samplers,
                           const GfxTextureEffects *effects,
                           char *reason, std::size_t reason_size) noexcept;
+
+// Reconstruct `_GfxCreateSampler`: allocate a 0x2c-byte sampler header from
+// the 0x28-byte descriptor and master+0xa8 maximum anisotropy. The original
+// atomic sequence yields 1, 2, ... (zero is skipped); the shared counter
+// reproduces that process-global order across live adapters.
+void *gfx_create_sampler(const void *master, const void *description) noexcept;
 
 }  // namespace eu4::re::gfx
 

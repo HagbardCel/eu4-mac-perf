@@ -283,7 +283,7 @@ def _classify_capture(directory: Path) -> tuple[str, Path, Path] | None:
     specs = (
         ("metal-capture", ("metal-live",),
          ("milestone-report.json", "metal-live-config.json", "request.json")),
-        ("gl-capture", ("acquisition", "gl-live"),
+        ("gl-capture", ("acquisition", "gl-live", "gl-shadow"),
          ("observation.json", "launch-receipt.json", "request.json")),
     )
     for kind, subs, markers in specs:

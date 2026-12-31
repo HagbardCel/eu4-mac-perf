@@ -354,3 +354,46 @@ preserved outside the allowed cache signature. The post-first-draw rebind
 callsite `0x146f745` and the second-pass callsite `0x14703c5` were outside
 this original admitted domain; both were later settled under the extended
 cached-signature contract in the sections above.
+
+### caps[10] / 4× MSAA default loading-screen regression re-check (2026-12-24)
+
+Active investigation `5761ea85-4321-40d6-8b3f-e3ae3a86bba1` re-checks the
+loading-screen `_GfxSetTextures` (`0x15ecbf2`) invocation 1 at caller
+`CEU3Graphics::ShowBasicLoadText` return RVA `0xedfcc5` with selectors
+`handle=rdi:0:8`, `master=rdi:152:240`, `textures=rdx:0:16`,
+`samplers=r9:0:16`, `texture_header=rdx:0:68:indirect`,
+`sampler_header=r9:0:44:indirect`, registers `rdi,rsi,rdx,rcx,r8,r9`.
+
+- **Fresh observations at checkpoint commit `12a5001` (clean worktree):**
+  O `dsh-trace-uiiomwh5`, G `dsh-trace-bcd7vfzj` (artifact `733addd7…`,
+  build_current true) and M `dsh-trace-h76uu7oo` (artifact `abf209a1…`,
+  build_current true, 1 op, 55 events, `boundary=null`, caps
+  `0040000001010100000001`, zero traps/invariant failures/prohibited GL).
+- **Reviewed comparisons (contract
+  `321231bbf71e0699be75dcb647568a9684abc2d7e2f75c3ba8f6d72954f18765`):**
+  O/G `181d59e3-7606-415e-9092-92612b33728c`, G/M
+  `7a43121b-d20f-4b01-9bb1-9e46b4aac01b`, O/M
+  `7f7d1464-7308-4f0f-8616-ad2100061be9`; all **exact** for
+  `single-texture-binding-state`, findings `[]`, no exclusions.
+- **Limits:** base-unit binding, sampler/cache signature and master
+  preservation correspond on this loading-screen call; GPU pixel output and
+  later/multi-unit binds remain outside this observation.
+
+### Window 19 current-artifact reviewed texture-binding refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), the loading-screen caller `0xedfcc5`
+  invocation 1 was re-established on current artifacts: O `dsh-trace-uiiomwh5`
+  (reused authentic O), fresh G `dsh-trace-_pjopmwx` (library `00235f76…`),
+  fresh M `dsh-trace-q7flmgrd` (artifact `77362b8c…`, `ops_executed:1`,
+  `events:54`, `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rdx","rcx","r8","r9"]`,
+  `memory:["handle=rdi:0:8","master=rdi:152:240","textures=rdx:0:16","samplers=r9:0:16","texture_header=rdx:0:68:indirect","sampler_header=r9:0:44:indirect"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `8f51d087-9966-4d44-94cf-a99b1b17bd7f`, G/M
+  `8a44712f-9a8b-4e75-9f66-58d288523c8d`, O/M
+  `319686a7-eef2-4c4e-af3c-df79b5b2de6a`, all effect
+  `["single-texture-binding-state"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `ced2a7ea-214e-45f7-abfa-4a82c7cb55ff` full
+  reviewed `ogm`; base-unit binding/signature/master preservation only (GPU
+  pixels and later/multi-unit binds remain open).

@@ -98,3 +98,24 @@ needs matching original observations and a lifetime test across draws.
   test across draws using the updated contents was not independently added
   beyond continued execution to 13,287 ops with the presented image
   preserved.
+
+## Window 19 current-artifact reviewed texture-update refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0xed94bd`
+  (`CEU3GraphicalMap::UpdateColorTexture`) invocation 1 was re-established on
+  current artifacts: O `dsh-trace-nix7wu9a` (reused authentic O), fresh G
+  `dsh-trace-83yassmj` (library `00235f76…`), fresh M `dsh-trace-l3tpkgsw`
+  (artifact `77362b8c…`, `ops_executed:5022`, `events:64`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rdx","rcx","r8","r9"]`,
+  `memory:["header=r9:0:40"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `1fee0556-3e6e-429a-8798-ee0807c71ffc`, G/M
+  `a276ecc6-3776-4827-a2be-147061b89dc7`, O/M
+  `8a41ffaf-5102-4f0f-86b5-38dafca2ef73`, all effect
+  `["texture-update-header-and-arguments"]`, findings `[]`, excluded
+  `0x4..0x7` (backend identity word).
+- **Settlement:** investigation `65276f86-383d-4a6b-af74-c362d2e7dedc` full
+  reviewed `ogm`; header/arguments only (GPU uploaded texture content remains
+  outside this CPU trace).

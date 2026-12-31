@@ -413,11 +413,11 @@ export const DEFINITIONS = [
   {
     name: 'eu4_capture',
     live: true,
-    description: 'Acquire verified observations in the operator-bound display. With mode gl, gl-live or metal-live, '
+    description: 'Acquire verified observations in the operator-bound display. With mode gl, gl-live, gl-shadow or metal-live, '
       + 'pass {"selection":{"present_indices":[1,302,613]}} for selected engine presentations, or '
       + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
       + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
-      + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. '
+      + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. With mode gl-shadow, selection is bounded by duration_ms and max_bytes (defaults 30 s / 256 MiB). '
       + 'For multi-submission or partial-clear metal-live captures past startup uploads, pass max_bytes: 2147483648 if needed. '
       + 'Reports operational settlement and scientific outcome separately.',
     parameters: {

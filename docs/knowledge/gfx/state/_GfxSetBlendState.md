@@ -296,3 +296,67 @@ differences: O/G `f6182c35-839c-4e95-968b-cea17ae3dd3c`, G/M
 `264dddf5-d776-44ca-8bca-33f53ee2b43d` (comparator `9713d381…`, contract
 `321231bb…`). Question `5f9b89b2-6a3d-4a33-9f46-a4fa8a2c8b25` is settled on
 the current artifact with this dossier; no `_GfxSetBlendState` code changed.
+
+### caps[10] / 4× MSAA default null-RSI re-check (2026-12-24)
+
+Active investigation `bbb419c0-15a5-4024-9dec-d75650f34cca` reacquired the
+null-RSI caller `0x146eaaa` invocation 6 on the current MSAA/BC backend at
+checkpoint `1f8d80a` (clean worktree), using `handle=rdi:0:8` and
+`master=rdi:0:408:indirect` (the mandatory `state=rsi:0:76` selector fails
+when `rsi=0` and was omitted, matching the retained null-RSI protocol).
+Fresh O `dsh-trace-82twq420`, G `dsh-trace-7ehk2ubr` (artifact `733addd7…`) and
+M `dsh-trace-ylzev2cu` (artifact `abf209a1…`, 4,709 ops, 64 events,
+`boundary=null`, caps `0040000001010100000001`, zero traps/invariant
+failures/prohibited GL). Reviewed O/G
+`6dc2fc3e-b2df-4175-97ff-04291bbd8c11`, G/M
+`867c27f2-29dc-4eb7-9711-7fb9695bc76d` and O/M
+`e244f037-47a8-471e-8993-117d7335a8f4` are all **exact** for
+`blend-snapshot` (contract
+`321231bbf71e0699be75dcb647568a9684abc2d7e2f75c3ba8f6d72954f18765`) with
+findings `[]`, no exclusions and no input differences. The null-descriptor
+default-blend/master-snapshot path corresponds under the 4× MSAA default
+drawable; GPU pixel consequences remain outside the CPU trace.
+
+### PR #378 harness reacquisition of the null-RSI blend triangle (2026-12-28)
+
+The PR #378 harness reconciliation changed the reviewed comparator contract to
+`82c1081afbeaf1311ad7ada9e10026465e289b455ecfe80a8810663cfe69b7d0` (integration
+`ae386616…`), which made the earlier progress records inapplicable. The O trace
+`dsh-trace-82twq420` and G trace `dsh-trace-7ehk2ubr` (G library unchanged at
+`733addd7…`) remain admitted and their fresh reviewed O/G comparison
+`6dc2fc3e-b2df-4175-97ff-04291bbd8c11` is exact for `blend-snapshot`.
+
+Fresh exclusive-Metal trace `dsh-trace-idgiis9p` (`metal-live`,
+`_GfxSetBlendState` `0x15ea0bf`, caller_rva `0x146eaaa`, invocation 6, selectors
+`handle=rdi:0:8`, `master=rdi:0:408:indirect`, registers `rdi/rsi/rax`,
+replacement `eu4_metal_live_set_blend_state`, prepared association
+`e3b-consolidated-association`, build_current true, clean worktree at `5414b06`,
+library `19e83a9b…`) captured the same null-RSI caller `0x146eaaa`
+(`rsi=0` entry/exit, returned true, `caller_match_count=6`,
+`breakpoint_hit_count=1`, 4,708 ops, metal status initialized, `boundary=null`).
+Fresh reviewed comparisons are exact with findings `[]`, no exclusions and no
+input differences: G/M `3e027447-15e1-41ba-99b5-23b16fdf5433` and O/M
+`34bcf56b-e948-4bcd-8527-d75b538cd81c`. Question
+`bbb419c0-15a5-4024-9dec-d75650f34cca` is settled with this dossier on the
+current artifact; no `_GfxSetBlendState` source changed.
+
+### Window 19 current-artifact reviewed blend refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), the null-RSI caller `0x146eaaa`
+  invocation 6 `blend-snapshot` triangle was re-established on current
+  artifacts: O `dsh-trace-82twq420` (reused authentic O), fresh G
+  `dsh-trace-hh7gtic5` (library `00235f76…`), fresh M `dsh-trace-vq0ia_l0`
+  (artifact `77362b8c…`, `ops_executed:4708`, `events:64`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rax"]`,
+  `memory:["handle=rdi:0:8","master=rdi:0:408:indirect"]` (null-RSI protocol
+  omits `state=rsi:0:76`).
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `0fd667bb-9c1a-46ff-96c5-d197e2ffd49e`, G/M
+  `4e39f99d-9ea3-4380-b810-9d90032eefe6`, O/M
+  `76fe48b6-ceac-4937-a551-9018edef2f7e`, all effect `["blend-snapshot"]`,
+  findings `[]`, excluded `[]`.
+- **Settlement:** investigation `3586fcbd-51b6-4085-a6bd-f72a72fb3b38` full
+  reviewed `ogm`; CPU snapshot/default-blend correspondence only (no GPU pixel
+  claim).

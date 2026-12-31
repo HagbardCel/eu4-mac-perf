@@ -111,3 +111,22 @@ reached. The static body deletes optional renderbuffers/framebuffers
   4,684 to 12,878 ops past this clear and later `_GfxUpdateTexture`, with
   zero GL traps/prohibited GL and checkpoint/presented image preserved
   (`137637b6...` / `c668b054...`).
+
+## Window 19 current-artifact reviewed clear-texture refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x15ec827`
+  (`GfxDestroyTexture`) invocation 1 was re-established on current artifacts:
+  O `dsh-trace-wp0ew5qx` (reused authentic O), fresh G `dsh-trace-qty_pryp`
+  (library `00235f76…`), fresh M `dsh-trace-owgqpzy6` (artifact `77362b8c…`,
+  `ops_executed:7`, `events:64`, `status:"initialized"`, `boundary:null`),
+  selectors `registers:["rdi","rax"]`, `memory:["header=rdi:0:28"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `c7e0d338-aa4a-422f-a7e8-71075f584a60`, G/M
+  `6d3ff8cd-6c0c-432c-b420-1744d0256385`, O/M
+  `57a8b150-bbf8-4714-98b1-cbccad8e60f9`, all effect
+  `["clear-texture-header-cleanup"]`, findings `[]`, excluded backend
+  identity dwords `0x4..0x17` across Metal only.
+- **Settlement:** investigation `3f932312-672e-4ebc-934d-63fb8ce5286e` full
+  reviewed `ogm`; header cleanup and backend-identity retirement only (GPU
+  resource content not claimed).

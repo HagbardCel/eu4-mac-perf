@@ -80,36 +80,47 @@ bool shadow_kind(const Eu4LiveSite &site) {
     return site.kind != nullptr && std::strcmp(site.kind, "shadow") == 0;
 }
 
-/* Shadow detours relocate the overwritten prologue verbatim. The registered
- * prefixes are position-independent pushes and moves; reject branches, calls
- * and RIP-relative operands before any write so an unreviewed site cannot be
- * installed by mistake. */
+/* Shadow detours relocate the overwritten prologue verbatim. Only complete,
+ * position-independent instruction forms reviewed for the pinned entry
+ * windows are accepted; branch, call and unsupported operand bytes are not
+ * interpreted as opcodes. */
 bool shadow_prefix_copyable(const uint8_t *prefix, size_t length) {
     if (prefix == nullptr || length < 1) return false;
-    for (size_t i = 0; i < length; ++i) {
+    size_t i = 0;
+    while (i < length) {
+        const size_t left = length - i;
         const uint8_t op = prefix[i];
-        if (op == 0xe8 || op == 0xe9 || op == 0xeb || op == 0xc3 ||
-            op == 0xcc || (op >= 0x70 && op <= 0x7f)) {
-            return false;
-        }
-        if (op == 0x0f) {
-            if (i + 1 >= length ||
-                (prefix[i + 1] != 0x6f && prefix[i + 1] != 0x7f)) return false;
+        if (op == 0x55 || op == 0x53 || op == 0x50 || op == 0x5d) {
             ++i;
             continue;
         }
-        if ((op & 0xf0) == 0x40 && i + 2 < length) {
-            const uint8_t opcode = prefix[i + 1];
-            const uint8_t modrm = prefix[i + 2];
-            if ((opcode == 0x89 || opcode == 0x8b || opcode == 0x8d ||
-                 opcode == 0x03 || opcode == 0x2b || opcode == 0x33 ||
-                 opcode == 0x3b || opcode == 0x85 || opcode == 0x39) &&
-                (modrm & 0xc7) == 0x05) {
-                return false;
+        if (op == 0x41 && left >= 2 &&
+            (prefix[i + 1] == 0x54 || prefix[i + 1] == 0x55 ||
+             prefix[i + 1] == 0x56 || prefix[i + 1] == 0x57)) {
+            i += 2;
+            continue;
+        }
+        if (op == 0x48 && left >= 3) {
+            if ((prefix[i + 1] == 0x89 && (prefix[i + 2] == 0xe5 ||
+                                           prefix[i + 2] == 0xf7)) ||
+                (prefix[i + 1] == 0x85 && (prefix[i + 2] == 0xff ||
+                                           prefix[i + 2] == 0xf6))) {
+                i += 3;
+                continue;
+            }
+            if (prefix[i + 1] == 0x8b && prefix[i + 2] == 0xbf && left >= 7) {
+                i += 7;
+                continue;
             }
         }
+        if (op == 0xf3 && left >= 4 && prefix[i + 1] == 0x0f &&
+            prefix[i + 2] == 0x6f && prefix[i + 3] == 0x06) {
+            i += 4;
+            continue;
+        }
+        return false;
     }
-    return true;
+    return i == length;
 }
 
 }  // namespace
@@ -137,6 +148,10 @@ bool eu4_patch_query_rx(uintptr_t begin, vm_prot_t *out_prot) {
     }
     if (out_prot != nullptr) *out_prot = info.protection;
     return (info.protection & (VM_PROT_READ | VM_PROT_EXECUTE)) == (VM_PROT_READ | VM_PROT_EXECUTE);
+}
+
+bool eu4_patch_shadow_prefix_supported(const uint8_t *prefix, size_t length) {
+    return shadow_prefix_copyable(prefix, length);
 }
 
 void *eu4_patch_original(const Eu4PatchTx *tx, uintptr_t site_address) {

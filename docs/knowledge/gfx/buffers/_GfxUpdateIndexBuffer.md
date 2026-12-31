@@ -56,3 +56,22 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
   `evidence:dsh-metal-kojger9w/metal-live` (744 ops, artifact SHA-256
   `60770496...`) continue past this call to `_GfxDestroyShader` (`0x15ebb1c`,
   caller `0x1511e7d`).
+
+## Window 19 current-artifact reviewed index-update refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x11a2a9f`
+  (`CreateStraitVertexBuffer`) invocation 1 was re-established on current
+  artifacts: O `dsh-trace-vmdex1dl` (reused authentic O), fresh G
+  `dsh-trace-pwb8dmvy` (library `00235f76…`), fresh M `dsh-trace-fx4dr2v7`
+  (artifact `77362b8c…`, `ops_executed:709`, `events:64`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rdx","rcx"]`, `memory:["buffer=rsi:0:8"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `d6dcc12f-6263-4bd4-90f3-58bf9a31ff61`, G/M
+  `88247b8f-e24d-4f70-a6b1-224f8e41ae9b`, O/M
+  `45f4a717-6ee9-4f44-967e-5f78f94ee706`, all effect
+  `["index-update-state"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `14f77631-467b-4900-a50b-2bf63ceb693c` full
+  reviewed `ogm`; CPU header/data-store state only (GPU index content remains
+  outside this CPU trace).

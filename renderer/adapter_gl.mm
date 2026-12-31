@@ -11,6 +11,7 @@
 
 #include "adapter.h"
 #include "adapter_io.h"
+#include "gl/context.h"
 #include "gl/readback.h"
 #include "sha256.h"
 
@@ -134,34 +135,11 @@ static void close_drawable_context(Eu4GlDrawable *drawable) {
 
 Eu4Status eu4_gl_context_open(void **context_out, void **format_out,
                               char *reason, size_t reason_size) {
-    CGLPixelFormatAttribute attributes[] = {
-        kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_Legacy,
-        kCGLPFAAccelerated,
-        kCGLPFAColorSize, (CGLPixelFormatAttribute)24,
-        kCGLPFAAlphaSize, (CGLPixelFormatAttribute)8,
-        kCGLPFADepthSize, (CGLPixelFormatAttribute)24,
-        kCGLPFAStencilSize, (CGLPixelFormatAttribute)8,
-        (CGLPixelFormatAttribute)0};
-    CGLPixelFormatObj format = NULL;
-    CGLContextObj context = NULL;
-    GLint format_count = 0;
-    if (context_out == NULL || format_out == NULL ||
-        CGLChoosePixelFormat(attributes, &format, &format_count) != kCGLNoError ||
-        format == NULL ||
-        CGLCreateContext(format, NULL, &context) != kCGLNoError || context == NULL) {
-        if (format != NULL) CGLDestroyPixelFormat(format);
-        snprintf(reason, reason_size, "no legacy OpenGL context is available");
-        return EU4_UNSUPPORTED;
-    }
-    *context_out = context;
-    *format_out = format;
-    return EU4_OK;
+    return eu4_gl_context_open_impl(context_out, format_out, reason, reason_size);
 }
 
 void eu4_gl_context_close(void *context, void *pixel_format) {
-    CGLSetCurrentContext(NULL);
-    if (context != NULL) CGLDestroyContext((CGLContextObj)context);
-    if (pixel_format != NULL) CGLDestroyPixelFormat((CGLPixelFormatObj)pixel_format);
+    eu4_gl_context_close_impl(context, pixel_format);
 }
 
 /* Read one target and retain it with a digest. The readback path is the same

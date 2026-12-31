@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 namespace eu4::re::gfx {
 
@@ -137,6 +138,57 @@ Eu4Status gfx_set_textures(void *const *handle, std::uint32_t count,
         }
     }
     return EU4_OK;
+}
+
+void *gfx_create_sampler(const void *master, const void *description) noexcept {
+    if (master == nullptr || description == nullptr) return nullptr;
+    static std::uint32_t next_id = 0;
+    std::uint32_t id = __atomic_fetch_add(&next_id, 1u, __ATOMIC_SEQ_CST);
+    if (id == 0) id = __atomic_fetch_add(&next_id, 1u, __ATOMIC_SEQ_CST);
+    auto *header = static_cast<std::uint8_t *>(
+        ::operator new(kGfxSamplerHeaderSize, std::nothrow));
+    if (header == nullptr) return nullptr;
+    std::memset(header, 0, kGfxSamplerHeaderSize);
+    store_at(header, 0x00, id);
+    store_at(header, 0x04, load_at<std::uint32_t>(description, 0x00));
+    store_at(header, 0x08, load_at<std::uint32_t>(description, 0x04));
+    store_at(header, 0x0c, load_at<std::uint32_t>(description, 0x0c));
+    store_at(header, 0x10, load_at<std::uint32_t>(description, 0x08));
+    const std::uint32_t max_anisotropy =
+        load_at<std::uint32_t>(master, kGfxMasterAnisotropyOffset);
+    const std::int32_t raw = load_at<std::int32_t>(description, 0x10);
+    std::uint32_t anisotropy =
+        raw < 0 ? max_anisotropy : static_cast<std::uint32_t>(raw);
+    if (anisotropy == 0) anisotropy = 1u;
+    if (max_anisotropy < anisotropy) anisotropy = max_anisotropy;
+    const float anisotropy_value = static_cast<float>(anisotropy);
+    store_at(header, kGfxSamplerAnisotropyOffset, anisotropy_value);
+    static constexpr std::uint32_t kWrapTable[] = {
+        0x8370u, 0x812fu, 0x812du, 0x8370u};
+    static constexpr std::uint32_t kFilterTable[] = {
+        0x2601u, 0x2600u, 0x2601u, 0x2601u};
+    const auto wrap = [](std::uint32_t value) noexcept {
+        const std::uint32_t index = value - 1u;
+        return index < 4u ? kWrapTable[index] : 0x2901u;
+    };
+    const auto filter = [](std::uint32_t value) noexcept {
+        return value < 4u ? kFilterTable[value] : 0x2600u;
+    };
+    store_at(header, kGfxSamplerWrapSOffset,
+             wrap(load_at<std::uint32_t>(description, 0x20)));
+    store_at(header, kGfxSamplerWrapTOffset,
+             wrap(load_at<std::uint32_t>(description, 0x24)));
+    const std::uint32_t mag =
+        filter(load_at<std::uint32_t>(description, 0x14));
+    const std::uint32_t min =
+        filter(load_at<std::uint32_t>(description, 0x18));
+    const std::uint32_t mip_type =
+        load_at<std::uint32_t>(description, 0x1c);
+    store_at(header, kGfxSamplerMagFilterOffset, mag);
+    store_at(header, kGfxSamplerMinFilterOffset, min);
+    store_at(header, kGfxSamplerMipFilterOffset,
+             (min == 0x2601u && mip_type < 4u) ? 0x2701u : 0x2700u);
+    return header;
 }
 
 }  // namespace eu4::re::gfx

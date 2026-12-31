@@ -62,3 +62,21 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
   `.build/r9-begin-scene-gm2` are `exact` (inv 2 observes a nonnull shader at
   entry and cleared at exit). `BeginSceneContractTests` cover exact and
   mutation cases.
+
+## Window 19 current-artifact reviewed begin-scene refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x149d229` invocation 1 was
+  re-established on current artifacts: O `dsh-trace-ukwpimoe` (reused authentic
+  O), fresh G `dsh-trace-hm52hi4o` (library `00235f76…`), fresh M
+  `dsh-trace-_uzb8h5r` (artifact `77362b8c…`, `ops_executed:0`, `events:53`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rax"]`, `memory:["master=rdi:0:408"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `1c9a32a9-cb78-40dd-8e42-74120c834ea8`, G/M
+  `44acff5f-2f42-46c7-a9bc-114f11071168`, O/M
+  `7b2847e9-4a85-469d-ba3c-3c3522e39d84`, all effect `["begin-scene-state"]`,
+  findings `[]`, excluded `[]`.
+- **Settlement:** investigation `0ca40b4b-9012-464b-bfbf-25007ee89819` full
+  reviewed `ogm`; CPU begin-scene master transition only (GPU draw/output
+  remains outside this trace).

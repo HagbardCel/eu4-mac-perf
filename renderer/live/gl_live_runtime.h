@@ -34,6 +34,7 @@ struct Eu4GlShadowIndexState final {
 };
 
 inline thread_local Eu4GlShadowIndexState *eu4_gl_live_shadow_index_state = nullptr;
+inline thread_local std::int32_t *eu4_gl_live_shadow_vertex_count = nullptr;
 
 /* Replacement wrappers bind the drawable frame 0. Shadow routes default
  * presentation state to its offscreen framebuffer through the same body. */

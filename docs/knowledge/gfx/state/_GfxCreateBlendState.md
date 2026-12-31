@@ -51,3 +51,22 @@ Authentic O/G/M acquisitions from the bounded `eu4_trace` interface are
 reported `exact` for O/G, G/M and O/M with `excluded_offsets: ["0x3"]` and no
 findings. These are diagnostic live equivalence observations for this scoped
 effect, not independent qualification of general blend-state behavior.
+
+## Window 19 current-artifact reviewed create-blend-state refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x1511d62` invocation 1 was
+  re-established on current artifacts: O `dsh-trace-_qhjctvr` (reused authentic
+  O), fresh G `dsh-trace-6k7g467v` (library `00235f76…`), fresh M
+  `dsh-trace-olfvu221` (artifact `77362b8c…`, `ops_executed:0`, `events:6`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rax"]`,
+  `memory:["description=rsi:0:36","object@exit=rax:0:72"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `93ade0db-1996-41b0-b764-7b92d3de8d5b`, G/M
+  `ad2521bf-f976-4e60-bd64-aaf9c28af59d`, O/M
+  `4a0a088e-707c-444a-b6d3-8a6a6752af83`, all effect
+  `["blend-state-create-abi"]`, findings `[]`, excluded `["0x3"]` (padding
+  byte).
+- **Settlement:** investigation `b6bb3739-20fd-4ffd-bd3c-ccb13a6a07cf` full
+  reviewed `ogm`; bounded create-state ABI/header only.

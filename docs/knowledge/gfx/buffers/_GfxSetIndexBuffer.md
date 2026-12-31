@@ -106,3 +106,22 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
 - **Continuation:** the replacement unblocked M draw continuation past 13,288
   operations to `_GfxDrawIndexed` (closed in
   [`_GfxDrawIndexed.md`](../draw/_GfxDrawIndexed.md)).
+
+## Window 19 current-artifact reviewed index-bind refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x10d4b7c` invocation 1 was
+  re-established on current artifacts: O `dsh-trace-px27plss` (reused authentic
+  O), fresh G `dsh-trace-ra41tep9` (library `00235f76…`), fresh M
+  `dsh-trace-4avln90y` (artifact `77362b8c…`, `ops_executed:13287`,
+  `events:64`, `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi"]`,
+  `memory:["master=rdi:0:408","buffer=rsi:0:8"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `ee08d3e3-be18-4d53-812a-0104ca27f070`, G/M
+  `7f894800-9033-4033-b49d-a0d780e3a322`, O/M
+  `6a800a7b-9464-4d1c-99a0-f9faab280689`, all effect
+  `["index-bind-and-count-state"]`, findings `[]`, excluded `0x4..0x7`
+  (backend-local buffer identity word).
+- **Settlement:** investigation `3750e162-3e40-4281-9aaa-0e03652ce45b` full
+  reviewed `ogm`; address-token identity abstracted across Metal only.

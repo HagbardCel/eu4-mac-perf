@@ -136,3 +136,25 @@ admission; there is no separate immediate report path. The comparator admits
 exactly O/G, O/M and G/M with mode and evidence-tier agreement. The corrected
 implementation (`9656d916`) re-admits the retained campaign and reproduces all
 seven dispositions, and the approved validator passes 14/14 at that commit.
+
+### Window 20 current-artifact reviewed O/G/M resolution (2026-12-29)
+
+- The Window 19 O-admission blocker `44d87d28-87dc-4e33-a4eb-aeebfc2efe9c`
+  was resolved by fresh authentic O `dsh-trace-mc5yr943` (`gl`, callers
+  filtered to `0x149aed6`, inv 1, selectors `description=rsi:0:40`,
+  `object@exit=rax:0:76`, `registers:["rdi","rsi","rax"]`; admitted
+  `captured=1/selected=1`, `returned=true`, operational `completed`).
+- Current-artifact triangle at caller `0x149aed6` (`CGraphics::InitGfx`) inv 1:
+  O `dsh-trace-mc5yr943`, G `dsh-trace-p5wv63t0` (library `00235f76…`), M
+  `dsh-trace-x0zabnaa` (artifact `77362b8c…`, dispatched target
+  `0x10f16f810`, `status:"initialized"`,
+  `handoff_verified:true`, `context_active:true`, `ops_executed:0`,
+  `events:5`).
+- Reviewed exact comparisons (contract `28499874…`, effect
+  `depth-state-create-abi`, findings `[]`, excluded `0x2,0x3,0x9,0xa,0xb`):
+  O/G `7496d4bb-f023-416f-9320-5973677c99c7`, G/M
+  `206c32b4-a2fd-49a8-a258-19f3242aa6bf`, O/M
+  `967bc416-6017-492a-8d86-ca8e61f2db80`.
+- Older historical `depth-state-create-abi` evidence remains retained; this
+  refresh covers CPU descriptor-to-object creation and preservation for this
+  invocation only (no GPU state effect claim).

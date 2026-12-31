@@ -518,6 +518,11 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
     if launch.get("scenario") != request.get("scenario") and (
             launch.get("scenario") is not None or request.get("scenario") is not None):
         problems.append("the launch receipt scenario differs from the request")
+    if launch.get("mode") != request.get("mode"):
+        problems.append("the launch receipt mode differs from the request")
+    if request.get("mode") == "gl-shadow" and \
+            launch.get("selection") != request.get("selection"):
+        problems.append("the launch receipt shadow limits differ from the request")
     launch_pid = _pos_int(launch.get("pid"))
     if launch_pid is None:
         problems.append("the launch receipt has no positive process identity")

@@ -101,3 +101,24 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
   control plus O/G/M trace exactness; indirect CCW corroboration remains the
   terrain `_GfxDrawIndexed` exact traces. Wireframe remains explicitly refused
   in M `gfx_apply_raster` and is covered by host negative controls.
+
+### Window 19 current-artifact reviewed rasterizer refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), the non-default CCW caller
+  `0x146ea48` invocation 1 `rasterizer-snapshot` triangle was re-established on
+  current artifacts: O `dsh-trace-b3aqflg8` (reused authentic O), fresh G
+  `dsh-trace-djp2fwxx` (library `00235f76…`), fresh M `dsh-trace-6t8qfe5v`
+  (artifact `77362b8c…`, `ops_executed:4680`, `events:64`,
+  `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rax"]`,
+  `memory:["master=rdi:0:408:indirect","state=rsi:0:44"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `6095f173-6098-49ba-994c-eaa7498735cc`, G/M
+  `743acf91-f9a7-4fa8-8b37-b293b7635610`, O/M
+  `55b26a7d-abc4-459f-bcda-67065b08e36a`, all effect
+  `["rasterizer-snapshot"]`, findings `[]`, excluded
+  `["0x19","0x1a","0x1b","0x2a","0x2b"]`.
+- **Settlement:** investigation `51f5a3c8-9756-4e7f-8065-2d64f903b7ed` full
+  reviewed `ogm`; CPU snapshot/master-consistency correspondence with
+  `front_face=0x901` (no GPU effect claim).

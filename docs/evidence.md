@@ -463,13 +463,15 @@ A native capture writes one raw acquisition directory:
 
 A `gl-shadow` direct acquisition uses the same launch, receipt and restoration
 layout with `observation.json` carrying the observer-owned `gl_shadow` report:
-committed hook coverage, reached/nested/dispatch counts, presentation counts,
-the earliest issue and an optional retained `frame-0-pre.bgra` O frame. It has
-no `workload.json` or `observations.json` and its projection is
-`not_requested`; it is candidate shadow evidence, not original qualification
-evidence. The inner observer keeps O's presentation frame separate from G's
-independent-context execution and excludes shadow-context GL calls from O's
-stream.
+compiled-index committed hook coverage, reached/nested/dispatch counts, the
+explicit duration/byte limits and elapsed/retained totals, presentation counts,
+the earliest issue with invocation/parent/arguments/input digests and
+expected/actual effects, and an optional retained O frame. A frame discrepancy
+also retains the paired G frame for `compare_pixels`. It has no `workload.json`
+or `observations.json` and its projection is `not_requested`; it is candidate
+shadow evidence, not original qualification evidence. The inner observer keeps
+O's ordinary submission observation while excluding shadow-context GL calls
+from O's stream.
 
 `tools.capture.verify` checks acquisition scope, identities, resource
 provenance and image association. It uses the native GL host's no-context

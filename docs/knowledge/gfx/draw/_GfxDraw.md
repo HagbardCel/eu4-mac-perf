@@ -879,6 +879,28 @@ candidate-produced contents when claiming live composition. See
     Claims stay scoped to these tested coordinate, texture and filtering
     domains; live Credits/Options re-verification awaits the next live capture.
 
+### Trusted ABI restoration for the target-sampling binding (2026-12-28)
+
+- `renderer/metal/backend.h` is a trusted qualification interface. PR #377's
+  reconcile commit `47c98f1` had added `EU4_METAL_TARGET_SAMPLING_BINDING`
+  (27) and edited the `Eu4MetalSampler.flip_v` comment there. Qualification at
+  checkpoint `5cad283` on approved validator commit
+  `173b0e75745f2aba5cd80c4210949be524f6bb00` refused with `invalid_provenance`
+  at `renderer/metal/backend.h` (report
+  `/Users/fabian/eu4-science/qualification/dsh-1798467277756-aebaa50f/qualification.json`).
+- The candidate worktree now restores `renderer/metal/backend.h` byte-exact to
+  the qualifying `6590d58` revision (all trusted ABI files have empty diff
+  against `6590d58`) and keeps the same binding index as an internal
+  `kTargetSamplingBinding = 27u` in `renderer/metal/backend.mm` and
+  `renderer/metal/shader_translate.mm`; the Python translator already used
+  `TARGET_SAMPLING_BINDING = 27`. No rendering behavior changed: both
+  architectures rebuilt, arm64 `eu4-live-host` 416/0 and x86_64 420/0, and
+  `tests.test_rendering` + `tests.test_shader_translation` pass 63 tests
+  (`2 skipped`). The restored trusted header comment still describes the
+  earlier fragment `v = 1 - v` rule; the verified draw-parameter orientation
+  semantics above are implemented in both translators and the Metal backend.
+  Qualification must be rerun after the next clean checkpoint.
+
 ### Large wrapped target coordinates
 
 PR #377 R06 was reproduced on the native GPU at the reviewed revision
@@ -911,3 +933,48 @@ at `v = 1025`. The C++ translator's incremental control also checks nearest
 and linear repeat at `v = 2^23+1` and detects the mixed-filter refusal. These
 are development controls. The retained authentic replay results are recorded
 under [`_GfxPresent`](../init/_GfxPresent.md#retained-replay-after-the-wrapped-coordinate-correction).
+
+### Map-sky draw under caps[10] and 4× MSAA default target (2026-12-24)
+
+Active investigation `35100e2d-cc1c-4f88-bbc4-d51fe5d06f2a` re-checks the
+map-sky `_GfxDraw` (`0x15ea789`) at invocation 1 for caller
+`CPdxMapSkyLayer::DrawSky` return RVA `0x10d25c3` with selectors
+`handle=rdi:0:8`, `master=rdi:0:369:indirect`, registers `rdi,rsi,rdx`.
+
+- **Fresh observations:** O `dsh-trace-os2hr_2v`, G `dsh-trace-b1sbxzll`
+  (artifact `733addd7…`, build_current true), M `dsh-trace-iga9h1mo`
+  (artifact `abf209a1…`, build_current true, `ops_executed=13553`, 64 events,
+  `boundary=null`, caps `0040000001010100000001`, zero traps/invariant
+  failures/prohibited GL, `present_count=70`, presented image SHA-256
+  `c668b054…`).
+- **Reviewed comparisons:** O/G
+  `63d39bba-0854-4902-b6e6-1babaad2e113`, G/M
+  `71040c5c-c497-4a92-95ae-6ed518940fe6`, O/M
+  `ae77b84c-4aa5-4973-8c7e-9ae52aa67480`, all **exact** for `draw-cpu-state`
+  under integration contract
+  `321231bbf71e0699be75dcb647568a9684abc2d7e2f75c3ba8f6d72954f18765`,
+  findings `[]`, no excluded offsets.
+- **Limits:** CPU draw state and preservation are exact for this reachable
+  map-sky draw with the MSAA default drawable active; GPU pixels and later
+  in-map draw content remain open.
+
+### Window 19 current-artifact reviewed map-sky draw refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), the map-sky `_GfxDraw` (`0x15ea789`)
+  invocation 1 at caller `0x10d25c3` (`CPdxMapSkyLayer::DrawSky`) was
+  re-established on current artifacts with selectors
+  `registers:["rdi","rsi","rdx"]`,
+  `memory:["handle=rdi:0:8","master=rdi:0:369:indirect"]`: O
+  `dsh-trace-os2hr_2v` (reused authentic O), fresh G `dsh-trace-vjwy0epq`
+  (library `00235f76…`), fresh M `dsh-trace-aczz3v_h` (artifact `77362b8c…`,
+  `ops_executed:13553`, `events:64`, `status:"initialized"`,
+  `handoff_verified:true`, `boundary:null`).
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `5b0381cb-92eb-41dc-9228-abae9f62d3c0`, G/M
+  `9b911b81-8ec8-414e-b0fe-5bbfaa587565`, O/M
+  `056ac3b6-5ff5-4f10-9f8b-0f2599371208`, all effect
+  `["draw-cpu-state"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `9c496356-50a3-443c-bb67-a4788830b799` full
+  reviewed `ogm`; CPU draw-state/preservation only (no GPU pixel or later
+  in-map content claim).

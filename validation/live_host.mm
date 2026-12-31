@@ -56,6 +56,10 @@ bool eu4_live_test_load_request(const char *path);
 void eu4_live_test_get_config(Eu4LiveMetalConfig *out);
 void eu4_live_test_set_report_adapter(void *adapter);
 void *eu4_gl_live_create_depth_stencil_state(void *handle, const void *description);
+bool eu4_gl_live_shadow_prefixes_supported(void);
+int eu4_gl_live_shadow_describe(int index, const char **selector,
+                                const uint8_t **prefix, size_t *length,
+                                uint32_t *entry_rva, uint32_t *hook_rva);
 }
 
 using namespace eu4::re::gfx;
@@ -3349,6 +3353,8 @@ void control_reconstructed_gl_entry() {
     }
     check(eu4_gl_live_create_depth_stencil_state(nullptr, nullptr) == nullptr,
           c, "a null descriptor must not be dereferenced");
+    check(eu4_gl_live_shadow_prefixes_supported(),
+          c, "the real shadow registration set contains an unsupported prefix");
     // The refusal runs in a spawned process: the parent stays in its own
     // translated, multi-threaded image instead of forking one.
     char self[PATH_MAX] = "";
@@ -3495,6 +3501,47 @@ void control_patch_transaction() {
         check(!eu4_patch_install(&shadow_tx, img, 0, extent, &branch, 1, nullptr,
                                  nullptr, &shadow_failed) && shadow_failed == 0,
               c, "shadow preflight accepted a relative branch in the relocated window");
+        {
+            constexpr size_t kTextExtent = 0x1600000u;
+            auto *text = static_cast<uint8_t *>(mmap(nullptr, kTextExtent,
+                PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+            if (text == MAP_FAILED) {
+                check(false, c, "real prefix fixture mmap failed");
+            } else {
+                Eu4LiveSite real[36] = {};
+                bool fits = true;
+                for (int i = 0; i < 36; ++i) {
+                    const char *selector = nullptr;
+                    const uint8_t *prefix = nullptr;
+                    size_t length = 0;
+                    uint32_t entry_rva = 0, hook_rva = 0;
+                    if (!eu4_gl_live_shadow_describe(i, &selector, &prefix, &length,
+                                                     &entry_rva, &hook_rva) ||
+                        prefix == nullptr || length == 0 || length > 11 ||
+                        hook_rva + length > kTextExtent || entry_rva >= kTextExtent) {
+                        fits = false;
+                        break;
+                    }
+                    for (int j = 0; j < i; ++j)
+                        if (hook_rva < real[j].rva + real[j].length &&
+                            real[j].rva < hook_rva + length) fits = false;
+                    if (!fits) break;
+                    std::memcpy(text + hook_rva, prefix, length);
+                    real[i] = {hook_rva, selector, static_cast<uint8_t>(length), prefix, 0, "shadow", "missing",
+                               reinterpret_cast<void (*)()>(replaced_entry), entry_rva, 0,
+                               selector};
+                }
+                if (mprotect(text, kTextExtent, PROT_READ | PROT_EXEC) != 0) fits = false;
+                Eu4PatchTx real_tx{};
+                int real_failed = -1;
+                check(fits && eu4_patch_install(&real_tx, text, 0, kTextExtent, real, 36,
+                                                nullptr, nullptr, &real_failed) &&
+                      real_failed == -1,
+                      c, "all real shadow prefixes did not install together");
+                eu4_patch_restore(&real_tx);
+                munmap(text, kTextExtent);
+            }
+        }
     }
     uint8_t relay[14]{};
     const auto *target = reinterpret_cast<const void *>(replaced_entry);

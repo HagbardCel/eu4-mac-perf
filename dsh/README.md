@@ -1195,12 +1195,15 @@ the effective request, observer checks and launch receipt. A reconstructed-GL
 acquisition is candidate evidence even when the executable matches the
 original and is excluded from original-only staging. The observer retains the installation record from the committed slots.
 `--gl-shadow` prepares the bounded Phase 0 shadow request for the same
-`--live-candidate-gl` binding: `mode: "gl-shadow"`, the complete site selection,
-and optional `duration_ms`/`max_bytes` limits only. The launcher binds
-`EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; the observer retains committed
-hook coverage, reached/dispatched sets, the earliest issue and its O frame,
-while G executes against copied state in an independent context. This is
-shadowed-original candidate evidence and is excluded from original staging.
+`--live-candidate-gl` binding: `mode: "gl-shadow"`, the complete 36-site
+selection and explicit `duration_ms`/`max_bytes` limits (defaulting to 30 s and
+256 MiB only when omitted from the request). The launcher binds
+`EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; the observer validates committed
+hook coverage against the compiled site index, retains reached/dispatched sets,
+the earliest issue with arguments/inputs/effects and its O frame (and paired G
+frame on a frame discrepancy), while G executes against independent state in an
+independent context. This is shadowed-original candidate evidence and is
+excluded from original staging.
 
 Use authenticated function traces for actual dispatch and corresponding
 observations for active-context rendering and state comparisons. A dedicated

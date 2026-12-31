@@ -192,3 +192,41 @@ invocation-6 question is superseded by this per-run invocation-1 scope.
 One transient early Metal trace `dsh-trace-u5zr3afa` stopped at 10 presents /
 93 ops with no invocation (debuggee still running) and was excluded; the
 retried `dc1nd22s` reached 4,680 ops and returned caller/memory cleanly.
+
+### caps[10] / 4× MSAA default loading-screen regression re-check (2026-12-24)
+
+Active investigation `834b41e0-be6c-4f90-927e-a19a7c9c4b15` re-checks the
+loading-screen `_GfxSetShader` (`0x15ebbb0`) invocation 1 at caller
+`CEU3Graphics::ShowBasicLoadText` return RVA `0xedfc9b` with selectors
+`handle=rdi:0:8`, `master=rdi:112:272:indirect`,
+`shader_header=rsi:0:120`, registers `rdi,rsi,rax`. Fresh O
+`dsh-trace-sdicbrk9`, G `dsh-trace-1k2hifzz` (artifact `733addd7…`,
+build_current true) and M `dsh-trace-z5mmyfse` (artifact `abf209a1…`,
+build_current true, 1 op, 55 events, `present_count=0`, `boundary=null`, caps
+`0040000001010100000001`, zero traps/invariant failures/prohibited GL) yield
+reviewed O/G `1a8c844e-f8ac-4bbb-a37c-7397b91931e8`, G/M
+`a8dcb86a-ac68-4c37-9808-fdd737168a30` and O/M
+`409fbee7-ef02-4227-a018-ae1346c4a0e7`: all **exact** for
+`shader-selection-state` (contract
+`321231bbf71e0699be75dcb647568a9684abc2d7e2f75c3ba8f6d72954f18765`), findings
+`[]`, no exclusions, no `input_differences`. Loading-screen shader selection
+and master/shader-header preservation correspond with the new MSAA default
+drawable active.
+
+### Window 19 current-artifact reviewed shader-selection refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), the loading-screen caller `0xedfc9b`
+  invocation 1 was re-established on current artifacts: O `dsh-trace-sdicbrk9`
+  (reused authentic O), fresh G `dsh-trace-xoscgpyx` (library `00235f76…`),
+  fresh M `dsh-trace-cvtu79_f` (artifact `77362b8c…`, `ops_executed:1`,
+  `events:54`, `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi","rax"]`,
+  `memory:["handle=rdi:0:8","master=rdi:112:272:indirect","shader_header=rsi:0:120"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `5a9a937b-202d-4d7c-84a2-3c4427d17c8b`, G/M
+  `6fa4a117-eb34-4bdb-ad8b-0f72114858ba`, O/M
+  `3d78c5b5-f7f0-4c80-acf4-9a52cb7ff5cf`, all effect
+  `["shader-selection-state"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `3bd20b5d-ea99-4439-b284-be76f0bb9fd9` full
+  reviewed `ogm`; CPU shader-selection/master preservation only.

@@ -69,6 +69,21 @@ Indirect call instructions in the body: 2. An indirect site is not a resolved ca
   `27d96aac...`) ↔ M `dsh-trace-ixt3f6wy` (current M artifact
   `a767b022c73372fa2e821baf7c63be6cec105b8c9beeb1c628e35e7e0a17015d`);
   comparisons `.build/r11-set-rt-1-{og-v3,om,gm}`.
+- **caps[10] / 4× MSAA default regression re-check (2026-12-24, investigation
+  `ca52f117-c3e1-4389-a831-396a16192444`):** fresh O `dsh-trace-eqfz_be4`, G
+  `dsh-trace-g7zamgqn` (artifact `733addd7…`, build_current true) and M
+  `dsh-trace-ralx8oq7` (artifact `abf209a1…`, build_current true, 4,680 ops,
+  `boundary=null`, zero traps/invariant failures/prohibited GL) at caller
+  `0x146e94a` invocation 1 with selectors `handle=rdi:0:8`,
+  `master=rdi:0:304:indirect`, `target=rsi:0:68`. Reviewed comparisons O/G
+  `ad2d1f1d-8c7e-4fd8-bef8-22fba7f2d0c2`, G/M
+  `cee95892-c9e2-423c-b61f-d3eec5d8d5d6` and O/M
+  `e480e719-abd5-4452-9e6a-b2062ff207aa` are exact for
+  `render-target-master-and-header` (contract
+  `321231bbf71e0699be75dcb647568a9684abc2d7e2f75c3ba8f6d72954f18765`),
+  findings `[]`, no excluded offsets; target-header preservation and offscreen
+  master/viewport transition remain exact under the enabled MSAA default
+  path, while GPU pixels remain unobserved.
 - **Reached continuation:** Clean exclusive-M capture
   `evidence:dsh-metal-uewq_2cc/metal-live` (artifact `a767b022...`) logged
   `render_target_created` (`w=629 h=286 fmt=11 depth=0 texture=434 target=4`)
@@ -79,3 +94,22 @@ Indirect call instructions in the body: 2. An indirect site is not a resolved ca
   destruction): `gfx_clear_translate` currently admits only a full window-sized
   default target while this offscreen target is 629×286, and the clear seam
   still resolves only the default target/checkpoint path.
+
+## Window 19 current-artifact reviewed render-target refresh (2026-12-29)
+
+- After the stable Metal wrapper export rebuild (M artifact `4edfd969…` →
+  `77362b8c…`, G unchanged `00235f76…`), caller `0x146e94a` invocation 1 was
+  re-established on current artifacts: O `dsh-trace-eqfz_be4` (reused authentic
+  O), fresh G `dsh-trace-2v1lswny` (library `00235f76…`), fresh M
+  `dsh-trace-mmqnvp3g` (artifact `77362b8c…`, `ops_executed:4680`,
+  `events:64`, `status:"initialized"`, `boundary:null`), selectors
+  `registers:["rdi","rsi"]`,
+  `memory:["handle=rdi:0:8","master=rdi:0:304:indirect","target=rsi:0:68"]`.
+- Reviewed exact comparisons (contract `28499874…`): O/G
+  `4bd561a8-e458-449b-98db-2ccf22dd37ae`, G/M
+  `aed9f302-09a3-4f28-957c-278835766528`, O/M
+  `44f6b166-55be-46dc-bd8d-2581af4ba741`, all effect
+  `["render-target-master-and-header"]`, findings `[]`, excluded `[]`.
+- **Settlement:** investigation `4ecdf9c3-43a6-44de-b2e8-317cec311479` full
+  reviewed `ogm`; target-header preservation and offscreen master/viewport
+  transition only (GPU pixels and offscreen clear translation remain open).

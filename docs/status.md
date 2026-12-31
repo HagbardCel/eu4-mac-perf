@@ -3,22 +3,31 @@
 ## Live shadow outer loop (phase 0 candidate)
 
 The [Phase 0 plan](plans/live-shadow-outer-loop.md) harness is implemented in
-candidate form. `gl-shadow` direct acquisition shares the existing launch,
-lease, display, settings, candidate-snapshot and receipt owners; the patcher
-retains callable original trampolines for shadow entries; and the observer
-records committed hooks, reached/dispatched sets, the earliest issue and a
-retained O frame. The shadow runs G in an independent context against copied
-state and resources, validates uploaded buffers/textures and completed
-presentations, and stops G work at the first issue while O continues to the
-next frame. Known missing rendering producers have pinned stubs that report
-missing implementation.
+candidate form against the persistent candidate's **36 registered G sites**.
+All 36 reconstructed implementations, the shared `gfx_create_sampler` engine
+rule and the corresponding `LIVE_CONTRACTS` were carried forward from
+`b72d411`; no missing-boundary stubs remain. `gl-shadow` direct acquisition
+shares the existing launch, lease, display, settings, candidate-snapshot and
+receipt owners; the patcher retains callable original trampolines, validates
+complete supported instruction sequences and installs the real 36-prefix set.
+The observer retains compiled-index hook coverage, reached/nested/dispatched
+counts, explicit time/size limits, arguments and input digests for the first
+issue, an independent O/G frame pair where available and the earliest issue.
+The shadow runs G in an independent CGL context and share group against
+independently initialized master/object state, matches the observed drawable's
+extent, format, encoding, precision and samples, applies only demonstrated
+external state changes, and compares CPU, buffer, texture, resolve and
+presentation effects with O. O's ordinary submission observation continues
+while shadow-context calls are excluded.
 
-Verification completed locally: both Release architectures build; DSH plugin
-integration passes 35/35; `tests.test_capture` includes the new shadow mode and
-verification controls. **Authentic Phase 0 launch and exit evidence have not
-yet been acquired**, so this remains a development candidate; the first real
-route trigger and the +3,706 net harness LOC approval are recorded in the
-Phase 0 budget entry.
+Verification completed locally: both Release architectures build; `eu4-live-host`
+passes 417 arm64 / 424 x86-64 native checks, including all 36 real shadow
+prefixes installed together; the full Python suite passes 412 tests (18
+skipped for unavailable native/platform prerequisites); DSH plugin integration
+passes 35/35. **Authentic Phase 0 launch and exit evidence have not yet been
+acquired**, so this remains a development candidate. The budget split between
+transferred candidate work and incremental Phase 0 harness work, and the
+remaining approval requirement, are recorded in the Phase 0 budget entry.
 
 ## Migration orientation
 
