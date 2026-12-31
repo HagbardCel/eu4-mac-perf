@@ -75,13 +75,20 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
-            metal: bool = False, gl_live: bool = False, site: str | None = None,
+            metal: bool = False, gl_live: bool = False, gl_shadow: bool = False,
+            site: str | None = None,
             prepared_programs: Path | str | None = None,
             **selectors: object) -> dict:
-    if metal and gl_live:
-        raise CaptureError("a request cannot be both metal-live and gl-live")
-    if site is not None and (not gl_live or not isinstance(site, str) or
-                             artifacts.SITE_SELECTOR.fullmatch(site) is None):
+    if metal and (gl_live or gl_shadow):
+        raise CaptureError("a request cannot be both metal-live and reconstructed GL")
+    if gl_shadow and gl_live:
+        raise CaptureError("gl-live replacement and gl-shadow execution are distinct")
+    if gl_shadow:
+        if site is not None and site != "all":
+            raise CaptureError("gl-shadow requires the complete gl-live site selection")
+        site = "all"
+    elif site is not None and (not gl_live or not isinstance(site, str) or
+                              artifacts.SITE_SELECTOR.fullmatch(site) is None):
         raise CaptureError("site is a bounded gl-live installation selector")
     destination = admit_output(out)
     pinned = target()
@@ -89,7 +96,7 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     if not binary.is_file():
         raise CaptureError(f"executable {binary} is not a file")
     default_lib = (DEFAULT_METAL_LIBRARY if metal else
-                   DEFAULT_GL_LIVE_LIBRARY if gl_live else DEFAULT_LIBRARY)
+                   DEFAULT_GL_LIVE_LIBRARY if (gl_live or gl_shadow) else DEFAULT_LIBRARY)
     interposer = Path(library or default_lib).expanduser().resolve()
     if not interposer.is_file():
         raise CaptureError(f"interception library {interposer} is not a file")
@@ -101,8 +108,9 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         "executable": {"path": str(binary), "sha256": executable_digest},
         "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
     }
-    selection = _direct_selection(selectors, metal=metal) if not metal or any(
-        value is not None for value in selectors.values()) else {}
+    selection = (_shadow_selection(selectors) if gl_shadow else
+                 _direct_selection(selectors, metal=metal) if not metal or any(
+                     value is not None for value in selectors.values()) else {})
     if metal:
         request["mode"] = "metal-live"
         if selection:
@@ -120,8 +128,8 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         if prepared_programs is not None:
             raise CaptureError("prepared programs apply only to metal-live execution")
         request["selection"] = selection
-        if gl_live:
-            request["mode"] = "gl-live"
+        if gl_live or gl_shadow:
+            request["mode"] = "gl-shadow" if gl_shadow else "gl-live"
             if site is not None:
                 request["site"] = site
         (destination / "blobs").mkdir(parents=True)
@@ -439,7 +447,7 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
     current_problems: list[str] = []
     launch, restoration_seen, restoration_ok = None, False, False
     mode = request.get("mode")
-    candidate_mode = mode in ("gl-live", "metal-live")
+    candidate_mode = mode in ("gl-live", "metal-live", "gl-shadow")
     admission = None
     try:
         _verify_request(request, operational)
@@ -489,7 +497,8 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
     refusal = isinstance(observation, dict) and "gl_refusal" in observation
     if observation is not None:
         try:
-            _verify_observation(request, observation, retained, operational, scientific)
+            _verify_observation(request, observation, retained, operational, scientific,
+                                directory=directory)
             if status == "failed" and (candidate_mode or request["executable"]["sha256"] == target()["sha256"]):
                 operational.append(f"the trusted GL observer failed: {observation.get('reason', '')}")
             if sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode()) + 1
@@ -500,9 +509,9 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
             indices = _present_indices(selection)
             transfer = "transfer" in selection or "function" in selection
             workload_requested = _workload_requested(selection)
-            direct_capture = (not indices and "frames" not in selection and
-                              not transfer and "intent" not in selection and
-                              bool(selection))
+            direct_capture = (mode != "gl-shadow" and not indices and
+                              "frames" not in selection and not transfer and
+                              "intent" not in selection and bool(selection))
             if transfer:
                 if status == "complete":
                     _verify_transfer(directory, request, observation, frame)
@@ -545,14 +554,14 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                              executable_sha256=request["executable"]["sha256"],
                              library_sha256=(request.get("library") or {}).get("sha256"),
                              start=observation.get("start"), start_presentation=observation.get("start_presentation"))
-            if not image_only and (status == "complete" or prefix) and (
+            if mode != "gl-shadow" and not image_only and (status == "complete" or prefix) and (
                     frame is None or workload_requested or direct_capture):
                 if "submissions" in observation and projection != (
                         "prefix" if prefix else "complete"):
                     raise EvidenceError("the acquisition has no canonical projection witness")
                 _verify_workload(directory, request, observation, scientific, prefix=prefix,
                                  frame=frame)
-            elif frame is None and not image_only and not refusal and (
+            elif mode != "gl-shadow" and frame is None and not image_only and not refusal and (
                     "frames" in selection or observation.get("artifacts")):
                 _verify_diagnostic(directory, observation, observation.get("artifacts", []),
                                    selection.get("max_bytes", 256 * 2**20))
@@ -596,7 +605,7 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
             except (KeyError, TypeError, ValueError, AttributeError) as error:
                 operational.append(
                     f"the launch receipt is malformed: {type(error).__name__}: {error}")
-            if observation is not None and "submissions" in observation:
+            if observation is not None and "submissions" in observation and mode != "gl-shadow":
                 try:
                     placed_probes = [p for p in probes if p.get("ok") is True]
                     windows = {p["game_window"]["window_id"] for p in placed_probes}
@@ -686,6 +695,15 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
             summary["workload"] = str(directory)
     if observation is not None and observation.get("gl_installation") is not None:
         summary["gl_installation"] = observation["gl_installation"]
+    if mode == "gl-shadow" and isinstance(observation, dict) and \
+            isinstance(observation.get("gl_shadow"), dict):
+        shadow = observation["gl_shadow"]
+        summary["shadow"] = {
+            "outcome": shadow.get("outcome"),
+            "issue": shadow.get("issue"),
+            "presentations": shadow.get("presentations"),
+            "sites": shadow.get("sites"),
+        }
     if refusal:
         summary["scientific"]["refusing_site"] = observation["gl_refusal"]
     summary.update(references=references, source=references["source"])
@@ -782,6 +800,22 @@ def _direct_selection(selection: object, *, metal: bool) -> dict:
     return parsed
 
 
+SHADOW_SELECTORS = {"duration_ms": (1, 120000), "max_bytes": (1, 2**31)}
+
+
+def _shadow_selection(selection: object, *, verify: bool = False) -> dict:
+    if not isinstance(selection, dict):
+        raise CaptureRequestError("shadow selection must be an object")
+    parsed = dict(selection)
+    for key, value in parsed.items():
+        if key not in SHADOW_SELECTORS:
+            raise CaptureRequestError(f"unknown shadow selector: {key}")
+        low, high = SHADOW_SELECTORS[key]
+        if not _integer(value) or not low <= value <= high:
+            raise CaptureRequestError(f"the shadow selector {key} is malformed")
+    return parsed
+
+
 def _frame_start(selection: dict) -> str:
     if _present_indices(selection) and not _workload_requested(selection):
         return "engine_present"
@@ -798,7 +832,7 @@ def _derive_effective(submitted: dict, admission: dict) -> dict:
                             "sha256": library["sha256"]}
     if isinstance(admission.get("scenario"), dict):
         effective["scenario"] = admission["scenario"]
-    if submitted.get("mode") == "gl-live":
+    if submitted.get("mode") in ("gl-live", "gl-shadow"):
         effective["observer"] = admission.get("observer")
         return effective
     prepared = admission.get("prepared_programs")
@@ -813,7 +847,7 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                       problems: list[str]) -> dict | None:
     """Verify retained submitted/effective provenance; return valid admission only."""
     mode = request.get("mode")
-    if mode not in ("metal-live", "gl-live"):
+    if mode not in ("metal-live", "gl-live", "gl-shadow"):
         return None
     root = directory.parent
     before = len(problems)
@@ -1040,7 +1074,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
 
 
 def _request_roles(request: dict) -> tuple[str, ...]:
-    return (("executable", "library", "observer") if request.get("mode") == "gl-live"
+    return (("executable", "library", "observer")
+            if request.get("mode") in ("gl-live", "gl-shadow")
             else ("executable", "library"))
 
 
@@ -1097,14 +1132,21 @@ def _verify_request(request: dict, problems: list[str], *,
                     except (CaptureError, EvidenceError, OSError, ValueError) as error:
                         problems.append(f"the prepared association closure is invalid: {error}")
             return
-        if mode != "gl-live":
+        if mode not in ("gl-live", "gl-shadow"):
             problems.append("the request mode is not supported")
             return
         if "prepared_programs" in request:
-            problems.append("a gl-live request cannot bind prepared Metal programs")
+            problems.append("a reconstructed-GL request cannot bind prepared Metal programs")
         if "site" in request and (not isinstance(request["site"], str) or
                                   artifacts.SITE_SELECTOR.fullmatch(request["site"]) is None):
             problems.append("the installation site selector is malformed")
+        if mode == "gl-shadow":
+            if request.get("site") != "all":
+                problems.append("a gl-shadow request requires the complete site selection")
+            try:
+                _shadow_selection(request.get("selection"), verify=True)
+            except CaptureRequestError as error:
+                problems.append(str(error))
         if not effective and "observer" in request:
             problems.append("a submitted gl-live request carries no operator observer")
     else:
@@ -1113,17 +1155,17 @@ def _verify_request(request: dict, problems: list[str], *,
         if "prepared_programs" in request:
             problems.append("an original GL capture cannot bind prepared Metal programs")
     selection = _mapping(request.get("selection"), "request selection", problems)
-    if selector_problem := _selection_problem(selection):
+    if mode != "gl-shadow" and (selector_problem := _selection_problem(selection)):
         problems.append(selector_problem)
 
 
 def _verify_observation(request: dict, observation: dict,
                         retained: str, integrity: list[str],
-                        scientific: list[str]) -> None:
+                        scientific: list[str], directory: Path | None = None) -> None:
     if observation.get("request_sha256") != retained:
         integrity.append("the observation is not bound to the retained request")
     process = _mapping(observation.get("process"), "process", integrity)
-    if request.get("mode") == "gl-live":
+    if request.get("mode") in ("gl-live", "gl-shadow"):
         observer = _mapping(request.get("observer"), "request observer", integrity)
         library = _mapping(request.get("library"), "request library", integrity)
         executable = _mapping(request.get("executable"), "request executable", integrity)
@@ -1149,6 +1191,9 @@ def _verify_observation(request: dict, observation: dict,
             not isinstance(process.get("macos_build"), str) or \
             not process.get("macos_build"):
         integrity.append("the process provenance is incomplete")
+    if request.get("mode") == "gl-shadow":
+        _verify_shadow_observation(request, observation, integrity, scientific, directory)
+        return
     if "gl_refusal" in observation:
         try:
             if (request.get("mode") != "gl-live" or observation.get("status") != "unsupported" or
@@ -1204,6 +1249,133 @@ def _verify_observation(request: dict, observation: dict,
 
     if observation.get("status") == "complete" or observation.get("projection") == "prefix":
         legacy_gl_context(observation.get("context"))
+
+
+SHADOW_DISCREPANCY_KINDS = {
+    "missing_implementation", "cpu_divergence", "resource_divergence",
+    "frame_divergence", "candidate_refusal",
+}
+SHADOW_ISSUE_KINDS = SHADOW_DISCREPANCY_KINDS | {
+    "missing_harness_input", "unsupported_observation", "restoration_failure",
+}
+
+
+def _verify_shadow_observation(request: dict, observation: dict, integrity: list[str],
+                               scientific: list[str], directory: Path | None) -> None:
+    """Validate the observer-owned shadow coverage, issue and frame evidence."""
+    try:
+        installed = artifacts.gl_installation(observation.get("gl_installation"), "all")
+    except ValueError as error:
+        integrity.append(str(error))
+        return
+    report = observation.get("gl_shadow")
+    if not isinstance(report, dict):
+        scientific.append("the shadow coverage report is missing")
+        return
+    try:
+        hooks = artifacts.gl_shadow_hooks(report.get("installed"), installed)
+    except ValueError as error:
+        integrity.append(str(error))
+        return
+    sites = report.get("sites")
+    if not isinstance(sites, dict) or not set(sites) <= set(hooks):
+        integrity.append("the shadow reached set is missing or names uninstalled sites")
+        return
+    for selector, record in sites.items():
+        if not isinstance(record, dict) or any(
+                not _integer(record.get(key)) or record[key] < 0
+                for key in ("reached", "nested", "dispatched", "dispatch_failures")):
+            integrity.append(f"the shadow coverage for {selector} is malformed")
+            return
+        if record["dispatched"] > record["reached"] or \
+                record["dispatch_failures"] > record["dispatched"]:
+            integrity.append(f"the shadow dispatch accounting for {selector} is inconsistent")
+            return
+        if record["reached"] and record.get("first_entry_rva") != \
+                f"0x{hooks[selector]['entry']:x}":
+            integrity.append(f"the first reached identity for {selector} disagrees with its hook")
+            return
+        if record["reached"] > 0 and any(
+                key not in record for key in ("first_hook_rva", "first_invocation",
+                                              "first_thread", "first_caller_rva", "first_parent")):
+            integrity.append(f"the shadow first-call attribution for {selector} is incomplete")
+            return
+    presentations = report.get("presentations")
+    keys = ("observed", "compared", "matched", "mismatched", "missing")
+    if not isinstance(presentations, dict) or any(
+            not _integer(presentations.get(key)) or presentations[key] < 0 for key in keys) or \
+            presentations["matched"] + presentations["mismatched"] > presentations["compared"] or \
+            presentations["compared"] > presentations["observed"]:
+        integrity.append("the shadow presentation accounting is malformed")
+        return
+    if presentations["mismatched"] and report.get("issue") is None:
+        scientific.append("a mismatching shadow presentation has no recorded issue")
+    outcome = report.get("outcome")
+    issue = report.get("issue")
+    frame = report.get("frame")
+    if outcome not in ("clean_coverage", "discrepancy", "incomplete"):
+        integrity.append("the shadow outcome is missing or unsupported")
+        return
+    if frame is not None:
+        if not isinstance(frame, dict) or frame.get("file") != "frame-0-pre.bgra" or \
+                not _digest(frame.get("sha256")) or not _integer(frame.get("width")) or \
+                not _integer(frame.get("height")) or frame.get("layout") != "BGRA8" or \
+                frame.get("origin") != "lower_left":
+            scientific.append("the retained shadow issue frame is malformed")
+        elif directory is not None:
+            try:
+                payload = verified_file(directory, frame["file"],
+                                        frame["width"] * frame["height"] * 4,
+                                        frame["sha256"])
+                if not any(isinstance(row, dict) and row.get("path") == frame["file"] and
+                           row.get("sha256") == frame["sha256"] for row in
+                           observation.get("artifacts", [])):
+                    scientific.append("the retained shadow issue frame has no artifact record")
+                if not payload:
+                    scientific.append("the retained shadow issue frame is empty")
+            except (EvidenceError, OSError, ValueError) as error:
+                scientific.append(f"the retained shadow issue frame is unreadable: {error}")
+    if outcome == "discrepancy" and not isinstance(issue, dict):
+        integrity.append("a shadow discrepancy has no supported first issue")
+        return
+    if issue is not None:
+        if not isinstance(issue, dict) or issue.get("kind") not in SHADOW_ISSUE_KINDS:
+            integrity.append("a shadow discrepancy has no supported first issue")
+            return
+        selector = issue.get("selector")
+        if selector == "shadow":
+            expected_entry = 0
+        elif selector in hooks:
+            expected_entry = hooks[selector]["entry"]
+        else:
+            integrity.append("the first shadow issue names an uninstalled site")
+            return
+        if issue.get("entry_rva") != f"0x{expected_entry:x}" or \
+                not _integer(issue.get("invocation")) or issue["invocation"] < 1 or \
+                not _integer(issue.get("thread")) or issue["thread"] < 1 or \
+                _address(issue.get("caller_rva")) is None or \
+                not isinstance(issue.get("reason"), str) or \
+                not 1 <= len(issue["reason"]) <= 511:
+            integrity.append("the first shadow issue attribution is malformed")
+            return
+        if outcome == "discrepancy":
+            if issue.get("kind") not in SHADOW_DISCREPANCY_KINDS:
+                integrity.append("a shadow discrepancy names an unsupported issue kind")
+                return
+            if frame is None or issue.get("frame") is not True:
+                scientific.append("the first shadow issue has no completed O frame")
+        elif outcome != "incomplete":
+            integrity.append("a shadow issue is present without a discrepancy or incomplete outcome")
+    if outcome == "incomplete":
+        scientific.append("the shadow acquisition outcome is incomplete")
+    if outcome == "clean_coverage":
+        if issue is not None or observation.get("status") != "complete" or \
+                observation.get("stop") != "shadow_duration" or \
+                presentations["mismatched"] or presentations["missing"] or \
+                presentations["observed"] == 0 or \
+                presentations["compared"] != presentations["observed"] or \
+                presentations["matched"] != presentations["compared"]:
+            scientific.append("the shadow coverage report does not establish a clean bounded run")
 
 
 def _verify_continuity_pair(before_continuity: dict, after: dict,
@@ -3070,7 +3242,7 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
     if mode == "metal-live" and prepared.get("prepared_programs"):
         admission["prepared_programs"] = _retain_prepared(
             prepared, binding, artifacts.evidence_root(), root)
-    if mode == "gl-live":
+    if mode in ("gl-live", "gl-shadow"):
         admission["observer"] = observer
     if isinstance(prepared.get("scenario"), dict):
         admission["scenario"] = prepared["scenario"]
@@ -3109,7 +3281,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
              "or supply an exploratory question"],
             outcome="not_started", settled=True, request_error=True)
     is_gl_live = mode == "gl-live"
-    is_candidate = is_metal or is_gl_live
+    is_gl_shadow = mode == "gl-shadow"
+    is_candidate = is_metal or is_gl_live or is_gl_shadow
     candidate = operator.get("candidate")
     candidate_gl = operator.get("candidateGl")
     authorized = operator.get("modes") or [operator.get("mode") or "gl"]
@@ -3149,18 +3322,20 @@ def _acquire(directory: Path, operator: dict) -> dict:
         fixed = operator["files"]["library"]
         observer = {"path": fixed[0], "sha256": fixed[1]}
         binding = None
-        if is_gl_live or (is_metal and candidate):
-            role = "gl-live" if is_gl_live else "metal-live"
+        if is_gl_live or is_gl_shadow or (is_metal and candidate):
+            role = ("gl-shadow" if is_gl_shadow else
+                    "gl-live" if is_gl_live else "metal-live")
             if role not in authorized:
                 raise CaptureRequestError(
                     f"the operator binding does not authorize {role} execution")
-            selected = candidate_gl if is_gl_live else candidate
-            label = "reconstructed-GL" if is_gl_live else "exclusive-Metal"
+            selected = candidate_gl if (is_gl_live or is_gl_shadow) else candidate
+            label = ("reconstructed-GL" if (is_gl_live or is_gl_shadow)
+                     else "exclusive-Metal")
             if not isinstance(selected, dict) or not selected.get("path"):
                 raise CaptureError(f"the operator binding has no {label} candidate output")
             binding, expected_library = selected, selected["path"]
             library_problem = ("the prepared library is not the authorized "
-                               f"{'GL ' if is_gl_live else ''}candidate output")
+                               f"{'GL ' if (is_gl_live or is_gl_shadow) else ''}candidate output")
         else:
             if (is_metal and "metal-live" not in authorized) or \
                     (not is_metal and "gl" not in authorized):
@@ -3197,7 +3372,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
         if not workspace:
             raise CaptureError(
                 "the operator binding names no candidate workspace boundary")
-        prefix = "dsh-metal-" if is_metal else "dsh-gl-" if is_gl_live else "dsh-capture-"
+        prefix = ("dsh-metal-" if is_metal else
+                  "dsh-gl-" if (is_gl_live or is_gl_shadow) else "dsh-capture-")
         root = artifacts.retained_root(prefix, workspace)
         raw = root / (mode if is_candidate else "acquisition")
         admission = None
@@ -3205,7 +3381,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             try:
                 effective, effective_bytes, admission = _candidate_snapshot(
                     prepared, binding, request, root, mode,
-                    observer=observer if is_gl_live else None,
+                    observer=observer if (is_gl_live or is_gl_shadow) else None,
                     cancelled=cancelled)
             except artifacts.InspectionError:
                 raise
@@ -3221,7 +3397,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
         else:
             effective = prepared
             effective_bytes = live_session.json_bytes(effective) if prepared_changed else request
-        if is_gl_live:
+        if is_gl_live or is_gl_shadow:
             try:
                 artifacts.verify_snapshot(
                     Path(effective["library"]["path"]), mode=mode,
@@ -3255,7 +3431,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                             launch_request, raw, executable=paths["exe"],
                             library=paths["library"],
                             candidate=(Path(effective["library"]["path"])
-                                       if is_gl_live else None),
+                                       if (is_gl_live or is_gl_shadow) else None),
                             duration=live_session.budget(deadline, limit)[0],
                             lease_fds=session["lease_fds"], cancelled=cancelled)
                 except original_process.PrelaunchRefusal:
@@ -3306,10 +3482,13 @@ def _acquire_direct(operator: dict, mode: str, *,
                                 [f"the operator binding does not authorize {mode} execution"],
                                 outcome="not_started", settled=True, request_error=True)
     try:
-        if site is not None and (mode != "gl-live" or not isinstance(site, str)
-                                 or not artifacts.SITE_SELECTOR.fullmatch(site)):
+        if site is not None and (mode not in ("gl-live", "gl-shadow") or
+                                 not isinstance(site, str) or
+                                 not artifacts.SITE_SELECTOR.fullmatch(site)):
             raise CaptureRequestError("site requires a valid gl-live selector")
         request: dict = {"format": 1, "executable": {"path": exe[0], "sha256": exe[1]}}
+        if mode == "gl-shadow" and site not in (None, "all"):
+            raise CaptureRequestError("gl-shadow requires the complete site selection")
         if mode == "metal-live":
             lib_path = (candidate["path"] if isinstance(candidate, dict) and candidate.get("path")
                         else fixed[0])
@@ -3329,8 +3508,10 @@ def _acquire_direct(operator: dict, mode: str, *,
                     "association_sha256": info["association_sha256"],
                 }
         else:
-            parsed = _direct_selection({} if selection is None else selection, metal=False)
-            if mode == "gl-live":
+            parsed = (_shadow_selection({} if selection is None else selection)
+                      if mode == "gl-shadow" else
+                      _direct_selection({} if selection is None else selection, metal=False))
+            if mode in ("gl-live", "gl-shadow"):
                 gl = operator.get("candidateGl")
                 if not isinstance(gl, dict) or not gl.get("path"):
                     raise CaptureError("the operator binding has no reconstructed-GL candidate output")
@@ -3338,13 +3519,15 @@ def _acquire_direct(operator: dict, mode: str, *,
                 if not lib.is_file():
                     raise CaptureRequestError(f"GL candidate library is absent: {lib}")
                 request.update(mode=mode, library={"path": str(lib), "sha256": sha256_file(lib)})
-                if site is not None:
+                if mode == "gl-shadow":
+                    request["site"] = "all"
+                elif site is not None:
                     request["site"] = site
             else:
                 request["library"] = {"path": fixed[0], "sha256": fixed[1]}
             request["selection"] = parsed
     except (CaptureRequestError, CaptureError, EvidenceError, ValueError, TypeError) as error:
-        is_req = not (isinstance(error, CaptureError) and not isinstance(error, CaptureRequestError) and mode in ("gl-live", "metal-live"))
+        is_req = not (isinstance(error, CaptureError) and not isinstance(error, CaptureRequestError) and mode in ("gl-live", "gl-shadow", "metal-live"))
         return _capture_failure(None, mode, [str(error)], outcome="not_started",
                                 settled=True, request_error=is_req)
     except OSError as error:
@@ -3394,6 +3577,8 @@ def main(argv: list[str] | None = None) -> int:
                                 help="prepare a bounded exclusive-Metal launch request")
     prepare_parser.add_argument("--gl-live", action="store_true",
                                 help="prepare an authenticated reconstructed-GL acquisition request")
+    prepare_parser.add_argument("--gl-shadow", action="store_true",
+                                help="prepare a reconstructed-GL shadowing-O request")
     prepare_parser.add_argument("--site", help="bounded installation selector for gl-live")
     prepare_parser.add_argument("--prepared-programs", type=Path,
                                 help="bind a prepared program index to Metal execution")
@@ -3408,7 +3593,7 @@ def main(argv: list[str] | None = None) -> int:
     gl_parser = commands.add_parser("acquire-gl", help="run original GL capture directly with operator bindings")
     gl_parser.add_argument("operator", type=json.loads)
     gl_parser.add_argument("--selection", type=json.loads, default={})
-    gl_parser.add_argument("--mode", choices=("gl", "gl-live"), default="gl")
+    gl_parser.add_argument("--mode", choices=("gl", "gl-live", "gl-shadow"), default="gl")
     gl_parser.add_argument("--site")
     verify_parser = commands.add_parser("verify", help="validate a completed capture")
     verify_parser.add_argument("--out", required=True, type=Path)
@@ -3432,7 +3617,7 @@ def main(argv: list[str] | None = None) -> int:
             result = prepare(arguments.out, executable=arguments.executable,
                              library=arguments.library, require_target=arguments.require_target,
                              metal=arguments.metal, gl_live=arguments.gl_live,
-                             site=arguments.site,
+                             gl_shadow=arguments.gl_shadow, site=arguments.site,
                              prepared_programs=arguments.prepared_programs,
                              **selectors)
             accepted = True

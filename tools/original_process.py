@@ -667,10 +667,11 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         command = _display_command(display)
         env = dict(os.environ)
         env.update(environment)
-        if prepared.get("mode") == "gl-live":
+        if prepared.get("mode") in ("gl-live", "gl-shadow"):
             from tools import candidate as artifacts
             env.update(artifacts.gl_live_environment(
-                prepared["executable"]["sha256"], prepared.get("site")))
+                prepared["executable"]["sha256"], prepared.get("site"),
+                shadow=prepared.get("mode") == "gl-shadow"))
         libraries = [library] + ([candidate] if candidate is not None else [])
         env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
         env[env_var[0]] = env_var[1]
@@ -761,7 +762,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         identity = native.get("process")
         if not isinstance(identity, dict):
             return False
-        if prepared.get("mode") == "gl-live":
+        if prepared.get("mode") in ("gl-live", "gl-shadow"):
             matched = (identity.get("library_sha256") == prepared["observer"]["sha256"] and
                        identity.get("candidate_library_sha256") == prepared["library"]["sha256"] and
                        identity.get("candidate_loaded") is True)

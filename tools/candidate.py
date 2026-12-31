@@ -97,7 +97,8 @@ def build_current(path: Path) -> bool:
     return result.returncode == 0 and result.stdout.strip() == "ninja: no work to do."
 
 
-def gl_live_environment(executable_sha256: str, site: str | None = None) -> dict:
+def gl_live_environment(executable_sha256: str, site: str | None = None, *,
+                        shadow: bool = False) -> dict:
     """The fixed activation environment for one admitted reconstructed-GL image."""
     if not isinstance(executable_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", executable_sha256):
         raise ValueError("the admitted executable digest is missing")
@@ -106,6 +107,10 @@ def gl_live_environment(executable_sha256: str, site: str | None = None) -> dict
         if not isinstance(site, str) or SITE_SELECTOR.fullmatch(site) is None:
             raise ValueError("the installation site selector is malformed")
         environment["EU4_GL_LIVE_SITE"] = site
+    if shadow:
+        if site != "all":
+            raise ValueError("shadow mode requires the complete gl-live site selection")
+        environment["EU4_GL_SHADOW"] = "1"
     return environment
 
 
@@ -128,6 +133,56 @@ def gl_installation(record: object, site: str | None) -> dict[str, int]:
         entries[selector] = rva
     if site != "all" and set(entries) != {site or "depth_state"}:
         raise ValueError("the G installation record disagrees with the selector")
+    return entries
+
+
+SHADOW_HOOK_OFFSETS = {
+    "destroy_shader": 5, "clear_texture": 9, "update_texture": 9,
+    "set_index_buffer": 5, "resolve": 5,
+}
+# Known missing rendering producers receive harness hooks with their pinned
+# exact-entry identity; their callable shadow bodies report missing work.
+SHADOW_EXTRA_SITES = {
+    "create_shader": (0x15eae97, 0, "_GfxCreateShader"),
+    "add_vertex_shader": (0x15eafae, 0, "_GfxAddVertexShader"),
+    "add_pixel_shader": (0x15eb425, 0, "_GfxAddPixelShader"),
+    "create_vertex_buffer": (0x15ebcb3, 0, "_GfxCreateVertexBuffer"),
+    "destroy_vertex_buffer": (0x15ebd4c, 5, "_GfxDestroyVertexBuffer"),
+    "create_rasterizer_state": (0x15e9db2, 0, "_GfxCreateRasterizerState"),
+    "set_viewport": (0x15ea4f8, 0, "_GfxSetViewPort"),
+}
+
+
+def gl_shadow_hooks(record: object, installed: dict[str, int]) -> dict[str, dict[str, int]]:
+    """Validate committed shadow hook coverage against the admitted site index."""
+    if not isinstance(record, str) or not record.endswith("\n") or len(record) >= 8192:
+        raise ValueError("the shadow hook record is missing or malformed")
+    rows = record.splitlines()
+    expected = set(installed) | set(SHADOW_EXTRA_SITES)
+    if len(rows) != len(expected):
+        raise ValueError("the shadow hook record disagrees with the admitted hook count")
+    entries = {}
+    for row in rows:
+        match = re.fullmatch(
+            r"([a-z0-9_]+) ([0-9a-f]{8}) ([0-9a-f]{8}) (_Gfx[A-Za-z0-9]+)", row)
+        if not match:
+            raise ValueError("a shadow hook entry is malformed")
+        selector, entry_text, hook_text, symbol = match.groups()
+        if selector in entries or selector not in expected:
+            raise ValueError("the shadow hook selector disagrees with the site index")
+        entry, hook = int(entry_text, 16), int(hook_text, 16)
+        if selector in installed:
+            expected_entry = installed[selector]
+            offset = SHADOW_HOOK_OFFSETS.get(selector, 0)
+            expected_symbol = None
+        else:
+            expected_entry, offset, expected_symbol = SHADOW_EXTRA_SITES[selector]
+        if entry != expected_entry or hook < entry or hook - entry != offset or \
+                (expected_symbol is not None and symbol != expected_symbol):
+            raise ValueError("a shadow hook address disagrees with its verified entry")
+        entries[selector] = {"entry": entry, "hook": hook, "symbol": symbol}
+    if set(entries) != expected:
+        raise ValueError("the shadow hook record is incomplete")
     return entries
 
 

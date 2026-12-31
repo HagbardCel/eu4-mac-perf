@@ -53,6 +53,59 @@ Use exact symbol matches to open the function that owns the current effect. For 
 - Add one `{ "<site>", kRva, "_Gfx...", len, kPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_live_<name>) }` row to `registrations[]` in `eu4_gl_live_install`.
 - Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`. Use `site: "all"` for cumulative dispatch, and cite the trace for each exercised site claimed.
 
+### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
+
+- **Mode and launch.** `mode: "gl-shadow"` requests the complete 25-site G
+  replacement table plus the known missing-boundary hooks. The trusted
+  launcher sets `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; the request,
+  candidate admission and launch receipt retain the mode, candidate snapshot
+  and observer identity. The current `gl-live` replacement selector semantics
+  are unchanged (`site: "all"` remains the cumulative replacement selection).
+- **Patch transaction.** `Eu4LiveSite` kind `shadow` installs an entry detour
+  and retains a relocated-original trampoline (`eu4_patch_original`). The 20
+  plain entry windows use complete instruction prefixes; five null-guarded
+  entries (`destroy_shader`, `clear_texture`, `update_texture`,
+  `set_index_buffer`, `resolve`) hook after the verified leading guard so the
+  relocated prefix has no relative branch. The patcher rejects branch, call,
+  RIP-relative or incomplete shadow prefixes before any write, allocates the
+  trampoline RX, verifies both mappings and rolls back all slots on failure.
+- **Dispatch.** Each shadow wrapper records the caller, thread, invocation and
+  parent nesting, runs the original body once through the trampoline, then
+  executes the reconstructed body in an independent legacy CGL context with
+  its own offscreen drawable. Original-context restoration is checked on every
+  return. Reconstructed refusal/error paths throw `Eu4GlLiveFailure` through
+  the shared `gl_live_runtime.h` transport; only the replacement ABI wrappers
+  translate failures back to their established process exit. Nested entries
+  inside an original call are recorded but not dispatched separately.
+- **State and resources.** The shadow owns a copied master, independent state,
+  shader, texture, render-target, vertex/index-buffer and constant-buffer
+  objects, G-side GL names, index-buffer count/cache and default framebuffer
+  matching the observed drawable extent/samples. Uploaded vertex/index buffers
+  and uncompressed byte textures are read back before later mutation and
+  compared with the captured input. Completed presentations retain their O
+  frame and compare the G frame digest; the first issue stops further G work
+  while O continues to the next completed presentation.
+- **Known missing boundaries.** Pinned hooks with callable stubs report missing
+  implementation at `_GfxCreateShader` (0x15eae97), `_GfxAddVertexShader`
+  (0x15eafae), `_GfxAddPixelShader` (0x15eb425),
+  `_GfxCreateVertexBuffer` (0x15ebcb3), `_GfxDestroyVertexBuffer` (0x15ebd4c),
+  `_GfxSetViewPort` (0x15ea4f8), and the shadow now implements
+  `_GfxCreateRasterizerState` (0x15e9db2) from the existing engine rule.
+  Other rendering boundaries remain on the reconstruction inventory
+  (`docs/knowledge/gfx/inventory.md`); the first reached stub is the
+  Phase 0 discrepancy and is filled by the next correction.
+- **Observation report.** `observation.json["gl_shadow"]` records the committed
+  hook coverage, per-selector reached/nested/dispatch/failure counts, first
+  call identity, presentation counts, earliest issue (kind, selector, entry,
+  invocation, thread, caller, reason), optional retained O frame and outcome
+  (`discrepancy`, `clean_coverage` or `incomplete`). The ordinary capture
+  observer excludes shadow-context GL calls from O's observation stream.
+- **Controls.** Python mode/request/admission/verification controls live in
+  `tests/test_capture.py::ShadowCaptureTests`; native trampoline and preflight
+  controls live in `validation/live_host.mm::control_patch_transaction`.
+  `tools.candidate.gl_shadow_hooks` validates the committed hook record against
+  the embedded site index and pinned missing-boundary identities.
+
 ## 4. Live Differential Contract (`validation/function_compare.py`)
 
 - Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (25 registered `LIVE_CONTRACTS` entries).

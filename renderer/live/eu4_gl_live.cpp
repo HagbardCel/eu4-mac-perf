@@ -23,6 +23,7 @@
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "live/live_patch.h"
+#include "live/gl_live_runtime.h"
 #include "live/readable_range.h"
 #include "process_identity.h"
 
@@ -48,6 +49,10 @@ eu4_gl_live_create_blend_state(void *handle, const void *description) {
 
 extern "C" [[noreturn]] __attribute__((noinline, visibility("default")))
 void eu4_gl_live_refuse_domain(const char *site, const char *reason) {
+    if (eu4_gl_live_shadow_trap) {
+        eu4_gl_live_record_shadow_failure(reason);
+        throw Eu4GlLiveFailure{};
+    }
     using Observer = void (*)(const char *, const char *);
     auto observe = reinterpret_cast<Observer>(dlsym(RTLD_DEFAULT, "eu4_gl_capture_refused"));
     if (observe) observe(site, reason);
@@ -94,6 +99,10 @@ constexpr uint32_t kRvaGlIbCache = 0x2238590;
 std::uint8_t *g_live_image_base = nullptr;
 
 [[noreturn]] void refuse(const char *reason) {
+    if (eu4_gl_live_shadow_trap) {
+        eu4_gl_live_record_shadow_failure(reason);
+        throw Eu4GlLiveFailure{};
+    }
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
     std::_Exit(3);
 }
@@ -1128,7 +1137,7 @@ eu4_gl_live_set_render_target(void *handle, void *target) {
     const std::uint32_t old_b8 = load_u32(master, 0xb8);
     std::uint32_t width = 0, height = 0;
     if (target == nullptr) {
-        glBindFramebufferEXT(0x8d40, 0);
+        glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_shadow_default_fbo));
         width = load_u32(master, 0xa0);
         height = load_u32(master, 0xa4);
     } else {
@@ -1342,7 +1351,7 @@ extern "C" __attribute__((visibility("default"))) void *
 eu4_gl_live_create_index_buffer(void *handle, const void *data,
                                 std::uint32_t count) {
     (void)handle;
-    if (g_live_image_base == nullptr) {
+    if (g_live_image_base == nullptr && eu4_gl_live_shadow_index_state == nullptr) {
         refuse("the reconstructed index buffer path has no admitted image base");
     }
     const std::uint64_t bytes = static_cast<std::uint64_t>(count) * 2u;
@@ -1350,19 +1359,33 @@ eu4_gl_live_create_index_buffer(void *handle, const void *data,
         !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))) {
         refuse("the index buffer payload is unreadable");
     }
-    auto *live_count = reinterpret_cast<std::int32_t *>(
-        g_live_image_base + kRvaGlIbCount);
-    auto *cache_top = reinterpret_cast<std::uint32_t *>(
-        g_live_image_base + kRvaGlIbCacheTop);
-    ++*live_count;
     std::uint8_t *header = nullptr;
-    if (*cache_top == 0) {
-        header = static_cast<std::uint8_t *>(::operator new(8));
+    if (eu4_gl_live_shadow_index_state != nullptr) {
+        auto *state = eu4_gl_live_shadow_index_state;
+        ++state->count;
+        if (state->top == 0) {
+            header = static_cast<std::uint8_t *>(::operator new(8));
+        } else {
+            --state->top;
+            header = static_cast<std::uint8_t *>(state->cache[state->top]);
+        }
     } else {
-        --*cache_top;
-        auto **cache = reinterpret_cast<void **>(
-            g_live_image_base + kRvaGlIbCache);
-        header = static_cast<std::uint8_t *>(cache[*cache_top]);
+        if (g_live_image_base == nullptr) {
+            refuse("the reconstructed index buffer path has no admitted image base");
+        }
+        auto *live_count = reinterpret_cast<std::int32_t *>(
+            g_live_image_base + kRvaGlIbCount);
+        auto *cache_top = reinterpret_cast<std::uint32_t *>(
+            g_live_image_base + kRvaGlIbCacheTop);
+        ++*live_count;
+        if (*cache_top == 0) {
+            header = static_cast<std::uint8_t *>(::operator new(8));
+        } else {
+            --*cache_top;
+            auto **cache = reinterpret_cast<void **>(
+                g_live_image_base + kRvaGlIbCache);
+            header = static_cast<std::uint8_t *>(cache[*cache_top]);
+        }
     }
     store_u32(header, 0, count);
     GLuint name = 0;
@@ -1449,7 +1472,7 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
         store_u32(header, 0x0c, load_u32(header, 8));
     }
     glCheckFramebufferStatusEXT(0x8d40);
-    glBindFramebufferEXT(0x8d40, 0);
+    glBindFramebufferEXT(0x8d40, static_cast<GLuint>(eu4_gl_live_shadow_default_fbo));
     store_u32(header, 0x30, format);
     store_u32(header, 0x28, width);
     store_u32(header, 0x2c, height);
@@ -1458,42 +1481,166 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
     return header;
 }
 
+
+extern "C" {
+void *eu4_gl_shadow_create_depth_stencil_state(void *handle, const void *description);
+void *eu4_gl_shadow_create_blend_state(void *handle, const void *description);
+void eu4_gl_shadow_set_vertex_buffers(void **handle, std::int32_t count, void *const *buffers,
+                                      std::uint32_t first_slot, const std::uint32_t *offsets,
+                                      const std::uint32_t *strides);
+void eu4_gl_shadow_set_shader(void **handle, void *shader);
+void eu4_gl_shadow_set_textures(void **handle, std::uint32_t count, void *const *textures,
+                                std::uint32_t flags, std::uint32_t base_unit,
+                                void *const *samplers);
+void eu4_gl_shadow_draw(void **handle, std::int32_t count_arg, std::int32_t first_arg);
+void eu4_gl_shadow_draw_indexed(void **handle, std::int32_t count_arg, std::uint64_t ignored,
+                                std::int32_t base_vertex);
+int eu4_gl_shadow_present(void *master);
+int eu4_gl_shadow_link_shader(void *master, void *shader);
+void eu4_gl_shadow_initialize_texture(void *handle, void *header, const void *description,
+                                      const void *images, std::uint32_t count);
+void eu4_gl_shadow_update_vertex_buffer(void **handle, const void *buffer, const void *data,
+                                        std::int32_t count_arg, std::uint32_t offset,
+                                        std::int32_t mode);
+void *eu4_gl_shadow_create_index_buffer(void *handle, const void *data, std::uint32_t count);
+void eu4_gl_shadow_update_index_buffer(void *handle, const void *buffer, const void *data,
+                                       std::int32_t count_arg);
+void eu4_gl_shadow_destroy_shader(void *shader);
+int eu4_gl_shadow_begin_scene(void *master);
+void eu4_gl_shadow_clear_texture(void *header);
+void *eu4_gl_shadow_create_render_target_texture(void *handle, std::uint32_t width,
+                                                 std::uint32_t height, std::uint32_t format,
+                                                 std::uint32_t depth_flag, std::uint32_t samples);
+void eu4_gl_shadow_set_render_target(void *handle, void *target);
+void eu4_gl_shadow_clear(void *handle, std::uint32_t flags, const float *color);
+void eu4_gl_shadow_set_rasterizer_state(void *handle, void *state);
+void eu4_gl_shadow_update_texture(void *handle, const void *data, std::int32_t width,
+                                  std::int32_t height, void *unused, void *header);
+void eu4_gl_shadow_set_index_buffer(void *handle, void *buffer);
+void eu4_gl_shadow_resolve(void *handle, void *header);
+void eu4_gl_shadow_set_blend_state(void *handle, void *state);
+void eu4_gl_shadow_set_depth_state(void **handle, const void *state);
+void *eu4_gl_shadow_missing_create_shader(void *handle);
+int eu4_gl_shadow_missing_add_vertex_shader(void *unused, void *shader, const char *source);
+int eu4_gl_shadow_missing_add_pixel_shader(void *unused, void *shader, const char *source);
+void *eu4_gl_shadow_missing_create_vertex_buffer(void *handle, const void *data,
+                                                 std::uint32_t size, std::uint32_t stride,
+                                                 std::uint32_t usage, const char *name);
+void eu4_gl_shadow_missing_destroy_vertex_buffer(void *header);
+void *eu4_gl_shadow_create_rasterizer_state(void *handle, const void *description);
+void eu4_gl_shadow_missing_set_viewport(void *handle, const void *rectangle);
+}
+
 // Single source of truth for registered G sites and the Mach-O selector index.
 #define EU4_GL_LIVE_SITES(X) \
-    X("depth_state", 0x15e9d61, "_GfxCreateDepthStencilState", kDepthStatePrologue, eu4_gl_live_create_depth_stencil_state) \
-    X("vertex_buffers", 0x15ebf41, "_GfxSetVertexBuffers", kSetVertexBuffersPrologue, eu4_gl_live_set_vertex_buffers) \
-    X("shader", 0x15ebbb0, "_GfxSetShader", kSetShaderPrologue, eu4_gl_live_set_shader) \
-    X("set_textures", 0x15ecbf2, "_GfxSetTextures", kSetTexturesPrologue, eu4_gl_live_set_textures) \
-    X("draw", 0x15ea789, "_GfxDraw", kDrawPrologue, eu4_gl_live_draw) \
-    X("draw_indexed", 0x15eaa77, "_GfxDrawIndexed", kDrawIndexedPrologue, eu4_gl_live_draw_indexed) \
-    X("present", 0x15ea6cb, "_GfxPresent", kPresentPrologue, eu4_gl_live_present) \
-    X("link_shader", 0x15eb884, "_GfxLinkShader", kLinkShaderPrologue, eu4_gl_live_link_shader) \
-    X("initialize_texture", 0x15ec43b, "_GfxInitializeTexture", kInitializeTexturePrologue, eu4_gl_live_initialize_texture) \
-    X("update_vertex_buffer", 0x15ebd81, "_GfxUpdateVertexBuffer", kUpdateVertexBufferPrologue, eu4_gl_live_update_vertex_buffer) \
-    X("create_index_buffer", 0x15ec154, "_GfxCreateIndexBuffer", kCreateIndexBufferPrologue, eu4_gl_live_create_index_buffer) \
-    X("update_index_buffer", 0x15ec23c, "_GfxUpdateIndexBuffer", kUpdateIndexBufferPrologue, eu4_gl_live_update_index_buffer) \
-    X("destroy_shader", 0x15ebb1c, "_GfxDestroyShader", kDestroyShaderPrologue, eu4_gl_live_destroy_shader) \
-    X("begin_scene", 0x15ea6df, "_GfxBeginScene", kBeginScenePrologue, eu4_gl_live_begin_scene) \
-    X("clear_texture", 0x15ec836, "_GfxClearTexture", kClearTexturePrologue, eu4_gl_live_clear_texture) \
-    X("create_render_target_texture", 0x15ecb7f, "_GfxCreateRenderTargetTexture", kCreateRenderTargetTexturePrologue, eu4_gl_live_create_render_target_texture) \
-    X("set_render_target", 0x15ed004, "_GfxSetRenderTarget", kSetRenderTargetPrologue, eu4_gl_live_set_render_target) \
-    X("clear", 0x15ea552, "_GfxClear", kClearPrologue, eu4_gl_live_clear) \
-    X("set_rasterizer_state", 0x15ea35a, "_GfxSetRasterizerState", kSetRasterizerStatePrologue, eu4_gl_live_set_rasterizer_state) \
-    X("update_texture", 0x15ec66f, "_GfxUpdateTexture", kUpdateTexturePrologue, eu4_gl_live_update_texture) \
-    X("set_index_buffer", 0x15ec28e, "_GfxSetIndexBuffer", kSetIndexBufferPrologue, eu4_gl_live_set_index_buffer) \
-    X("resolve", 0x15ece13, "_GfxResolve", kResolvePrologue, eu4_gl_live_resolve) \
-    X("set_blend_state", 0x15ea0bf, "_GfxSetBlendState", kSetBlendStatePrologue, eu4_gl_live_set_blend_state) \
-    X("set_depth_state", 0x15ea261, "_GfxSetDepthStencilState", kSetDepthStatePrologue, eu4_gl_live_set_depth_state) \
-    X("blend_state", 0x15e9d11, "_GfxCreateBlendState", kCreateBlendPrologue, eu4_gl_live_create_blend_state)
+    X("depth_state", 0x15e9d61, "_GfxCreateDepthStencilState", kDepthStatePrologue, eu4_gl_live_create_depth_stencil_state, eu4_gl_shadow_create_depth_stencil_state) \
+    X("vertex_buffers", 0x15ebf41, "_GfxSetVertexBuffers", kSetVertexBuffersPrologue, eu4_gl_live_set_vertex_buffers, eu4_gl_shadow_set_vertex_buffers) \
+    X("shader", 0x15ebbb0, "_GfxSetShader", kSetShaderPrologue, eu4_gl_live_set_shader, eu4_gl_shadow_set_shader) \
+    X("set_textures", 0x15ecbf2, "_GfxSetTextures", kSetTexturesPrologue, eu4_gl_live_set_textures, eu4_gl_shadow_set_textures) \
+    X("draw", 0x15ea789, "_GfxDraw", kDrawPrologue, eu4_gl_live_draw, eu4_gl_shadow_draw) \
+    X("draw_indexed", 0x15eaa77, "_GfxDrawIndexed", kDrawIndexedPrologue, eu4_gl_live_draw_indexed, eu4_gl_shadow_draw_indexed) \
+    X("present", 0x15ea6cb, "_GfxPresent", kPresentPrologue, eu4_gl_live_present, eu4_gl_shadow_present) \
+    X("link_shader", 0x15eb884, "_GfxLinkShader", kLinkShaderPrologue, eu4_gl_live_link_shader, eu4_gl_shadow_link_shader) \
+    X("initialize_texture", 0x15ec43b, "_GfxInitializeTexture", kInitializeTexturePrologue, eu4_gl_live_initialize_texture, eu4_gl_shadow_initialize_texture) \
+    X("update_vertex_buffer", 0x15ebd81, "_GfxUpdateVertexBuffer", kUpdateVertexBufferPrologue, eu4_gl_live_update_vertex_buffer, eu4_gl_shadow_update_vertex_buffer) \
+    X("create_index_buffer", 0x15ec154, "_GfxCreateIndexBuffer", kCreateIndexBufferPrologue, eu4_gl_live_create_index_buffer, eu4_gl_shadow_create_index_buffer) \
+    X("update_index_buffer", 0x15ec23c, "_GfxUpdateIndexBuffer", kUpdateIndexBufferPrologue, eu4_gl_live_update_index_buffer, eu4_gl_shadow_update_index_buffer) \
+    X("destroy_shader", 0x15ebb1c, "_GfxDestroyShader", kDestroyShaderPrologue, eu4_gl_live_destroy_shader, eu4_gl_shadow_destroy_shader) \
+    X("begin_scene", 0x15ea6df, "_GfxBeginScene", kBeginScenePrologue, eu4_gl_live_begin_scene, eu4_gl_shadow_begin_scene) \
+    X("clear_texture", 0x15ec836, "_GfxClearTexture", kClearTexturePrologue, eu4_gl_live_clear_texture, eu4_gl_shadow_clear_texture) \
+    X("create_render_target_texture", 0x15ecb7f, "_GfxCreateRenderTargetTexture", kCreateRenderTargetTexturePrologue, eu4_gl_live_create_render_target_texture, eu4_gl_shadow_create_render_target_texture) \
+    X("set_render_target", 0x15ed004, "_GfxSetRenderTarget", kSetRenderTargetPrologue, eu4_gl_live_set_render_target, eu4_gl_shadow_set_render_target) \
+    X("clear", 0x15ea552, "_GfxClear", kClearPrologue, eu4_gl_live_clear, eu4_gl_shadow_clear) \
+    X("set_rasterizer_state", 0x15ea35a, "_GfxSetRasterizerState", kSetRasterizerStatePrologue, eu4_gl_live_set_rasterizer_state, eu4_gl_shadow_set_rasterizer_state) \
+    X("update_texture", 0x15ec66f, "_GfxUpdateTexture", kUpdateTexturePrologue, eu4_gl_live_update_texture, eu4_gl_shadow_update_texture) \
+    X("set_index_buffer", 0x15ec28e, "_GfxSetIndexBuffer", kSetIndexBufferPrologue, eu4_gl_live_set_index_buffer, eu4_gl_shadow_set_index_buffer) \
+    X("resolve", 0x15ece13, "_GfxResolve", kResolvePrologue, eu4_gl_live_resolve, eu4_gl_shadow_resolve) \
+    X("set_blend_state", 0x15ea0bf, "_GfxSetBlendState", kSetBlendStatePrologue, eu4_gl_live_set_blend_state, eu4_gl_shadow_set_blend_state) \
+    X("set_depth_state", 0x15ea261, "_GfxSetDepthStencilState", kSetDepthStatePrologue, eu4_gl_live_set_depth_state, eu4_gl_shadow_set_depth_state) \
+    X("blend_state", 0x15e9d11, "_GfxCreateBlendState", kCreateBlendPrologue, eu4_gl_live_create_blend_state, eu4_gl_shadow_create_blend_state)
 
-#define EU4_GL_SITE_NAME(sel, rva, sym, pro, fn) sel " " #fn " " #rva "\n"
+#define EU4_GL_SITE_NAME(sel, rva, sym, pro, fn, shadow_fn) sel " " #fn " " #rva "\n"
 __attribute__((used, section("__TEXT,__eu4_gl_sites")))
 static const char eu4_gl_live_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME);
 
 // Bounded newline-delimited committed slot identities, read by trusted observers.
 extern "C" {
 __attribute__((visibility("default"))) char eu4_gl_live_installed[8192];
+__attribute__((visibility("default"))) char eu4_gl_live_shadow_installed[8192];
 }
+
+
+// Shadow detours run after verified leading null guards so the relocated
+// prologue needs no relative-branch fixup. Complete-instruction windows are
+// pinned to the admitted executable; the mark is the original entry RVA.
+constexpr uint8_t kDestroyShaderHook[6] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50};
+constexpr uint8_t kClearTextureHook[7] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56, 0x53};
+constexpr uint8_t kUpdateTextureHook[10] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57,
+                                            0x41, 0x56, 0x41, 0x54};
+constexpr uint8_t kSetIndexBufferHook[7] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56, 0x53};
+constexpr uint8_t kResolveHook[6] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50};
+constexpr uint8_t kPresentHook[11] = {0x55, 0x48, 0x89, 0xe5, 0x48,
+                                      0x8b, 0xbf, 0x78, 0x01, 0x00, 0x00};
+
+constexpr uint8_t kCreateShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50};
+constexpr uint8_t kCreateRasterizerPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
+constexpr uint8_t kAddVertexShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+constexpr uint8_t kCreateVertexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+constexpr uint8_t kDestroyVertexBufferHook[6] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50};
+constexpr uint8_t kSetViewportPrologue[8] = {0x55, 0x48, 0x89, 0xe5, 0xf3, 0x0f, 0x6f, 0x06};
+
+struct ShadowExtraSite {
+    const char *selector;
+    uint32_t entry_rva;
+    uint32_t hook_rva;
+    const char *symbol;
+    uint8_t length;
+    const uint8_t *prefix;
+    void (*wrapper)(void);
+};
+
+static const ShadowExtraSite shadow_extra_sites[] = {
+    {"create_shader", 0x15eae97, 0x15eae97, "_GfxCreateShader", 6,
+     kCreateShaderPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_missing_create_shader)},
+    {"add_vertex_shader", 0x15eafae, 0x15eafae, "_GfxAddVertexShader", 6,
+     kAddVertexShaderPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_missing_add_vertex_shader)},
+    {"add_pixel_shader", 0x15eb425, 0x15eb425, "_GfxAddPixelShader", 6,
+     kAddVertexShaderPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_missing_add_pixel_shader)},
+    {"create_vertex_buffer", 0x15ebcb3, 0x15ebcb3, "_GfxCreateVertexBuffer", 6,
+     kCreateVertexBufferPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_missing_create_vertex_buffer)},
+    {"destroy_vertex_buffer", 0x15ebd4c, 0x15ebd51, "_GfxDestroyVertexBuffer", 6,
+     kDestroyVertexBufferHook, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_missing_destroy_vertex_buffer)},
+    {"create_rasterizer_state", 0x15e9db2, 0x15e9db2, "_GfxCreateRasterizerState", 6,
+     kCreateRasterizerPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_create_rasterizer_state)},
+    {"set_viewport", 0x15ea4f8, 0x15ea4f8, "_GfxSetViewPort", 8,
+     kSetViewportPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_shadow_missing_set_viewport)},
+};
+
+struct ShadowHookSite {
+    uint32_t offset;
+    uint8_t length;
+    const uint8_t *prefix;
+};
+
+ShadowHookSite shadow_hook(const char *selector) {
+    if (std::strcmp(selector, "destroy_shader") == 0)
+        return {5, sizeof kDestroyShaderHook, kDestroyShaderHook};
+    if (std::strcmp(selector, "clear_texture") == 0)
+        return {9, sizeof kClearTextureHook, kClearTextureHook};
+    if (std::strcmp(selector, "update_texture") == 0)
+        return {9, sizeof kUpdateTextureHook, kUpdateTextureHook};
+    if (std::strcmp(selector, "set_index_buffer") == 0)
+        return {5, sizeof kSetIndexBufferHook, kSetIndexBufferHook};
+    if (std::strcmp(selector, "resolve") == 0)
+        return {5, sizeof kResolveHook, kResolveHook};
+    if (std::strcmp(selector, "present") == 0)
+        return {0, sizeof kPresentHook, kPresentHook};
+    return {0, 0, nullptr};
+}
+
+extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
+                                               const Eu4LiveSite *sites,
+                                               int count, uint8_t *image_base);
 
 __attribute__((constructor)) static void eu4_gl_live_install(void) {
     const char *pinned = std::getenv("EU4_GL_LIVE_EXECUTABLE_SHA256");
@@ -1521,19 +1668,24 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         uint8_t length;
         const uint8_t *prefix;
         void (*wrapper)(void);
+        void (*shadow_wrapper)(void);
     };
-#define EU4_GL_SITE_ROW(sel, rva, sym, pro, fn) \
-    {sel, rva, sym, static_cast<uint8_t>(sizeof pro), pro, reinterpret_cast<void (*)(void)>(fn)},
+#define EU4_GL_SITE_ROW(sel, rva, sym, pro, fn, shadow_fn) \
+    {sel, rva, sym, static_cast<uint8_t>(sizeof pro), pro, reinterpret_cast<void (*)(void)>(fn), \
+     reinterpret_cast<void (*)(void)>(shadow_fn)},
     static const GlLiveRegistration registrations[] = {
         EU4_GL_LIVE_SITES(EU4_GL_SITE_ROW)
     };
 #undef EU4_GL_SITE_ROW
     const char *selection = std::getenv("EU4_GL_LIVE_SITE");
     if (selection == nullptr) selection = "depth_state";
+    const bool shadow = std::getenv("EU4_GL_SHADOW") != nullptr;
     const bool all = std::strcmp(selection, "all") == 0;
+    if (shadow && !all) refuse("shadow mode requires the complete gl-live site selection");
     constexpr size_t capacity = sizeof registrations / sizeof registrations[0];
-    static_assert(capacity <= EU4_PATCH_SLOT_CAP);
-    Eu4LiveSite sites[capacity];
+    static_assert(capacity + sizeof shadow_extra_sites / sizeof shadow_extra_sites[0] <=
+                  EU4_PATCH_SLOT_CAP);
+    Eu4LiveSite sites[EU4_PATCH_SLOT_CAP];
     const GlLiveRegistration *selected[capacity];
     int count = 0;
     for (const auto &registration : registrations) {
@@ -1543,8 +1695,22 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
             if (std::strcmp(selected[i]->selector, registration.selector) == 0)
                 refuse("duplicate GL registration selector");
         selected[count] = &registration;
-        sites[count++] = {registration.rva, registration.symbol, registration.length,
-                         registration.prefix, 0, "replacement", "replacement", registration.wrapper};
+        const ShadowHookSite hook = shadow ? shadow_hook(registration.selector)
+                                           : ShadowHookSite{};
+        const uint32_t hook_rva = registration.rva + hook.offset;
+        const uint8_t length = shadow && hook.length ? hook.length : registration.length;
+        const uint8_t *prefix = shadow && hook.prefix ? hook.prefix : registration.prefix;
+        sites[count++] = {hook_rva, registration.symbol, length, prefix, 0,
+                          shadow ? "shadow" : "replacement",
+                          shadow ? "reconstruction" : "replacement",
+                          shadow ? registration.shadow_wrapper : registration.wrapper,
+                          registration.rva, 0};
+    }
+    if (shadow) {
+        for (const auto &extra : shadow_extra_sites) {
+            sites[count++] = {extra.hook_rva, extra.symbol, extra.length, extra.prefix, 0,
+                              "shadow", "missing", extra.wrapper, extra.entry_rva, 0};
+        }
     }
     if (!count) refuse("unknown EU4_GL_LIVE_SITE selection");
     static Eu4PatchTx tx;
@@ -1561,12 +1727,13 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     char record[sizeof eu4_gl_live_installed];
     size_t used = 0;
     bool committed = tx.count == count;
-    for (int i = 0; committed && i < count; ++i) {
+    for (int i = 0; committed && i < static_cast<int>(capacity); ++i) {
         const auto &slot = tx.slots[i];
         const auto &site = sites[i];
         committed = slot.live && slot.address == base + site.rva && slot.length == site.length;
+        const uint32_t identity_rva = shadow ? selected[i]->rva : site.rva;
         int n = std::snprintf(record + used, sizeof record - used, "%s %08x %s\n",
-                              selected[i]->selector, site.rva, site.symbol);
+                              selected[i]->selector, identity_rva, site.symbol);
         if (n < 0 || static_cast<size_t>(n) >= sizeof record - used) committed = false;
         else used += static_cast<size_t>(n);
     }
@@ -1575,4 +1742,32 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         refuse("GL committed slots disagree with the selection");
     }
     std::memcpy(eu4_gl_live_installed, record, used + 1);
+    if (shadow) {
+        char hook_record[sizeof eu4_gl_live_shadow_installed];
+        size_t hook_used = 0;
+        bool hook_committed = true;
+        for (int i = 0; hook_committed && i < count; ++i) {
+            const char *selector = nullptr;
+            uint32_t entry_rva = sites[i].entry_rva;
+            if (i < static_cast<int>(capacity)) {
+                selector = selected[i]->selector;
+            } else {
+                const auto &extra = shadow_extra_sites[i - capacity];
+                selector = extra.selector;
+                entry_rva = extra.entry_rva;
+            }
+            int n = std::snprintf(hook_record + hook_used, sizeof hook_record - hook_used,
+                                  "%s %08x %08x %s\n", selector,
+                                  entry_rva, sites[i].rva, sites[i].symbol);
+            if (n < 0 || static_cast<size_t>(n) >= sizeof hook_record - hook_used)
+                hook_committed = false;
+            else hook_used += static_cast<size_t>(n);
+        }
+        if (!hook_committed) {
+            eu4_patch_restore(&tx);
+            refuse("shadow hook record exceeds its bound");
+        }
+        std::memcpy(eu4_gl_live_shadow_installed, hook_record, hook_used + 1);
+        eu4_gl_shadow_install_complete(&tx, sites, count, const_cast<uint8_t *>(base));
+    }
 }

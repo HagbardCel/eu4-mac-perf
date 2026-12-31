@@ -23,6 +23,11 @@ typedef struct {
     const char *kind;
     const char *disposition;
     void (*wrapper)(void);
+    /* Shadow entry detours keep the original body executable through a
+     * relocated prologue trampoline. `entry_rva` is the logical function
+     * entry when the hook is placed after a verified leading guard. */
+    uint32_t entry_rva;
+    uint32_t flags;
 } Eu4LiveSite;
 
 typedef struct {
@@ -31,6 +36,7 @@ typedef struct {
     uint8_t saved[11];
     uint8_t encoded[11];
     void *relay;
+    void *trampoline;
     vm_prot_t saved_prot;
     bool live;
 } Eu4PatchSlot;
@@ -45,6 +51,8 @@ typedef struct {
 void eu4_patch_encode_relay(uint8_t out[14], const void *target);
 bool eu4_patch_query_rx(uintptr_t addr, vm_prot_t *out_prot);
 void eu4_patch_restore(Eu4PatchTx *tx);
+/* The relocated original body for one installed shadow site, or null. */
+void *eu4_patch_original(const Eu4PatchTx *tx, uintptr_t site_address);
 bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
                        size_t text_hi, const Eu4LiveSite *sites, int count,
                        Eu4PatchProtectFn protect_override, void *protect_ctx,

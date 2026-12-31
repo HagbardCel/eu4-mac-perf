@@ -636,11 +636,14 @@ _patch_body:
 .space 0x4000, 0x90
 _patch_other:
 .byte 0xb8, 43, 0, 0, 0, 0xc3
+_patch_shadow_branch:
+.byte 0x74, 0x02, 0x90, 0x90, 0x90
 _patch_end:
 .text
 )");
 
 extern "C" const uint8_t patch_base[], patch_cold[], patch_entry[], patch_other[], patch_end[];
+extern "C" const uint8_t patch_shadow_branch[];
 extern "C" const uint8_t patch_caller[], patch_call_caller[], patch_call[];
 
 int replaced_entry() { return 77; }
@@ -3457,6 +3460,41 @@ void control_patch_transaction() {
 #endif
     } else {
         check(false, c, "file-backed patch installation failed");
+    }
+    {
+        Eu4LiveSite shadow = {rva(patch_entry), "shadow", 5, kEntry, 0, "shadow",
+                              "missing", entry, rva(patch_entry), 0};
+        Eu4PatchTx shadow_tx{};
+        int shadow_failed = -1;
+        check(eu4_patch_install(&shadow_tx, img, 0, extent, &shadow, 1, nullptr,
+                                nullptr, &shadow_failed) && shadow_failed == -1,
+              c, "shadow entry transaction did not install");
+#if defined(__x86_64__)
+        auto *original = static_cast<const uint8_t *>(eu4_patch_original(
+            &shadow_tx, reinterpret_cast<uintptr_t>(img + shadow.rva)));
+        check(original != nullptr && invoke(original) == 42,
+              c, "shadow trampoline did not execute the relocated original body");
+        check(invoke(img + shadow.rva) == 77,
+              c, "shadow entry did not reach the installed wrapper");
+#endif
+        eu4_patch_restore(&shadow_tx);
+#if defined(__x86_64__)
+        check(invoke(img + shadow.rva) == 42,
+              c, "shadow restore did not recover the original entry");
+#endif
+        Eu4LiveSite truncation = {rva(patch_entry), "truncation", 2, kEntry, 0,
+                                  "shadow", "missing", entry, rva(patch_entry), 0};
+        shadow_failed = -1;
+        check(!eu4_patch_install(&shadow_tx, img, 0, extent, &truncation, 1, nullptr,
+                                 nullptr, &shadow_failed) && shadow_failed == 0,
+              c, "shadow preflight accepted a truncated instruction window");
+        constexpr uint8_t kBranch[] = {0x74, 0x02, 0x90, 0x90, 0x90};
+        Eu4LiveSite branch = {rva(patch_shadow_branch), "branch", 5, kBranch, 0,
+                              "shadow", "missing", entry, rva(patch_shadow_branch), 0};
+        shadow_failed = -1;
+        check(!eu4_patch_install(&shadow_tx, img, 0, extent, &branch, 1, nullptr,
+                                 nullptr, &shadow_failed) && shadow_failed == 0,
+              c, "shadow preflight accepted a relative branch in the relocated window");
     }
     uint8_t relay[14]{};
     const auto *target = reinterpret_cast<const void *>(replaced_entry);

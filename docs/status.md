@@ -1,5 +1,25 @@
 # Status
 
+## Live shadow outer loop (phase 0 candidate)
+
+The [Phase 0 plan](plans/live-shadow-outer-loop.md) harness is implemented in
+candidate form. `gl-shadow` direct acquisition shares the existing launch,
+lease, display, settings, candidate-snapshot and receipt owners; the patcher
+retains callable original trampolines for shadow entries; and the observer
+records committed hooks, reached/dispatched sets, the earliest issue and a
+retained O frame. The shadow runs G in an independent context against copied
+state and resources, validates uploaded buffers/textures and completed
+presentations, and stops G work at the first issue while O continues to the
+next frame. Known missing rendering producers have pinned stubs that report
+missing implementation.
+
+Verification completed locally: both Release architectures build; DSH plugin
+integration passes 35/35; `tests.test_capture` includes the new shadow mode and
+verification controls. **Authentic Phase 0 launch and exit evidence have not
+yet been acquired**, so this remains a development candidate; the first real
+route trigger and the +3,706 net harness LOC approval are recorded in the
+Phase 0 budget entry.
+
 ## Migration orientation
 
 - **Checkpoint** Window 11 expired at candidate `04c77db`. It settled 11

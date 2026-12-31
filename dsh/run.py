@@ -896,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
             if "candidate" in capture and same_artifact(capture["candidate"]["path"], candidate_gl["path"]):
                 raise SystemExit("run: --live-candidate-gl and --live-candidate-metal must be distinct")
             modes = capture.get("modes") or [capture["mode"]]
-            capture["modes"] = list(dict.fromkeys([*modes, "gl-live"]))
+            capture["modes"] = list(dict.fromkeys([*modes, "gl-live", "gl-shadow"]))
             capture.pop("mode", None)
         live = {"capture": capture, **({} if candidate_gl is None else {"candidateGl": candidate_gl})}
     emulation = trusted.get("emulation")

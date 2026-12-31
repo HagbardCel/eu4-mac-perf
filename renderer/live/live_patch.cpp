@@ -68,8 +68,48 @@ void cleanup_relays(Eu4PatchTx *tx) {
             munmap(tx->slots[i].relay, page);
             tx->slots[i].relay = nullptr;
         }
+        if (tx->slots[i].trampoline != nullptr) {
+            munmap(tx->slots[i].trampoline, page);
+            tx->slots[i].trampoline = nullptr;
+        }
     }
     tx->count = 0;
+}
+
+bool shadow_kind(const Eu4LiveSite &site) {
+    return site.kind != nullptr && std::strcmp(site.kind, "shadow") == 0;
+}
+
+/* Shadow detours relocate the overwritten prologue verbatim. The registered
+ * prefixes are position-independent pushes and moves; reject branches, calls
+ * and RIP-relative operands before any write so an unreviewed site cannot be
+ * installed by mistake. */
+bool shadow_prefix_copyable(const uint8_t *prefix, size_t length) {
+    if (prefix == nullptr || length < 1) return false;
+    for (size_t i = 0; i < length; ++i) {
+        const uint8_t op = prefix[i];
+        if (op == 0xe8 || op == 0xe9 || op == 0xeb || op == 0xc3 ||
+            op == 0xcc || (op >= 0x70 && op <= 0x7f)) {
+            return false;
+        }
+        if (op == 0x0f) {
+            if (i + 1 >= length ||
+                (prefix[i + 1] != 0x6f && prefix[i + 1] != 0x7f)) return false;
+            ++i;
+            continue;
+        }
+        if ((op & 0xf0) == 0x40 && i + 2 < length) {
+            const uint8_t opcode = prefix[i + 1];
+            const uint8_t modrm = prefix[i + 2];
+            if ((opcode == 0x89 || opcode == 0x8b || opcode == 0x8d ||
+                 opcode == 0x03 || opcode == 0x2b || opcode == 0x33 ||
+                 opcode == 0x3b || opcode == 0x85 || opcode == 0x39) &&
+                (modrm & 0xc7) == 0x05) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -97,6 +137,15 @@ bool eu4_patch_query_rx(uintptr_t begin, vm_prot_t *out_prot) {
     }
     if (out_prot != nullptr) *out_prot = info.protection;
     return (info.protection & (VM_PROT_READ | VM_PROT_EXECUTE)) == (VM_PROT_READ | VM_PROT_EXECUTE);
+}
+
+void *eu4_patch_original(const Eu4PatchTx *tx, uintptr_t site_address) {
+    if (tx == nullptr) return nullptr;
+    for (int i = 0; i < tx->count; ++i) {
+        if (tx->slots[i].address == reinterpret_cast<const void *>(site_address))
+            return tx->slots[i].trampoline;
+    }
+    return nullptr;
 }
 
 void eu4_patch_restore(Eu4PatchTx *tx) {
@@ -130,10 +179,16 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
         if (s.rva == 0) continue;
         const size_t len = s.length;
         const bool is_call = s.callsite_target != 0;
+        const bool is_shadow = shadow_kind(s);
         bool ok = s.wrapper != nullptr && (is_call ? len == 5 : (len >= 5 && len <= 11));
         if (s.kind != nullptr) {
             ok = ok && ((std::strcmp(s.kind, "callsite") == 0) == is_call);
         }
+        ok = ok && !(is_shadow && is_call);
+        ok = ok && (!is_shadow || shadow_prefix_copyable(s.prefix, len));
+        ok = ok && (!is_shadow || s.entry_rva == 0 ||
+             (static_cast<size_t>(s.entry_rva) >= text_lo &&
+              static_cast<size_t>(s.entry_rva) < text_hi));
         ok = ok && static_cast<size_t>(s.rva) >= text_lo &&
              static_cast<size_t>(s.rva) + len <= text_hi;
         const uint8_t *addr = base + s.rva;
@@ -184,6 +239,25 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
             }
             dest = slot.relay;
         }
+        if (shadow_kind(s)) {
+            slot.trampoline = mmap(nullptr, page, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (slot.trampoline == MAP_FAILED) {
+                slot.trampoline = nullptr;
+                cleanup_relays(tx);
+                return false;
+            }
+            auto *copy = static_cast<uint8_t *>(slot.trampoline);
+            std::memcpy(copy, slot.saved, static_cast<size_t>(slot.length));
+            uint8_t jump[14];
+            eu4_patch_encode_relay(jump, static_cast<const uint8_t *>(slot.address) + slot.length);
+            std::memcpy(copy + slot.length, jump, sizeof jump);
+            sys_icache_invalidate(copy, sizeof jump + static_cast<size_t>(slot.length));
+            if (mprotect(slot.trampoline, page, PROT_READ | PROT_EXEC) != 0) {
+                cleanup_relays(tx);
+                return false;
+            }
+        }
         if (!encode_jump(slot.address, dest, s.callsite_target != 0 ? 0xe8 : 0xe9,
                          slot.length, slot.encoded)) {
             cleanup_relays(tx);
@@ -233,6 +307,17 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
             published = eu4_patch_query_rx(reinterpret_cast<uintptr_t>(slot.relay), &prot) &&
                         prot == (VM_PROT_READ | VM_PROT_EXECUTE) &&
                         std::memcmp(slot.relay, expected, sizeof expected) == 0;
+        }
+        if (published && slot.trampoline != nullptr) {
+            uint8_t expected[14];
+            eu4_patch_encode_relay(expected,
+                static_cast<const uint8_t *>(slot.address) + slot.length);
+            published = eu4_patch_query_rx(reinterpret_cast<uintptr_t>(slot.trampoline), &prot) &&
+                        prot == (VM_PROT_READ | VM_PROT_EXECUTE) &&
+                        std::memcmp(slot.trampoline, slot.saved,
+                                    static_cast<size_t>(slot.length)) == 0 &&
+                        std::memcmp(static_cast<const uint8_t *>(slot.trampoline) + slot.length,
+                                    expected, sizeof expected) == 0;
         }
         if (!published) {
             if (failed_site_out != nullptr) *failed_site_out = i;

@@ -118,7 +118,7 @@ target_link_options(eu4-metal-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
 
 add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
-  renderer/live/eu4_gl_live.cpp)
+  renderer/live/eu4_gl_live.cpp renderer/live/eu4_gl_shadow.cpp)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
 target_compile_options(eu4-live-host PRIVATE -fvisibility=hidden)
 target_link_options(eu4-live-host PRIVATE
@@ -150,6 +150,7 @@ set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
 # Live reconstructed OpenGL entries, the shared patcher and state helpers.
 add_library(eu4-gl-live SHARED
   renderer/live/eu4_gl_live.cpp
+  renderer/live/eu4_gl_shadow.cpp
   renderer/live/live_patch.cpp
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_set_depth_state.cpp
