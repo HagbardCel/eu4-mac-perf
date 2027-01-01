@@ -2,150 +2,25 @@
 
 ## Live shadow outer loop (phase 0 candidate)
 
-The [Phase 0 plan](plans/live-shadow-outer-loop.md) harness is implemented in
-candidate form against the persistent candidate's **36 registered G sites**.
-The authoritative `renderer/live/gl_live_sites.h` table owns selectors,
-entry/hook identities, declarations and counts; Python derives the expected
-46-row shadow inventory from those rows and compares it independently with the
-admitted binary. All 36 reconstructed implementations, the shared
-`gfx_create_sampler` engine rule and the corresponding `LIVE_CONTRACTS` were
-carried forward. Six established-ABI missing boundaries are callable stubs
-that execute O once and report `missing_implementation` without claiming a G
-dispatch; four ABI-uncertain dependencies fail closed as
-`unsupported_dependency` incomplete results; `_GfxInitializeRenderTargetTexture`
-and `_GfxResolveTexture` remain internal callees of shadowed parent bodies.
+[`tools/shadow_loop.py`](../tools/shadow_loop.py) builds the candidate and
+shadows the original with reconstructed GL, without DSH. Design, ownership and
+evidence format are in the [live-seams dossier](knowledge/renderer/live-seams.md)
+and [evidence rules](evidence.md); the plan is
+[Phase 0](plans/live-shadow-outer-loop.md).
 
-The charter and PR #396 refactor (`docs/agents-charter`, 2026-12-31/2027-01-01)
-condenses `AGENTS.md` to 86 lines and moves procedural detail into
-the charter branch and
-[budget](budget.md); `AGENTS.migration.md` is unchanged. The shadow runtime is
-split into backend-neutral `renderer/live/shadow_core.{h,cpp}` (call lifecycle,
-observer admission, object identity/tombstone tracking, the engine master
-contract and generic missing/uncertain boundary reporting) and the GL adapter
-`renderer/live/eu4_gl_shadow.cpp` (context, drawable, capabilities, engine-GL
-creation and resource/frame readback). `gl_shadow_contract.h` is removed in
-favor of the shared drawable spec and a backend-neutral outcome header.
-Six missing-boundary and four uncertain-boundary stubs are now generated from
-the authoritative site rows; missing boundaries capture the exact typed direct
-inputs named by their shared evidence descriptors, including bounded
-`_GfxDraw2dLines` vertices/color/width and the glEnd witness. Each established
-missing implementation is a callable G body returning the missing-implementation
-outcome. Native controls moved to
-`validation/shadow_controls.mm`; no test suite remains embedded in the shadow
-runtime or the capture interposer. The Python verifier is table-driven from
-`gl_live_sites.h`, and `tools/candidate.py` strips parameter identifiers before
-classifying argument types (including bool, GLenum and GLboolean).
-
-The shadow now uses the shared invisible native drawable
-(`renderer/gl/drawable.mm`) with an independent share group and an offscreen
-window that is never ordered onscreen. G and O use the same class of default
-framebuffer; the shared helper checks extent, samples, color encoding and
-depth/stencil precision against O, reads `GL_BACK`, and the private drawable's
-presentation flush is excluded from O's presentation stream. The shadow owns
-an explicitly initialized master: backend-independent fields and default state
-objects come from shared `gfx_state` rules, initial snapshots and capabilities
-are observed from G's own context, and only documented engine inputs and
-unshadowed setter inputs are imported. G's produced bindings are never copied
-or rebound from O and are compared by mapped identity; destroyed bindings use
-released-object tombstones and stale-slot records so address reuse cannot
-inherit a prior mapping. State layouts and padding exclusions are shared in
-`renderer/engine/gfx_state_contract.h` with the Python live contracts.
-
-Every invocation through the first issue is one contiguous sequence record
-(site ID tied to the committed hook table, parent, thread, caller, disposition
-and optional per-present comparison result); outcomes are updated by contiguous
-invocation index and post-issue O coverage is a separate record. Parent-owned
-child records identify the recorded parent route and count delegated calls
-separately; any other nested call stops incomplete. The reader derives selector
-totals, presentation counts and the public `presentations`/`sites` summary from
-that sequence; no native selector/presentation aggregates or repeated per-call
-selector/entry/hook strings are stored. Presentation evidence requires one
-matching O/G comparison for every present before a credited issue, zero missing
-observations and a failure only at the issue itself. The observer keeps one G
-drawable context for Phase 0, applies `GL_FRAMEBUFFER_SRGB` in place and stops
-incomplete before touching the context when extent or attachment format
-changes. Full-width argument records preserve IEEE float bits and types. O
-submissions and lifecycle resource mutations are tagged with invocation,
-context, thread and pre-issue order; unowned pre-issue work stops incomplete
-unless it is an active engine-context invocation or one of the documented
-independent startup paths (pinned SDL renderer-create, texture-create,
-texture-update, splash and graphics-settings probe ranges, plus AppKit-owned
-independent contexts identified by caller image). Missing boundaries are
-generated from the authoritative rows with explicit evidence descriptors; each
-snapshots its exact typed direct input extents, and `_GfxDraw2dLines` retains
-bounded vertices/color/width plus its glEnd witness. Callable missing
-implementations remain callable G bodies returning the missing-implementation
-outcome so filling a body does not change its hook or verifier. Compressed
-texture formats 1–6 use the shared checked bound-level read in
-`renderer/gl/readback.h`, which verifies driver format, extent and compressed
-size before allocation, compares admitted O/G level descriptors before payloads
-and restores pixel-pack and read-buffer state on every return. The verifier
-also requires matching O/G clear and transfer witnesses for dispatched
-effects, exact render-target and upload contract projections against their
-shared comparison contracts, exact serialized-observation-plus-payload byte
-accounting with receipt space reserved, and the bounded truncated receipt.
-It rejects duplicate/contradictory presentations, non-consecutive or deleted
-prefix invocations, nested calls without an active same-thread parent or
-recorded parent-owned route, unsupported preceding work, unbound frame
-evidence, missing inputs, widened or mistyped arguments, malformed input
-extents and retained-frame/issue mismatches, and applies these checks to
-discrepancy outcomes as well as clean coverage. DSH shadow authorization
-remains explicit via `--live-gl-shadow`.
-
-Verification completed locally: both Release architectures build; the full
-Python suite passes 427 tests (4 skipped), including the shadow review controls
-for derived coverage, owned and unowned submissions and lifecycle mutations,
-documented startup paths including AppKit, undelegated and off-route nested
-calls, clear/transfer effect divergence, render-target and upload contract
-projections, exact observation-plus-payload byte accounting, byte/session
-limits and truncated receipts; `eu4-live-host` passes 459 arm64 / 466 x86-64
-native checks including shared native-drawable single-sample/MSAA equivalence,
-two presentations, deliberate G-only change, in-place sRGB toggle and resize
-refusal after live G shader/texture creation, compressed-size mismatch, cubemap
-face identity, bound pixel-pack and read-buffer restoration with a distinct FBO
-bound, linear/sRGB descriptor divergence, actual compressed readback,
-foreign-owner refusal, deadline settlement without premature publication, typed
-fractional width, compact boundary input evidence and a missed G binding
-transition; DSH plugin integration passes 35/35; `git diff --check` is clean.
-
-**Authentic Phase 0 result (2027-01-01, clean review-correction revision `986e510a`):**
-acquisition `/Users/fabian/eu4-science/research/dsh-gl-7h4lxl19/gl-shadow`
-started the pinned EU4 executable from initialization with the 60 s bounded
-shadow request and the pinned `venice_paused.eu4` save from a clean worktree
-(`worktree_dirty: false`, `build_current: true`, verified candidate digest
-`74397789c6e99450e15e5be478c2181352d73358a7466cfd24fecb4c02510f47` and
-observer digest
-`d41d92356393346011eebbc386905a0a65aa568af357e8365cd482571303e97d`,
-process reaped, display settings and continuation restored). All 46 shadow
-hooks were installed; 35 selectors were reached across 48,049 invocations (195
-parent-owned nested calls, 47,853 reconstructed dispatches, one callable
-missing boundary, zero dispatch failures, preparation failures or missing
-producers). The run recorded 9,241 O submissions and 31,810 lifecycle resource
-mutations with no unowned effect; 402 clear/transfer witnesses formed 201
-matched O/G pairs (199 clears and 2 transfers). The shared native drawable
-matched **72 consecutive engine presentations exactly** (73 observed, 72
-compared and matched, zero mismatched or missing). The first attributable
-discrepancy is `missing_implementation` for the established callable boundary
-`_GfxDraw2dLines` at invocation 48049 (`caller_rva 0x149d738`, `entry_rva
-0x15ead87`, presentation 72). O continued to the next completed post-issue
-presentation at invocation 48571 and retained its 1728×1117 O-only frame
-(`frame-0-pre.bgra`, SHA-256
-`cca7fb0cbcb84c40ed5f3cdb85a3dbf379f0b0d1613ccf8d29db231e41a55922`,
-7,720,704 bytes); no candidate frame exists because the boundary is
-unimplemented. The verifier accepts the acquisition as outcome `discrepancy`;
-`observation.json` is 13,434,219 bytes and retained bytes are 21,154,923
-(serialized observation plus frame), within the 256 MiB request limit. The
-pre-refactor `36b69bd6` acquisition `dsh-gl-yaemdv4_/gl-shadow` remains retained
-as historical evidence but is superseded, as are the earlier `dsh-gl-afnza30_`
-frame-divergence artifact and `dsh-gl-hj9ln_5m` acquisition; intermediate
-diagnostics are not acceptance evidence. The budget split and the outstanding
-operator approval requirement are in the Phase 0 and review-correction budget
-entries.
-
-This authentic result belongs to the final source commit `986e510a` and was
-acquired with `worktree_dirty: false`; no source changes followed the
-acquisition. The retained acquisition includes the first genuine issue, its next
-O presentation frame, the derived coverage and settled launch receipt.
+- The site table covers 36 entries with reconstructed bodies, six with an
+  established ABI and an adapter but no body (`destroy_index_buffer`,
+  `generate_mipmaps`, `set_scissor`, `draw_indexed_instanced`, `draw_2d_lines`,
+  `update_vertex_buffer_multiple`) and four with an unestablished ABI that stop
+  the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
+- The six adapters have no real body yet; only `draw_2d_lines` has a native
+  control with a substitute body. `update_vertex_buffer_multiple` assumes its
+  ranges are written consecutively from the buffer start.
+- No authentic run exists for the current source. The last one (`986e510a`,
+  acquisition `dsh-gl-7h4lxl19`) matched 72 consecutive presentations and first
+  reported `_GfxDraw2dLines` as missing at invocation 48,049.
+- The loop stops at the first discrepancy. Offline replay and the inner loop are
+  not built.
 
 ## Migration orientation
 

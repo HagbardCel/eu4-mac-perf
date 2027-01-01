@@ -383,6 +383,27 @@ historical evidence rather than acceptance of this revision. Final merge still
 requires an authentic reacquisition through the operator-bound live session and
 operator approval of the incremental harness budget.
 
+### Live-shadow rework (2027-01-01, operator-approved plan, ceiling not yet set)
+
+The approved scope: take the outer loop out of DSH, let an exported G body
+activate a site, fold clean frames and separate shadow transport from per-site
+rules. Measured with the census below against PR head `9295a32a`:
+
+| Responsibility | Net LOC |
+| --- | ---: |
+| Live runtime and adapters | +164 |
+| Acquisition (includes `tools/shadow_loop.py`) | +218 |
+| Qualification | +76 |
+| Shared | +17 |
+| Tests | +42 |
+| DSH | -10 |
+| **Total** | **+507** |
+
+The rework did not reduce the PR: the tree is 101,302 LOC, 12,846 above
+`redevelopment`. Not done: a generated site inventory replacing the C parser in
+`tools/candidate.py`, typed issue fields replacing the `k=v;` detail string and
+removal of ordering checks duplicated between observer and verifier.
+
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 
 The operator requested the in-game route, in-profile capture-tool diagnosis and
@@ -2954,7 +2975,7 @@ groups = {
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
         or p.startswith("tools/capture") or p == "tools/candidate.py"
-        or p == "tools/replay.py",
+        or p in ("tools/replay.py", "tools/shadow_loop.py"),
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",

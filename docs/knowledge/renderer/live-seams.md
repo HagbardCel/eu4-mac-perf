@@ -53,13 +53,11 @@ Use exact symbol matches to open the function that owns the current effect. For 
 - Add the one source row to `EU4_GL_LIVE_SITES`; its live and shadow wrappers, entry/hook RVAs, and both embedded selector indexes are derived from that row.
 - Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`. Use `site: "all"` for cumulative dispatch, and cite the trace for each exercised site claimed.
 
-### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
+### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_shadow_sites.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
 
 - **Mode and launch.** `mode: "gl-shadow"` requests the complete registered
-  G-site selection derived from `renderer/live/gl_live_sites.h`. The trusted
-  launcher sets `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; DSH authorization
-  is explicit (`--live-gl-shadow` with `--live-candidate-gl`), preserving the
-  previous `gl`/`gl-live` binding semantics. The request, candidate snapshot,
+  G-site selection derived from `renderer/live/gl_live_sites.h`. `tools/shadow_loop.py` binds the launch; the launcher sets
+  `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`. DSH has no shadow route. The request, candidate snapshot,
   selection limits (`duration_ms`, `max_bytes`) and launch receipt retain the
   mode, inventory, candidate identity and observer identity.
 - **Patch transaction.** `Eu4LiveSite` kind `shadow` installs an entry detour
@@ -78,10 +76,12 @@ Use exact symbol matches to open the function that owns the current effect. For 
   trampoline, then executes the reconstructed body in an independent legacy
   CGL context using the shared invisible native drawable. One outcome per
   invocation through the first issue is retained in an ordered bounded
-  sequence (65,536 entries) keyed by site ID tied to the committed hook table,
+  sequence (65,536 entries per unfolded frame) keyed by site ID tied to the committed hook table,
   parent, thread, caller, disposition and optional per-present comparison
-  result. Invocation IDs and outcomes follow the contiguous array index;
-  post-issue O coverage is a separate compact record. The reader derives
+  result. Records carry their invocation ID. After a clean matched presentation, the
+  frame's other records and GL rows are folded into per-site counters
+  (`compacted`), and the verifier requires the ID gaps to equal them.
+  Post-issue O coverage is a separate compact record. The reader derives
   selector totals and presentation counts from that sequence, and every
   dispatched present before a credited issue must carry one matching O/G
   comparison with zero missing observations. A missing producer or callable
@@ -135,26 +135,19 @@ Use exact symbol matches to open the function that owns the current effect. For 
   excluded from comparison accounting and ambiguous correspondence produces an
   incomplete result. The first issue stops further G work while O continues to
   the next completed presentation.
-- **Missing-boundary disposition.** The authoritative registration table in
-  `gl_live_sites.h` owns the 36 live registrations and the harness boundaries.
-  Six established-ABI boundaries are callable missing stubs that execute O once
-  and report `missing_implementation` without claiming a G dispatch:
-  `_GfxDestroyIndexBuffer`, `_GfxGenerateMipMaps`, `_GfxSetScissorRectangle`,
-  `_GfxDrawIndexedInstanced`, `_GfxDraw2dLines` and
-  `_GfxUpdateVertexBufferMultiple`. The stubs snapshot consumed inputs before
-  O runs (including all upload pointer/count arrays and payload ranges for
-  `_GfxUpdateVertexBufferMultiple`); if a required input cannot be retained
-  within the bounded evidence limit the result is incomplete instead of
-  claiming a missing implementation. Four ABI-uncertain dependencies fail closed
-  as `incomplete` (`unsupported_dependency`) gates:
+- **Entries without a body.** The table in `gl_live_sites.h` owns 36 live
+  rows, six optional rows and four uncertain rows. An optional row has its
+  shadow adapter and becomes live when the candidate exports
+  `eu4_gl_live_<selector>`. Until then shadow snapshots the row's typed input
+  spans, runs O once and reports `missing_implementation`, and `gl-live` leaves
+  the original in place. Uncertain rows stop as `unsupported_dependency`:
   `_GfxUpdateTextureRectangle`, `_GfxWriteScreenshot`,
   `_GfxWriteTextureAsTGA` and `_GfxGetTextureBuffer`.
   `_GfxInitializeRenderTargetTexture` and `_GfxResolveTexture` are internal
-  callees of shadowed parent bodies and are not separate dispatch sites. Live
-  mode installs only the replacement registrations.
+  callees of shadowed parent bodies and are not separate sites.
 - **Observation report.** `observation.json["gl_shadow"]` records the committed
-  hook coverage, the contiguous site-ID invocation sequence through the first
-  issue with per-present comparison results and array-indexed outcomes
+  hook coverage, the site-ID invocation records through the first issue with per-present
+  comparison results, counters for folded frames
   (selector totals and presentation counts are derived by the reader), separate
   compact post-issue O coverage, engine context, earliest issue (kind, selector,
   entry, invocation, parent, thread, caller, reason, six full-width arguments
@@ -164,13 +157,10 @@ Use exact symbol matches to open the function that owns the current effect. For 
   `presentation_invocation`, and outcome (`discrepancy`, `clean_coverage` or
   `incomplete`). The ordinary capture observer records bounded O submission
   summaries while excluding shadow-context GL calls, admits only pinned SDL
-  splash/probe startup work with independent caller/context evidence, and binds
-  immediate-mode work inside an active callable missing boundary to that
-  boundary's first issue instead of silently bypassing or pre-empting it. Python
-  derives the expected 46-row registration inventory from the authoritative C++
+  splash/probe startup work with independent caller/context evidence, and accepts immediate-mode GL inside any owned call, where the resource and
+  frame comparisons judge the result. Python derives the expected registration inventory from the authoritative C++
   rows, independently compares the admitted binary's live/shadow indexes against
-  it, and enforces the full typed ABI and named input extents for every
-  established missing-boundary contract.
+  it, and enforces the full typed ABI and named input extents for each missing-implementation report.
 - **Authentic Phase 0 result (2026-12-31, clean `36b69bd6`).** Acquisition
   `dsh-gl-yaemdv4_` re-ran the pinned executable from initialization with the
   pinned save after the review correction passes. All 46 hooks installed;
