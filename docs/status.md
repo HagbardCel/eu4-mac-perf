@@ -17,7 +17,7 @@ and `_GfxResolveTexture` remain internal callees of shadowed parent bodies.
 
 The charter and PR #396 refactor (`docs/agents-charter`, 2026-12-31/2027-01-01)
 condenses `AGENTS.md` to 86 lines and moves procedural detail into
-[architecture](architecture.md#charter-operating-detail) and
+the charter branch and
 [budget](budget.md); `AGENTS.migration.md` is unchanged. The shadow runtime is
 split into backend-neutral `renderer/live/shadow_core.{h,cpp}` (call lifecycle,
 observer admission, object identity/tombstone tracking, the engine master

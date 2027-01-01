@@ -2371,9 +2371,10 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                 blocked = @"immediate_mode_unobserved_in_shadow";
             const ShadowActiveFrame *active_frame = g_shadow_active_depth > 0
                 ? &g_shadow_active_frames[g_shadow_active_depth - 1] : nullptr;
-            const bool missing_boundary = active_frame != nullptr &&
-                strncmp(active_frame->selector, "missing_", 8) == 0 &&
-                !g_shadow_issue_set;
+            // O may use immediate mode inside an owned call; the resource and
+            // frame comparison judges the reconstruction.
+            const bool owned_immediate = owned && active_frame != nullptr && !fatal &&
+                (immediate != nullptr || (kind != nil && [kind isEqualToString:@"glEnd"]));
             if (post_issue) {
                 // The issue is already attributed. O continues to the next
                 // presentation as O-only evidence; its work is not shadowed.
@@ -2383,12 +2384,9 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                 tx->failure = @"unowned_shadow_work";
                 event[@"unowned"] = kind != nil ? kind : @"gl";
                 close = true;
-            } else if (blocked != nil) {
+            } else if (blocked != nil && !owned_immediate) {
                 if (startup_path != nil) {
                     event[@"startup_unobserved"] = blocked;
-                } else if (missing_boundary) {
-                    event[@"expected_missing_boundary"] = text(active_frame->selector);
-                    event[@"boundary_invocation"] = @(active_frame->invocation);
                 } else {
                     tx->status = fatal ? @"failed" : @"unsupported";
                     tx->failure = blocked;

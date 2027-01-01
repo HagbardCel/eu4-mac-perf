@@ -568,15 +568,6 @@ void *mapped_state_object(void *o_object) {
 extern "C" {
 extern char eu4_gl_live_installed[8192];
 extern char eu4_gl_live_shadow_installed[8192];
-#define EU4_GL_DECLARE_SITE(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-    ret fn params; \
-    ret sfn params;
-EU4_GL_LIVE_SITES(EU4_GL_DECLARE_SITE)
-#undef EU4_GL_DECLARE_SITE
-#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, spans, witness) \
-    void sfn params;
-EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_DECLARE_BOUNDARY)
-#undef EU4_GL_DECLARE_BOUNDARY
 void eu4_gl_live_shutdown_body(void *master, void (*delete_context)(void *),
                                void (*free_master)(void *), void *master_slot);
 }
@@ -589,6 +580,8 @@ CGLContextObj g_original_context = nullptr;
 uint32_t g_shadow_width = 0;
 uint32_t g_shadow_height = 0;
 int (*g_shadow_drawable_observer)(Eu4GlDrawableSpec *drawable) = nullptr;
+void *(*g_optional_body)(const char *name) =
+    [](const char *name) { return dlsym(RTLD_SELF, name); };
 
 // Original initial-context snapshot queries called by _GfxInit before its
 // default-state setters. G invokes the same conversions against its own
@@ -2734,6 +2727,172 @@ EU4_GL_SHADOW_SHADER_STAGE(add_vertex_shader, true)
 EU4_GL_SHADOW_SHADER_STAGE(add_pixel_shader, false)
 #undef EU4_GL_SHADOW_SHADER_STAGE
 
+// ---- optional entries ------------------------------------------------------
+// `body` is the candidate's exported reconstruction for the same arguments.
+bool shadow_prepare_destroy_index_buffer(Call &call, void *header) {
+    if (header == nullptr) return true;
+    MappedObject *mapping = prepare_mapped_object(
+        call, header, ObjectKind::IndexBuffer, kIndexExtent, -1,
+        "index-buffer destruction has no mapped shadow object", "unsupported_observation");
+    if (mapping == nullptr) return false;
+    call.shadow_objects[0] = mapping->shadow;
+    return true;
+}
+template <typename Body>
+void shadow_finish_destroy_index_buffer(Call &call, Body body, void *header) {
+    eu4_gl_live_index_state = &g_index_state;
+    run_reconstructed(call, "candidate_refusal", [&](Call &) { body(call.shadow_objects[0]); });
+    eu4_gl_live_index_state = nullptr;
+    if (!g_stopped && header != nullptr) release_mapping(header, false);
+}
+
+bool shadow_prepare_generate_mipmaps(Call &call, void *master, void *header) {
+    if (!prepare_master_handle(call, master, false, -1, "mipmap master is unreadable", master))
+        return false;
+    if (header != nullptr) {
+        MappedObject *mapping = prepare_mapped_object(
+            call, header, ObjectKind::Texture, kTextureExtent, 1,
+            "missing producer texture initialization (_GfxInitializeTexture)");
+        if (mapping == nullptr) return false;
+        call.shadow_objects[0] = mapping->shadow;
+    }
+    if (!sync_master_checked(call, master, "cpu_divergence", "mipmap master is unreadable"))
+        return false;
+    reset_master_ptr();
+    return true;
+}
+template <typename Body>
+void shadow_finish_generate_mipmaps(Call &call, Body body, void *, void *header) {
+    finish_master_call(call, [&](Call &) { body(g_master.data(), call.shadow_objects[0]); });
+    if (g_stopped || header == nullptr) return;
+    const auto *original = static_cast<const uint8_t *>(header);
+    const bool flat = load_u32(original, 0x18) == 0;
+    Eu4GlTextureLevel base = {};
+    std::vector<uint8_t> pixels;
+    char why[256] = {};
+    if (!read_texture_content(g_original_context, original,
+                              flat ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0,
+                              base, pixels, why, sizeof why)) {
+        stop_shadow("unsupported_observation", call.site, why);
+        return;
+    }
+    for (uint32_t face = 0; face < (flat ? 1u : 6u); ++face) {
+        uint32_t width = base.width, height = base.height;
+        for (uint32_t level = 1; width > 1 || height > 1; ++level) {
+            width = width > 1 ? width / 2 : 1;
+            height = height > 1 ? height / 2 : 1;
+            if (!compare_texture_level(
+                    call, original, static_cast<const uint8_t *>(call.shadow_objects[0]),
+                    flat ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level,
+                    width, height, "generated mipmap contents differ"))
+                return;
+        }
+    }
+}
+
+bool shadow_prepare_set_scissor(Call &call, void *master, const void *rectangle) {
+    if (!prepare_master_handle(call, master, false, -1, "scissor master is unreadable", master))
+        return false;
+    if (!snapshot_boundary_input(call, 0, rectangle, 8, "scissor rectangle is unreadable") ||
+        !sync_master_checked(call, master, "cpu_divergence", "scissor master is unreadable"))
+        return false;
+    reset_master_ptr();
+    return true;
+}
+template <typename Body>
+void shadow_finish_set_scissor(Call &call, Body body, void *, const void *) {
+    finish_master_call(call, [&](Call &) { body(g_master.data(), call.snapshot[0].data()); });
+}
+
+bool shadow_prepare_draw_indexed_instanced(Call &call, void **handle, std::int32_t count_arg,
+                                           std::int32_t) {
+    return shadow_prepare_draw(call, handle, count_arg, 0);
+}
+template <typename Body>
+void shadow_finish_draw_indexed_instanced(Call &call, Body body, void **,
+                                          std::int32_t count_arg, std::int32_t instances) {
+    finish_master_call(call, [&](Call &) { body(&g_shadow_master, count_arg, instances); });
+}
+
+bool shadow_prepare_draw_2d_lines(Call &call, void **handle, std::int32_t count,
+                                  const float *vertices, const float *color, float) {
+    const std::size_t bytes = count > 0 ? static_cast<std::size_t>(count) * 8u : 0;
+    return snapshot_boundary_input(call, 0, vertices, bytes, "line vertices are unreadable") &&
+        snapshot_boundary_input(call, 1, color, 16, "line color is unreadable") &&
+        shadow_prepare_draw(call, handle, count, 0);
+}
+template <typename Body>
+void shadow_finish_draw_2d_lines(Call &call, Body body, void **, std::int32_t count,
+                                 const float *, const float *, float width) {
+    finish_master_call(call, [&](Call &) {
+        body(&g_shadow_master, count,
+             reinterpret_cast<const float *>(call.snapshot[0].data()),
+             reinterpret_cast<const float *>(call.snapshot[1].data()), width);
+    });
+}
+
+// Ranges are assumed to be `counts[i]` elements written consecutively from the
+// start of the buffer; the comparison covers exactly those bytes.
+bool shadow_prepare_update_vertex_buffer_multiple(Call &call, void **handle, void *buffer,
+                                                  void *const *data, const std::int32_t *counts,
+                                                  std::int32_t range_count) {
+    void *o_master = nullptr;
+    if (!prepare_master_handle(call, handle, true, 3,
+                               "vertex-upload handle or master is unreadable", o_master) ||
+        !seed_buffer_header(call, buffer, ObjectKind::VertexBuffer,
+                            "missing producer vertex-buffer creation (_GfxCreateVertexBuffer)",
+                            kGfxVertexBufferHeaderSize))
+        return false;
+    const std::size_t ranges = range_count > 0 ? static_cast<std::size_t>(range_count) : 0;
+    if (!snapshot_boundary_input(call, 0, counts, ranges * sizeof *counts,
+                                 "vertex range counts are unreadable") ||
+        !snapshot_boundary_input(call, 1, data, ranges * sizeof *data,
+                                 "vertex range pointers are unreadable"))
+        return false;
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < ranges; ++i) {
+        const std::size_t bytes = static_cast<std::size_t>(vertex_upload(buffer, counts[i]).bytes);
+        if (data[i] == nullptr || !eu4_live_range_readable(data[i], bytes)) {
+            stop_shadow("missing_harness_input", call.site, "vertex payload is unreadable");
+            return false;
+        }
+        const auto *first = static_cast<const uint8_t *>(data[i]);
+        call.snapshot[2].insert(call.snapshot[2].end(), first, first + bytes);
+        total += bytes;
+        call.object_array[0].push_back(reinterpret_cast<void *>(bytes));
+    }
+    // Turn the recorded lengths into pointers into the completed snapshot.
+    std::size_t offset = 0;
+    for (void *&entry : call.object_array[0]) {
+        const std::size_t bytes = reinterpret_cast<std::size_t>(entry);
+        entry = call.snapshot[2].data() + offset;
+        offset += bytes;
+    }
+    if (!sync_master_checked(call, o_master, "cpu_divergence",
+                             "vertex-upload master is unreadable"))
+        return false;
+    reset_master_ptr();
+    return true;
+}
+template <typename Body>
+void shadow_finish_update_vertex_buffer_multiple(Call &call, Body body, void **, void *buffer,
+                                                 void *const *, const std::int32_t *,
+                                                 std::int32_t range_count) {
+    run_reconstructed(call, "candidate_refusal", [&](Call &) {
+        body(&g_shadow_master, call.shadow_objects[0], call.object_array[0].data(),
+             reinterpret_cast<const std::int32_t *>(call.snapshot[0].data()), range_count);
+    });
+    if (g_stopped) return;
+    MappedObject *mapping = find_mapping(buffer);
+    if (mapping == nullptr ||
+        !compare_buffer_contents(call, GL_ARRAY_BUFFER, buffer, mapping->shadow,
+                                 kGfxVertexBufferIdentityOffset, !call.snapshot[2].empty(), 0,
+                                 call.snapshot[2].size()))
+        return;
+    commit_object_o(*mapping, buffer, kGfxVertexBufferHeaderSize);
+    finish_master(call);
+}
+
 }  // namespace eu4::gl_shadow
 
 bool prepare_missing_boundary(Call &call, const Eu4BoundarySpan *spans, std::size_t count) {
@@ -2808,39 +2967,34 @@ extern "C" ret sfn params { \
 EU4_GL_LIVE_SITES(EU4_GL_SHADOW_SITE_WRAPPER)
 #undef EU4_GL_SHADOW_SITE_WRAPPER
 
-template <typename... Args>
-void shadow_ignore_arguments(Args&&...) {}
-
-#define EU4_GL_SHADOW_EXPAND(...) __VA_ARGS__
-#define EU4_GL_SHADOW_MISSING_STUB(sel, id, entry, hook, sym, pro, fn, params, args, spans, witness) \
-extern "C" Eu4ShadowOutcome eu4_gl_shadow_body_##sel params { \
-    shadow_ignore_arguments(EU4_GL_SHADOW_EXPAND args); \
-    return EU4_SHADOW_OUTCOME_UNIMPLEMENTED; \
-} \
-extern "C" void fn params { \
+// An optional entry without an exported body executes O once and reports the
+// typed inputs as missing_implementation.
+#define EU4_GL_SHADOW_OPTIONAL_WRAPPER(sel, id, entry, hook, sym, pro, spro, fn, sfn, params, args, spans) \
+extern "C" void sfn params { \
     uint64_t caller = caller_rva(__builtin_return_address(0)); \
     auto original = reinterpret_cast<void (*) params>(original_for(SITE_##id)); \
+    const auto body = reinterpret_cast<void (*) params>(g_optional_body(#fn)); \
     call_site(SITE_##id, caller, \
         [&](Call &c) { \
+            if (body != nullptr) \
+                return shadow_prepare_##sel(c, EU4_GL_SHADOW_EXPAND args); \
             static constexpr Eu4BoundarySpan kSpans[] = spans; \
             return prepare_missing_boundary(c, kSpans, sizeof kSpans / sizeof kSpans[0]); \
         }, \
         [&](Call &c) { \
-            const Eu4ShadowOutcome outcome = \
-                eu4_gl_shadow_body_##sel(EU4_GL_SHADOW_EXPAND args); \
-            if (outcome == EU4_SHADOW_OUTCOME_UNIMPLEMENTED) \
+            if (body != nullptr) \
+                shadow_finish_##sel(c, body, EU4_GL_SHADOW_EXPAND args); \
+            else \
                 finish_missing_boundary(c, sym); \
-            else if (!c.outcome_reported) \
-                report_outcome(c, outcome); \
         }, \
         original, EU4_GL_SHADOW_EXPAND args); \
 }
-EU4_GL_SHADOW_MISSING_SITES(EU4_GL_SHADOW_MISSING_STUB)
-#undef EU4_GL_SHADOW_MISSING_STUB
+EU4_GL_OPTIONAL_SITES(EU4_GL_SHADOW_OPTIONAL_WRAPPER)
+#undef EU4_GL_SHADOW_OPTIONAL_WRAPPER
 #undef EU4_GL_SHADOW_EXPAND
 
-#define EU4_GL_SHADOW_UNCERTAIN_STUB(sel, id, entry, hook, sym, pre, fn, params, args, spans, witness) \
-extern "C" void fn params { \
+#define EU4_GL_SHADOW_UNCERTAIN_STUB(sel, id, entry, hook, sym, pro, sfn) \
+extern "C" void sfn(void) { \
     uint64_t caller = caller_rva(__builtin_return_address(0)); \
     uncertain_boundary(SITE_##id, caller, "uncertain shadow dependency " sym); \
 }

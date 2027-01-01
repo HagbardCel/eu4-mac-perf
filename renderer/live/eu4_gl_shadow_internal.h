@@ -49,25 +49,13 @@ bool require_shadow_drawable(Call &call, bool force);
 bool set_current_context(CGLContextObj target);
 void install_backend_ops();
 extern int (*g_shadow_drawable_observer)(Eu4GlDrawableSpec *drawable);
+// Resolves the candidate body of an optional site, or null.
+extern void *(*g_optional_body)(const char *name);
 
 bool sync_master(Call &call, void *original, std::uint32_t *missing_fields = nullptr,
                  std::uint32_t *required_bits = nullptr);
 bool compare_master(const uint8_t *original, const char *kind_reason);
 
 }  // namespace eu4::gl_shadow
-
-extern "C" {
-void eu4_gl_live_on_reset_master_context(void *master);
-void eu4_gl_shadow_set_blend_state(void *handle, void *state);
-void eu4_gl_shadow_set_viewport(void *master, const void *viewport);
-void eu4_gl_shadow_clear(void *handle, std::uint32_t flags, const float *color);
-int eu4_gl_shadow_present(void *master);
-void *eu4_gl_shadow_create_index_buffer(void *handle, const void *data,
-                                        std::uint32_t count);
-void eu4_gl_shadow_missing_destroy_index_buffer(void *header);
-void eu4_gl_shadow_missing_draw_2d_lines(void **handle, std::int32_t count,
-                                        const float *vertices, const float *color,
-                                        float width);
-}
 
 #endif

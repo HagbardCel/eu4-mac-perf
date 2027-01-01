@@ -74,6 +74,7 @@ int eu4_gl_shadow_test_missing_boundary(void);
 int eu4_gl_shadow_test_foreign_owner(void);
 int eu4_gl_shadow_test_missing_2d_line_width(void);
 int eu4_gl_shadow_test_texture_level_descriptors(void);
+int eu4_gl_shadow_test_optional_body(void);
 int eu4_gl_shadow_test_master_binding_transition(void);
 int eu4_gl_shadow_test_missing_producer_attribution(void);
 int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle);
@@ -3418,6 +3419,8 @@ void control_shadow_execution_controls() {
           c, "a foreign shadow entry touched runtime state or entered reconstructed G");
     check(eu4_gl_shadow_test_missing_2d_line_width(),
           c, "draw2d-lines width argument did not retain its IEEE bits and type");
+    check(eu4_gl_shadow_test_optional_body(),
+          c, "a supplied optional body did not run as an ordinary shadowed entry");
     check(eu4_gl_shadow_test_texture_level_descriptors(),
           c, "texture level descriptor mismatch was not a resource divergence");
     check(eu4_gl_shadow_test_master_binding_transition(),

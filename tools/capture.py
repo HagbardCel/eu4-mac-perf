@@ -1468,21 +1468,21 @@ def _verify_shadow_contract_evidence(selector: str, issue: dict,
 
 def _verify_shadow_missing_boundary(selector: str, fields: dict[str, str],
                                     boundary: dict, integrity: list[str]
-                                    ) -> list[str] | None:
+                                    ) -> bool:
     arguments = boundary.get("arguments")
     if not isinstance(arguments, list) or len(arguments) != 6 or \
             any(kind not in ("ptr", "signed", "unsigned", "float", "none")
                 for kind in arguments):
         integrity.append("the authoritative shadow-boundary ABI is malformed")
-        return None
+        return False
     if boundary.get("kind") != "missing":
         integrity.append(f"the callable boundary {selector} is not a missing boundary")
-        return None
+        return False
     expected_types = ",".join(arguments)
     if fields.get("arg_types") != expected_types:
         integrity.append(
             f"the callable boundary {selector} argument types disagree with its ABI")
-        return None
+        return False
     values = [int(item, 16) for item in fields["args"].split(",")]
     for kind, value in zip(arguments, values):
         if kind == "none":
@@ -1497,24 +1497,18 @@ def _verify_shadow_missing_boundary(selector: str, fields: dict[str, str],
             integrity.append(
                 f"the callable boundary {selector} argument widths or unused slots "
                 "disagree with its ABI")
-            return None
-    witnesses = boundary.get("witnesses")
-    if not isinstance(witnesses, list) or \
-            any(not isinstance(witness, str) or not witness for witness in witnesses):
-        integrity.append(
-            f"the authoritative callable boundary {selector} has no valid witness list")
-        return None
+            return False
     expected_sizes = _shadow_boundary_sizes(boundary, values)
     if expected_sizes is None:
         integrity.append(
             f"the authoritative callable boundary {selector} has no valid span descriptor")
-        return None
+        return False
     actual_sizes = _shadow_input_extents(fields)
     if not expected_sizes or actual_sizes != expected_sizes:
         integrity.append(
             f"the callable boundary {selector} lacks its complete typed input evidence")
-        return None
-    return witnesses
+        return False
+    return True
 
 
 def _shadow_active_parent(record_id: int, parent: int, thread: int,
@@ -2008,7 +2002,6 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                 "actual" not in detail_fields or not detail_fields["actual"]):
             integrity.append("the first shadow issue lacks effect evidence")
             return
-        boundary_witnesses: list[str] = []
         if issue["kind"] == "missing_implementation" and selector in hooks:
             expected = "implementation: reconstructed G function"
             actual = f"missing callable boundary for {hooks[selector]['symbol']}"
@@ -2016,11 +2009,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     detail_fields.get("actual") != actual:
                 integrity.append("a missing-implementation issue lacks its callable boundary evidence")
                 return
-            verified_witnesses = _verify_shadow_missing_boundary(
-                selector, detail_fields, boundaries[selector], integrity)
-            if verified_witnesses is None:
+            if not _verify_shadow_missing_boundary(
+                    selector, detail_fields, boundaries[selector], integrity):
                 return
-            boundary_witnesses = verified_witnesses
         if issue["kind"] in SHADOW_DISCREPANCY_KINDS and \
                 detail_fields.get("inputs") == "none":
             integrity.append("a shadow discrepancy has no retained input evidence")
@@ -2052,20 +2043,6 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     "dispatched", "nested", "pending"):
                 integrity.append("the first shadow issue has no settled disposition")
                 return
-            for witness in boundary_witnesses:
-                found = False
-                for event in observation.get("submissions", []):
-                    if not isinstance(event, dict):
-                        continue
-                    if event.get("kind") == witness and \
-                            event.get("expected_missing_boundary") == selector and \
-                            event.get("boundary_invocation") == issue_id:
-                        found = True
-                        break
-                if not found:
-                    integrity.append(
-                        f"the callable boundary {selector} lacks its {witness} effect witness")
-                    return
     if issue is not None:
         for record in sequence:
             if issue_record is not None and record["id"] < issue_id:
@@ -2204,23 +2181,6 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                 continue
             if outcome in ("clean_coverage", "discrepancy"):
                 integrity.append("unsupported O work precedes or contradicts the shadow verdict")
-                return
-            continue
-        if "expected_missing_boundary" in event:
-            caller = _address(event.get("caller_rva"))
-            context = _address(event.get("context"))
-            boundary = event.get("expected_missing_boundary")
-            boundary_invocation = event.get("boundary_invocation")
-            if not isinstance(issue, dict) or issue.get("kind") != "missing_implementation" or \
-                    issue.get("selector") != boundary or \
-                    issue.get("invocation") != boundary_invocation or \
-                    issue_record is None or issue_record["outcome"] != "unimplemented" or \
-                    caller in (None, 0) or context in (None, 0) or \
-                    engine_context in (None, 0) or context != engine_context or \
-                    not _integer(event.get("invocation")) or \
-                    event["invocation"] != boundary_invocation or \
-                    not _integer(event.get("thread")) or event["thread"] != issue.get("thread"):
-                integrity.append("unsupported work inside a missing boundary lacks its issue binding")
                 return
             continue
         if "startup_unobserved" in event:

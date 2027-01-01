@@ -207,22 +207,23 @@ def gl_live_registration_inventory() -> dict[str, dict]:
             "shadow_wrapper": fields[9], "arguments": argument_types(fields[10]),
         }
     boundaries = {}
-    for macro, kind in (("EU4_GL_SHADOW_MISSING_SITES", "missing"),
-                        ("EU4_GL_SHADOW_UNCERTAIN_SITES", "uncertain")):
+    for macro, columns, kind in (("EU4_GL_OPTIONAL_SITES", 12, "missing"),
+                                 ("EU4_GL_SHADOW_UNCERTAIN_SITES", 7, "uncertain")):
         for fields in rows(macro):
-            if len(fields) < 11:
+            if len(fields) < columns:
                 raise InspectionError("an authoritative shadow-boundary row is malformed")
             selector = fields[0]
             if selector in boundaries or selector in live:
                 raise InspectionError("the authoritative shadow-boundary rows repeat a selector")
-            witness = _gl_quoted(fields[10]) if fields[10] else ""
-            boundaries[selector] = {
-                "entry": int(fields[2], 16), "hook": int(fields[3], 16),
-                "symbol": _gl_quoted(fields[4]), "wrapper": fields[6], "kind": kind,
-                "arguments": argument_types(fields[7]),
-                "spans": _gl_boundary_spans(fields[9]),
-                "witnesses": [witness] if witness else [],
-            }
+            row = {"entry": int(fields[2], 16), "hook": int(fields[3], 16),
+                   "symbol": _gl_quoted(fields[4]), "kind": kind}
+            if kind == "missing":
+                row.update(body=fields[7], wrapper=fields[8],
+                           arguments=argument_types(fields[9]),
+                           spans=_gl_boundary_spans(fields[11]))
+            else:
+                row.update(wrapper=fields[6], arguments=["none"] * 6, spans=[])
+            boundaries[selector] = row
     return {"live": live, "boundaries": boundaries}
 
 
@@ -542,7 +543,11 @@ def gl_live_sites(library: Path, *, cancelled=None, deadline=None) -> dict[str, 
             sites[selector] = (wrapper, int(address, 16))
         except ValueError as error:
             raise InspectionError("the embedded gl-live site index is malformed") from error
-    return sites or None
+    exported = _exported_symbols(library, cancelled=cancelled, deadline=deadline)
+    optional = {row["body"] for row in gl_live_registration_inventory()["boundaries"].values()
+                if "body" in row}
+    return {selector: row for selector, row in sites.items()
+            if row[0] not in optional or f"_{row[0]}" in exported} or None
 
 
 def verify_gl_live_site(library: Path, site: str | None, *, symbol: str | None = None,
@@ -588,6 +593,10 @@ def verify_snapshot(library: Path, *, mode: str, symbol: str | None = None,
         inventory = gl_live_registration_inventory()
         expected_live = {selector: (row["live_wrapper"], row["entry"])
                          for selector, row in inventory["live"].items()}
+        expected_live.update(
+            {selector: (row["body"], row["entry"])
+             for selector, row in inventory["boundaries"].items()
+             if "body" in row and selector in live})
         if set(live) != set(expected_live):
             raise ValueError(
                 "the compiled shadow and authoritative replacement site indexes disagree")

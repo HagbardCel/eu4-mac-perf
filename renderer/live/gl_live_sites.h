@@ -205,58 +205,63 @@ struct Eu4BoundarySpan {
      static_cast<std::uint8_t>(count_arg), stride}
 #define EU4_BOUNDARY_SPANS(...) {__VA_ARGS__}
 
-// Harness-owned shadow boundaries. Established ABIs receive callable missing
-// stubs that execute O once and report missing implementation. Uncertain
-// dependencies receive fail-closed gates that stop attribution as incomplete.
-#define EU4_GL_SHADOW_MISSING_SITES(X)                                                         \
-    X(missing_destroy_index_buffer, MISSING_DESTROY_INDEX_BUFFER, 0x15ec1e6, 0x15ec1eb,         \
-      "_GfxDestroyIndexBuffer", kPrologue_55_48_89_e5_53_50,                                   \
-      eu4_gl_shadow_missing_destroy_index_buffer, (void *header), (header), \
-      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)), "")      \
-    X(missing_generate_mipmaps, MISSING_GENERATE_MIPMAPS, 0x15ec6fd, 0x15ec702,                \
-      "_GfxGenerateMipMaps", kGenerateMipMapsPrologue,                                         \
-      eu4_gl_shadow_missing_generate_mipmaps, (void *master, void *header),                     \
-      (master, header), EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 68)), "")                                                         \
-    X(missing_set_scissor, MISSING_SET_SCISSOR, 0x15ed0aa, 0x15ed0aa,                          \
-      "_GfxSetScissorRectangle", kSetScissorRectanglePrologue,                                 \
-      eu4_gl_shadow_missing_set_scissor, (void *master, const void *rectangle),                \
-      (master, rectangle), EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 8)), "")                                                       \
-    X(missing_draw_indexed_instanced, MISSING_DRAW_INDEXED_INSTANCED, 0x15eac9c, 0x15eac9c,    \
-      "_GfxDrawIndexedInstanced", kPrologue_55_48_89_e5_41_57, eu4_gl_shadow_missing_draw_indexed_instanced,    \
+// Entries whose reconstructed body is optional: the ABI and shadow adapter are
+// established, and the site becomes live as soon as the candidate exports
+// eu4_gl_live_<selector>. Until then shadow reports missing_implementation with
+// the typed input spans and gl-live leaves the original in place. Row: selector,
+// dispatch id, entry RVA, hook RVA, symbol, entry prefix, hook prefix, body,
+// shadow wrapper, typed parameters, argument list, input spans.
+static constexpr std::uint8_t kDestroyIndexBufferPrologue[5] = {0x48, 0x85, 0xff, 0x74, 0x50};
+static constexpr std::uint8_t kGenerateMipMapsEntryPrologue[5] = {0x48, 0x85, 0xf6, 0x74, 0x2c};
+
+#define EU4_GL_OPTIONAL_SITES(X)                                                               \
+    X(destroy_index_buffer, DESTROY_INDEX_BUFFER, 0x15ec1e6, 0x15ec1eb,                        \
+      "_GfxDestroyIndexBuffer", kDestroyIndexBufferPrologue, kPrologue_55_48_89_e5_53_50,      \
+      eu4_gl_live_destroy_index_buffer, eu4_gl_shadow_destroy_index_buffer,                    \
+      (void *header), (header), EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)))                 \
+    X(generate_mipmaps, GENERATE_MIPMAPS, 0x15ec6fd, 0x15ec702, "_GfxGenerateMipMaps",         \
+      kGenerateMipMapsEntryPrologue, kGenerateMipMapsPrologue,                                 \
+      eu4_gl_live_generate_mipmaps, eu4_gl_shadow_generate_mipmaps,                            \
+      (void *master, void *header), (master, header),                                          \
+      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 68)))                                          \
+    X(set_scissor, SET_SCISSOR, 0x15ed0aa, 0x15ed0aa, "_GfxSetScissorRectangle",               \
+      kSetScissorRectanglePrologue, kSetScissorRectanglePrologue,                              \
+      eu4_gl_live_set_scissor, eu4_gl_shadow_set_scissor,                                      \
+      (void *master, const void *rectangle), (master, rectangle),                              \
+      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 8)))                                           \
+    X(draw_indexed_instanced, DRAW_INDEXED_INSTANCED, 0x15eac9c, 0x15eac9c,                    \
+      "_GfxDrawIndexedInstanced", kPrologue_55_48_89_e5_41_57, kPrologue_55_48_89_e5_41_57,    \
+      eu4_gl_live_draw_indexed_instanced, eu4_gl_shadow_draw_indexed_instanced,                \
       (void **handle, std::int32_t count_arg, std::int32_t instance_count),                    \
-      (handle, count_arg, instance_count),                                                     \
-      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)), "")                                       \
-    X(missing_draw_2d_lines, MISSING_DRAW_2D_LINES, 0x15ead87, 0x15ead87,                      \
-      "_GfxDraw2dLines", kPrologue_55_48_89_e5_41_57, eu4_gl_shadow_missing_draw_2d_lines,                      \
+      (handle, count_arg, instance_count), EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)))      \
+    X(draw_2d_lines, DRAW_2D_LINES, 0x15ead87, 0x15ead87, "_GfxDraw2dLines",                   \
+      kPrologue_55_48_89_e5_41_57, kPrologue_55_48_89_e5_41_57,                                \
+      eu4_gl_live_draw_2d_lines, eu4_gl_shadow_draw_2d_lines,                                  \
       (void **handle, std::int32_t count, const float *vertices, const float *color,           \
        float width), (handle, count, vertices, color, width),                                  \
-      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(3, 16),                                           \
-                         EU4_BOUNDARY_COUNTED(2, 1, 8)), "glEnd")                                               \
-    X(missing_update_vertex_buffer_multiple, MISSING_UPDATE_VERTEX_BUFFER_MULTIPLE, 0x15ebe5f, \
-      0x15ebe5f, "_GfxUpdateVertexBufferMultiple", kPrologue_55_48_89_e5_41_57,                                 \
-      eu4_gl_shadow_missing_update_vertex_buffer_multiple,                                     \
+      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(3, 16), EU4_BOUNDARY_COUNTED(2, 1, 8)))           \
+    X(update_vertex_buffer_multiple, UPDATE_VERTEX_BUFFER_MULTIPLE, 0x15ebe5f, 0x15ebe5f,      \
+      "_GfxUpdateVertexBufferMultiple", kPrologue_55_48_89_e5_41_57,                           \
+      kPrologue_55_48_89_e5_41_57, eu4_gl_live_update_vertex_buffer_multiple,                  \
+      eu4_gl_shadow_update_vertex_buffer_multiple,                                             \
       (void **handle, void *buffer, void *const *data, const std::int32_t *counts,             \
        std::int32_t range_count), (handle, buffer, data, counts, range_count),                 \
-      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 12)), "")                                                                           \
+      EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 12)))
 
+// Entries with an unestablished ABI stop the run.
 #define EU4_GL_SHADOW_UNCERTAIN_SITES(X)                                                       \
-    X(uncertain_update_texture_rectangle, UNCERTAIN_UPDATE_TEXTURE_RECTANGLE, 0x15ec72f,        \
-      0x15ec72f, "_GfxUpdateTextureRectangle", kPrologue_55_48_89_e5_41_57,                                     \
-      eu4_gl_shadow_uncertain_update_texture_rectangle, (void), (),                      \
-      EU4_BOUNDARY_SPANS(), "")                        \
+    X(uncertain_update_texture_rectangle, UNCERTAIN_UPDATE_TEXTURE_RECTANGLE, 0x15ec72f,       \
+      0x15ec72f, "_GfxUpdateTextureRectangle", kPrologue_55_48_89_e5_41_57,                    \
+      eu4_gl_shadow_uncertain_update_texture_rectangle)                                        \
     X(uncertain_write_screenshot, UNCERTAIN_WRITE_SCREENSHOT, 0x15ed1b5, 0x15ed1b5,            \
-      "_GfxWriteScreenshot", kPrologue_55_48_89_e5_41_57, eu4_gl_shadow_uncertain_write_screenshot,            \
-      (void), (), EU4_BOUNDARY_SPANS(), "")                                                     \
-    X(uncertain_write_texture_as_tga, UNCERTAIN_WRITE_TEXTURE_AS_TGA, 0x15ed272, 0x15ed27b,     \
-      "_GfxWriteTextureAsTGA", kPrologue_55_48_89_e5_41_57, eu4_gl_shadow_uncertain_write_texture_as_tga,       \
-      (void), (), EU4_BOUNDARY_SPANS(), "")                                                                          \
-    X(uncertain_get_texture_buffer, UNCERTAIN_GET_TEXTURE_BUFFER, 0x15ed31d, 0x15ed322,         \
-      "_GfxGetTextureBuffer", kPrologue_55_48_89_e5_41_57, eu4_gl_shadow_uncertain_get_texture_buffer,          \
-      (void), (), EU4_BOUNDARY_SPANS(), "")
-
-#define EU4_GL_SHADOW_BOUNDARY_SITES(X)                                                        \
-    EU4_GL_SHADOW_MISSING_SITES(X)                                                             \
-    EU4_GL_SHADOW_UNCERTAIN_SITES(X)
+      "_GfxWriteScreenshot", kPrologue_55_48_89_e5_41_57,                                      \
+      eu4_gl_shadow_uncertain_write_screenshot)                                                \
+    X(uncertain_write_texture_as_tga, UNCERTAIN_WRITE_TEXTURE_AS_TGA, 0x15ed272, 0x15ed27b,    \
+      "_GfxWriteTextureAsTGA", kPrologue_55_48_89_e5_41_57,                                    \
+      eu4_gl_shadow_uncertain_write_texture_as_tga)                                            \
+    X(uncertain_get_texture_buffer, UNCERTAIN_GET_TEXTURE_BUFFER, 0x15ed31d, 0x15ed322,        \
+      "_GfxGetTextureBuffer", kPrologue_55_48_89_e5_41_57,                                     \
+      eu4_gl_shadow_uncertain_get_texture_buffer)
 
 // Observed startup ranges and the parent-owned delegation routes. The native
 // interposer and the trusted Python reader both expand these declarations.
@@ -274,12 +279,10 @@ struct Eu4BoundarySpan {
     X(on_reset_master_context, set_depth_state)                                                \
     X(on_reset_master_context, set_rasterizer_state)
 
-#define EU4_GL_LIVE_SITE_COUNT_ROW(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) +1
-#define EU4_GL_BOUNDARY_SITE_COUNT_ROW(sel, id, entry, hook, sym, pro, wrapper, params, args, spans, witness) +1
+#define EU4_GL_COUNT_ROW(...) +1
 inline constexpr int kEu4GlShadowSiteCount =
-    0 EU4_GL_LIVE_SITES(EU4_GL_LIVE_SITE_COUNT_ROW)
-      EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_BOUNDARY_SITE_COUNT_ROW);
-#undef EU4_GL_BOUNDARY_SITE_COUNT_ROW
-#undef EU4_GL_LIVE_SITE_COUNT_ROW
+    0 EU4_GL_LIVE_SITES(EU4_GL_COUNT_ROW) EU4_GL_OPTIONAL_SITES(EU4_GL_COUNT_ROW)
+      EU4_GL_SHADOW_UNCERTAIN_SITES(EU4_GL_COUNT_ROW);
+#undef EU4_GL_COUNT_ROW
 
 #endif

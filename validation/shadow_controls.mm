@@ -218,7 +218,7 @@ void test_incomplete(const char *reason) {
 }
 
 void *foreign_owner_entry(void *arg) {
-    eu4_gl_shadow_missing_destroy_index_buffer(static_cast<uint8_t *>(arg));
+    eu4_gl_shadow_destroy_index_buffer(static_cast<uint8_t *>(arg));
     return nullptr;
 }
 
@@ -254,16 +254,7 @@ void test_reset_shadow(void) {
                      sizeof g_index_cache / sizeof g_index_cache[0]};
     std::memset(g_index_cache, 0, sizeof g_index_cache);
     g_sites.clear();
-#define EU4_GL_TEST_SITE(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-    {                                                                                       \
-        Site site;                                                                          \
-        site.selector = #sel;                                                               \
-        site.symbol = sym;                                                                  \
-        site.entry_rva = entry;                                                             \
-        site.hook_rva = hook;                                                               \
-        g_sites.push_back(site);                                                            \
-    }
-#define EU4_GL_TEST_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, spans, witness) \
+#define EU4_GL_TEST_SITE(sel, id, entry, hook, sym, ...)                          \
     {                                                                           \
         Site site;                                                              \
         site.selector = #sel;                                                   \
@@ -273,9 +264,11 @@ void test_reset_shadow(void) {
         g_sites.push_back(site);                                                \
     }
     EU4_GL_LIVE_SITES(EU4_GL_TEST_SITE)
-    EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_TEST_BOUNDARY)
-#undef EU4_GL_TEST_BOUNDARY
+    EU4_GL_OPTIONAL_SITES(EU4_GL_TEST_SITE)
+    EU4_GL_SHADOW_UNCERTAIN_SITES(EU4_GL_TEST_SITE)
 #undef EU4_GL_TEST_SITE
+    // Controls must not depend on which optional bodies the candidate exports.
+    g_optional_body = [](const char *) -> void * { return nullptr; };
     g_observer = {};
     install_backend_ops();
     g_observer.started = test_started;
@@ -650,10 +643,10 @@ extern "C" int eu4_gl_shadow_test_drawable_change(void) {
 
 extern "C" int eu4_gl_shadow_test_missing_boundary(void) {
     test_reset_shadow();
-    test_set_original(SITE_MISSING_DESTROY_INDEX_BUFFER,
+    test_set_original(SITE_DESTROY_INDEX_BUFFER,
                       reinterpret_cast<void *>(fake_o_destroy_index_buffer));
     uint8_t header[kIndexExtent] = {};
-    eu4_gl_shadow_missing_destroy_index_buffer(header);
+    eu4_gl_shadow_destroy_index_buffer(header);
     bool ok = g_test_capture.issues == 1 &&
               std::strcmp(g_test_capture.kind, "missing_implementation") == 0 &&
               g_test_capture.unimplemented == 1 && g_test_capture.dispatched == 0 &&
@@ -666,7 +659,7 @@ extern "C" int eu4_gl_shadow_test_missing_boundary(void) {
 
 extern "C" int eu4_gl_shadow_test_foreign_owner(void) {
     test_reset_shadow();
-    test_set_original(SITE_MISSING_DESTROY_INDEX_BUFFER,
+    test_set_original(SITE_DESTROY_INDEX_BUFFER,
                       reinterpret_cast<void *>(fake_o_destroy_index_buffer));
     g_owner_thread_id.store(current_thread_id(), std::memory_order_release);
     g_sequence = 7;
@@ -692,20 +685,61 @@ extern "C" int eu4_gl_shadow_test_missing_2d_line_width(void) {
         context == nullptr)
         return 0;
     CGLSetCurrentContext(static_cast<CGLContextObj>(context));
-    test_set_original(SITE_MISSING_DRAW_2D_LINES,
+    test_set_original(SITE_DRAW_2D_LINES,
                       reinterpret_cast<void *>(fake_o_draw_2d_lines));
     std::vector<uint8_t> master;
     if (!test_initialize_o_master(master)) return 0;
     const float color[4] = {1.0f, 0.5f, 0.25f, 1.0f};
     const float vertices[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
     void *handle = master.data();
-    eu4_gl_shadow_missing_draw_2d_lines(&handle, 4, vertices, color, 1.5f);
+    eu4_gl_shadow_draw_2d_lines(&handle, 4, vertices, color, 1.5f);
     bool ok = g_test_capture.issues == 1 &&
               std::strcmp(g_test_capture.kind, "missing_implementation") == 0 &&
-              std::strcmp(g_test_capture.selector, "missing_draw_2d_lines") == 0 &&
+              std::strcmp(g_test_capture.selector, "draw_2d_lines") == 0 &&
               std::strstr(g_test_capture.detail, "arg_types=ptr,signed,ptr,ptr,float,none") != nullptr &&
               std::strstr(g_test_capture.detail, "0x3fc00000") != nullptr &&
               std::strstr(g_test_capture.detail, "inputs=none") == nullptr;
+    test_reset_shadow();
+    CGLSetCurrentContext(nullptr);
+    eu4_gl_context_close_impl(context, format);
+    test_destroy_o_master(master);
+    return ok ? 1 : 0;
+}
+
+int g_test_line_points = 0;
+
+void fake_g_draw_2d_lines(void **, std::int32_t count, const float *vertices,
+                          const float *, float) {
+    if (CGLGetCurrentContext() == g_shadow_context)
+        g_test_line_points = count + static_cast<int>(vertices[6]);
+}
+
+extern "C" int eu4_gl_shadow_test_optional_body(void) {
+    test_reset_shadow();
+    void *context = nullptr, *format = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) != EU4_OK ||
+        context == nullptr)
+        return 0;
+    CGLSetCurrentContext(static_cast<CGLContextObj>(context));
+    test_set_original(SITE_DRAW_2D_LINES,
+                      reinterpret_cast<void *>(fake_o_draw_2d_lines));
+    std::vector<uint8_t> master;
+    if (!test_initialize_o_master(master)) return 0;
+    g_optional_body = [](const char *name) -> void * {
+        return std::strcmp(name, "eu4_gl_live_draw_2d_lines") == 0
+            ? reinterpret_cast<void *>(fake_g_draw_2d_lines) : nullptr;
+    };
+    const float color[4] = {1.0f, 0.5f, 0.25f, 1.0f};
+    const float vertices[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
+    void *handle = master.data();
+    g_test_line_points = 0;
+    eu4_gl_shadow_draw_2d_lines(&handle, 4, vertices, color, 1.5f);
+    const bool ok = g_test_line_points == 5 && g_test_capture.unimplemented == 0 &&
+                    g_test_capture.issues == 0 && g_test_capture.dispatched == 1;
+    if (!ok)
+        std::fprintf(stderr, "optional body: points %d issue %s %s\n", g_test_line_points,
+                     g_test_capture.kind, g_test_capture.detail);
     test_reset_shadow();
     CGLSetCurrentContext(nullptr);
     eu4_gl_context_close_impl(context, format);

@@ -230,7 +230,7 @@ retained as historical evidence.
 
 The [AGENTS.md](../AGENTS.md) charter rework is commit `d000d485` on
 `docs/agents-charter`; it condenses the charter to 86 lines, moves procedural
-detail into [architecture](architecture.md#charter-operating-detail) and this
+detail into the charter branch and this
 budget, and leaves `AGENTS.migration.md` byte-identical. Documentation is
 outside the source census, so that commit has no harness LOC effect.
 
