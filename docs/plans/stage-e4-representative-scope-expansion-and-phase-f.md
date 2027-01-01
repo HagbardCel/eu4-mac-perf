@@ -12,7 +12,7 @@ a separate infrastructure campaign.
 (scope, permitted configurations, session deadline and aggregate budget), A4/A5
 select and validate individual E.4 capability slices without separate
 per-capability approval, as defined by the
-[authorization envelope](../../AGENTS.md#authorization-envelope). Operator
+[authorization envelope](../../AGENTS.md#7-live-execution). Operator
 approval remains required for trusted-infrastructure changes, budget increases,
 acceptance-policy changes, session extension and promotion; every Phase F
 acceptance claim still follows the existing operator-promotion policy. This

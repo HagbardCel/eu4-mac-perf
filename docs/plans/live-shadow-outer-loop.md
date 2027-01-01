@@ -1,7 +1,7 @@
 # Phase 0 — Live Outer Loop
 
 [Roadmap](live-shadow-replay-loop.md) · [Next phase](boundary-scenario-replay.md)
-· [Approval required before implementation](../../AGENTS.md#8-growth-approval)
+· [Approval required before implementation](../../AGENTS.md#4-budget-and-approval)
 
 **Deliverable.** Start authentic EU4 from initialization with the complete
 current reconstructed OpenGL renderer (G) shadowing the original (O). Let

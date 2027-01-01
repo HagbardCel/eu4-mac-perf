@@ -110,7 +110,7 @@ candidate input, validator references and an import record marked
 
 An authentic launch uses the authorized session configuration and the maintained
 BetterDisplay background isolation; routine launches within that session are
-pre-authorized ([AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy)). [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
+pre-authorized ([AGENTS.md](AGENTS.md#7-live-execution)). [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
 and [demonstrated acquisition scope](docs/status-history.md#continuous-rendering-acquisition).
 
 ## Translate a shader program
@@ -201,7 +201,7 @@ python3.14 dsh/run.py --workspace <linked-worktree> \
 The operator sets the time window. The agent chooses the scientific work.
 Only live-enabled windows authorize routine live EU4 execution. DSH owns the model
 and `/goal` continuation; the plugin exposes the scientific tools and checkpoints
-changed rounds. Policy is in [AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy);
+changed rounds. Policy is in [AGENTS.md](AGENTS.md#7-live-execution);
 operational details, deadline and limits are in [dsh/README.md](dsh/README.md).
 
 ## Acceptance workflow

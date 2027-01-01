@@ -5,7 +5,7 @@ infrastructure gaps. It authorizes no implementation, live session, budget
 increase or validator revision. Permanent operating policy — mission, autonomy,
 standing live-execution authorization, scientific procedure and approval
 boundaries — is owned by
-[AGENTS.md](../../AGENTS.md#12-agent-integration-and-autonomy), not by this
+[AGENTS.md](../../AGENTS.md#7-live-execution), not by this
 document.
 
 This document records the bootstrap sequence and the gaps it revealed; it no
@@ -329,7 +329,7 @@ proof is not repeated.
 
 A4 is the permanent operating model, not a package of function migrations.
 Within an authorized resource window the agent executes the loop in
-[AGENTS.md](../../AGENTS.md#1-objective): advance authentic exclusive-Metal
+[AGENTS.md](../../AGENTS.md#1-mission-and-authority): advance authentic exclusive-Metal
 execution, investigate the earliest blocker, apply the mandatory reconstruction
 and differential procedure to every replaced function, establish correctness and
 continue until the budget is exhausted or a genuine blocker prevents meaningful
@@ -402,7 +402,7 @@ The **340…+710** first slice is historical: A1, A2a and A3a were implemented
 and accepted under recorded operator decisions, so the earlier imperative to
 approve it is superseded. The A2b/A3b and full-envelope figures are prospective
 estimates only and grant no approval. Current authorization for further work is
-governed by [AGENTS.md](../../AGENTS.md#8-growth-approval),
+governed by [AGENTS.md](../../AGENTS.md#4-budget-and-approval),
 [budget.md](../budget.md) and the applicable recorded operator decisions (for
 example, [A2a/A3a authorization](../knowledge/a2a-integration-authorization.md)).
 The historical E.3a exception remains outstanding and is not resolved here.

@@ -1,7 +1,7 @@
 # Phase 1 — Capture and replay the first real discrepancy
 
 [Roadmap](live-shadow-replay-loop.md) · [Outer Loop](live-shadow-outer-loop.md)
-· [Inner Loop](autonomous-inner-loop.md) · [Approval required](../../AGENTS.md#8-growth-approval)
+· [Inner Loop](autonomous-inner-loop.md) · [Approval required](../../AGENTS.md#4-budget-and-approval)
 
 **Deliverable.** Reproduce the first genuine live discrepancy on the unchanged
 failing candidate without starting EU4. Hand the verified scenario to the
