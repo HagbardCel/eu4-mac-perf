@@ -78,6 +78,7 @@ int eu4_gl_shadow_test_optional_body(void);
 int eu4_gl_shadow_test_master_binding_transition(void);
 int eu4_gl_shadow_test_missing_producer_attribution(void);
 int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle);
+int eu4_gl_capture_shadow_test_compaction(const char *directory);
 void eu4_gl_capture_shadow_test_cleanup(void);
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
@@ -3763,6 +3764,16 @@ void control_shadow_timing_controls() {
                   directory.fileSystemRepresentation, settle) == 1,
               c, settle ? "cutoff did not settle the admitted invocation before publishing"
                         : "an unsettled invocation was published before the hard deadline");
+        [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
+    }
+    {
+        NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"eu4-shadow-compaction-%d", getpid()]];
+        [[NSFileManager defaultManager] createDirectoryAtPath:directory
+            withIntermediateDirectories:NO attributes:nil error:nil];
+        check(eu4_gl_capture_shadow_test_compaction(
+                  directory.fileSystemRepresentation) == 1,
+              c, "clean matched frames were not folded into counters");
         [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
     }
     eu4_gl_capture_shadow_test_cleanup();

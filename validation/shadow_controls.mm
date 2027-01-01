@@ -911,11 +911,11 @@ extern "C" int eu4_gl_shadow_test_isolation_failure(void) {
 extern "C" {
 int eu4_gl_capture_shadow_probe_setup(const char *directory);
 void eu4_gl_capture_shadow_probe_cleanup(void);
-int eu4_gl_capture_shadow_probe_enter(uint64_t *invocation);
+int eu4_gl_capture_shadow_probe_enter(int site, uint64_t *invocation);
 void eu4_gl_capture_shadow_probe_deadline(void);
 int eu4_gl_capture_shadow_probe_pending(void);
 int eu4_gl_capture_shadow_probe_open(void);
-void eu4_gl_capture_shadow_probe_settle(uint64_t invocation);
+void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation);
 }
 
 extern "C" int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle) {
@@ -925,13 +925,13 @@ extern "C" int eu4_gl_capture_shadow_test_deadline(const char *directory, int se
         NSString *observation = [[NSString stringWithUTF8String:directory]
             stringByAppendingPathComponent:@"observation.json"];
         uint64_t invocation = 0;
-        const int admitted = eu4_gl_capture_shadow_probe_enter(&invocation);
+        const int admitted = eu4_gl_capture_shadow_probe_enter(0, &invocation);
         if (!admitted || invocation != 1 || !eu4_gl_capture_shadow_probe_open())
             return 0;
         eu4_gl_capture_shadow_probe_deadline();
         const bool pending = eu4_gl_capture_shadow_probe_pending();
         uint64_t refused = 0;
-        const int stopped = eu4_gl_capture_shadow_probe_enter(&refused);
+        const int stopped = eu4_gl_capture_shadow_probe_enter(0, &refused);
         if (!pending || stopped != 0) return 0;
         if (!settle) {
             const bool missing = ![[NSFileManager defaultManager]
@@ -939,7 +939,7 @@ extern "C" int eu4_gl_capture_shadow_test_deadline(const char *directory, int se
             eu4_gl_capture_shadow_probe_cleanup();
             return missing ? 1 : 0;
         }
-        eu4_gl_capture_shadow_probe_settle(invocation);
+        eu4_gl_capture_shadow_probe_settle(0, invocation);
         if (eu4_gl_capture_shadow_probe_open()) return 0;
         NSData *data = [NSData dataWithContentsOfFile:observation];
         NSDictionary *report = data == nil ? nil :
@@ -956,6 +956,36 @@ extern "C" int eu4_gl_capture_shadow_test_deadline(const char *directory, int se
             record != nil && [record[@"outcome"] isEqual:@"dispatched"] &&
             [record[@"comparison"] isEqual:@"matched"];
         return ok ? 1 : 0;
+    }
+}
+
+// Two clean frames fold into presentation records and counters.
+extern "C" int eu4_gl_capture_shadow_test_compaction(const char *directory) {
+    if (directory == nullptr || !eu4_gl_capture_shadow_probe_setup(directory))
+        return 0;
+    @autoreleasepool {
+        uint64_t invocation = 0;
+        const int sites[] = {1, 1, 0, 1, 0};
+        for (const int site : sites) {
+            if (!eu4_gl_capture_shadow_probe_enter(site, &invocation)) return 0;
+            eu4_gl_capture_shadow_probe_settle(site, invocation);
+        }
+        if (!eu4_gl_capture_shadow_probe_enter(0, &invocation)) return 0;
+        eu4_gl_capture_shadow_probe_deadline();
+        eu4_gl_capture_shadow_probe_settle(0, invocation);
+        NSData *data = [NSData dataWithContentsOfFile:
+            [[NSString stringWithUTF8String:directory]
+                stringByAppendingPathComponent:@"observation.json"]];
+        NSDictionary *report = data == nil ? nil :
+            [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        NSDictionary *shadow = report[@"gl_shadow"];
+        NSArray *ids = [shadow[@"invocations"] valueForKey:@"id"];
+        NSDictionary *site = [shadow[@"compacted"][@"sites"] firstObject];
+        return invocation == 6 && [ids isEqual:@[@3, @5, @6]] &&
+               [shadow[@"outcome"] isEqual:@"clean_coverage"] &&
+               [shadow[@"compacted"][@"count"] isEqual:@3] &&
+               [site[@"site"] isEqual:@1] && [site[@"reached"] isEqual:@3] &&
+               [site[@"first_invocation"] isEqual:@1];
     }
 }
 

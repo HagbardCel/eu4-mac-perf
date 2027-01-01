@@ -4819,6 +4819,26 @@ class ShadowCaptureTests(unittest.TestCase):
         result, _ = acquire_boundary(report, pixels)
         self.assertTrue(result["ok"], result)
 
+    def test_shadow_compacted_frames_account_for_every_invocation(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        report = self.clean_report(fixture)
+        report["invocations"][0]["id"] = 3
+        report["invocations"][1]["id"] = 5
+        counters = {"site": self.site_id(compiled, "draw"), "reached": 3,
+                    "nested": 0, "first_invocation": 1, "first_thread": 1,
+                    "first_caller_rva": "0x1234", "first_parent": 0}
+        report["compacted"] = {"count": 3, "sites": [counters]}
+        result, _ = self.acquire(fixture, report=report, pixels=None)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["sites"]["draw"]["dispatched"], 3)
+        self.assertEqual(result["shadow"]["sites"]["draw"]["first_invocation"], 1)
+        counters["reached"] = 2
+        result, _ = self.acquire(fixture, report=report, pixels=None)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("do not account for the missing invocations",
+                      " ".join(all_problems(result)))
+
     def test_shadow_verified_coverage_and_owned_effects(self):
         fixture = self.fixture()
         report = self.clean_report(fixture)

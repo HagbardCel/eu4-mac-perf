@@ -1542,8 +1542,32 @@ def _shadow_present_projection(sequence: list[dict], post: list[dict]) -> dict:
     }
 
 
+def _shadow_compacted(value: object, missing: int,
+                      hook_order: list[str]) -> list[dict] | None:
+    """Validate the per-site counters that replace clean matched frames."""
+    if value is None:
+        return [] if missing == 0 else None
+    if not isinstance(value, dict) or set(value) != {"count", "sites"} or \
+            value["count"] != missing or not isinstance(value["sites"], list):
+        return None
+    keys = {"site", "reached", "nested", "first_invocation", "first_thread",
+            "first_caller_rva", "first_parent"}
+    rows, seen, total = [], set(), 0
+    for row in value["sites"]:
+        if not isinstance(row, dict) or set(row) != keys or \
+                not all(_integer(row[key]) for key in keys - {"first_caller_rva"}) or \
+                _address(row["first_caller_rva"]) is None or \
+                not 0 <= row["site"] < len(hook_order) or row["site"] in seen or \
+                not 0 <= row["nested"] <= row["reached"] or row["first_invocation"] < 1:
+            return None
+        seen.add(row["site"])
+        total += row["reached"]
+        rows.append({**row, "selector": hook_order[row["site"]]})
+    return rows if total == missing else None
+
+
 def _shadow_verified_coverage(sequence: list[dict], post: list[dict],
-                              hooks: dict[str, dict]) -> dict:
+                              hooks: dict[str, dict], compacted: list[dict]) -> dict:
     """Derive the public coverage summary from the verified invocation sequence."""
     sites: dict[str, dict] = {}
     for record in sequence:
@@ -1585,6 +1609,24 @@ def _shadow_verified_coverage(sequence: list[dict], post: list[dict],
         elif outcome == "missing_producer":
             site["preparation_failures"] += 1
             site["missing_producers"] += 1
+    for row in compacted:
+        hook = hooks[row["selector"]]
+        site = sites.setdefault(row["selector"], {
+            "reached": 0, "nested": 0, "delegated": 0, "dispatched": 0,
+            "dispatch_failures": 0, "unimplemented": 0, "preparation_failures": 0,
+            "missing_producers": 0, "first_entry_rva": f"0x{hook['entry']:x}",
+            "first_hook_rva": f"0x{hook['hook']:x}",
+            "first_invocation": row["first_invocation"] + 1,
+        })
+        if row["first_invocation"] < site["first_invocation"]:
+            site.update(first_invocation=row["first_invocation"],
+                        first_thread=row["first_thread"],
+                        first_caller_rva=row["first_caller_rva"],
+                        first_parent=row["first_parent"])
+        site["reached"] += row["reached"]
+        site["nested"] += row["nested"]
+        site["delegated"] += row["nested"]
+        site["dispatched"] += row["reached"] - row["nested"]
     projection = _shadow_present_projection(sequence, post)
     return {
         "sites": sites,
@@ -1840,16 +1882,21 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
     sequence: list[dict] = []
     by_id: dict[int, dict] = {}
     stacks: dict[int, list[int]] = {}
-    for index, raw in enumerate(raw_invocations):
-        record_id = index + 1
+    record_id = 0
+    for raw in raw_invocations:
         if not isinstance(raw, dict):
             integrity.append("the shadow invocation record is malformed")
             return
         required = {"site", "parent", "thread", "caller_rva", "outcome", "disposition"}
-        allowed = required | {"parent_owned", "delegated", "comparison"}
+        allowed = required | {"id", "parent_owned", "delegated", "comparison"}
         if not required <= set(raw) or set(raw) - allowed:
             integrity.append("a shadow invocation record has an unexpected format")
             return
+        next_id = raw.get("id", record_id + 1)
+        if not _integer(next_id) or next_id <= record_id:
+            integrity.append("the shadow invocation identities are not increasing")
+            return
+        record_id = next_id
         site = raw.get("site")
         parent = raw.get("parent")
         thread = raw.get("thread")
@@ -1911,6 +1958,12 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         }
         sequence.append(record)
         by_id[record_id] = record
+    last_id = sequence[-1]["id"]
+    compacted = _shadow_compacted(report.get("compacted"), last_id - len(sequence),
+                                  hook_order)
+    if compacted is None:
+        integrity.append("the compacted shadow frames do not account for the missing invocations")
+        return
     post: list[dict] = []
     raw_post = report.get("post_issue")
     if raw_post is not None:
@@ -1919,10 +1972,10 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             integrity.append("the post-issue shadow coverage is malformed")
             return
         for index, raw in enumerate(raw_post):
-            record_id = len(sequence) + index + 1
+            record_id = last_id + index + 1
             if not isinstance(raw, dict) or not (
                     {"site", "parent", "thread", "caller_rva"} <= set(raw) and
-                    set(raw) <= {"site", "parent", "thread", "caller_rva",
+                    set(raw) <= {"id", "site", "parent", "thread", "caller_rva",
                                  "disposition", "parent_owned", "delegated"}):
                 integrity.append("a post-issue shadow invocation is malformed")
                 return
@@ -1971,7 +2024,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         detail_fields = _shadow_detail(issue.get("detail"))
         invocation = issue.get("invocation")
         if issue.get("entry_rva") != f"0x{expected_entry:x}" or \
-                not _integer(invocation) or not 1 <= invocation <= len(sequence) or \
+                not _integer(invocation) or not 1 <= invocation <= last_id or \
                 not _integer(issue.get("parent")) or issue["parent"] < 0 or \
                 not _integer(issue.get("thread")) or issue["thread"] < 1 or \
                 _address(issue.get("caller_rva")) in (None, 0) or \
@@ -2018,14 +2071,14 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             return
         if selector in hooks:
             issue_id = invocation
-            issue_record = sequence[issue_id - 1]
+            issue_record = by_id.get(issue_id, {"selector": None})
             if issue_record["selector"] != selector or \
                     issue_record["parent"] != issue["parent"] or \
                     issue_record["thread"] != issue["thread"] or \
                     issue_record["caller"] != issue["caller_rva"]:
                 integrity.append("the first shadow issue contradicts its invocation record")
                 return
-            if issue_id != len(sequence):
+            if issue_id != last_id:
                 integrity.append("the first shadow issue does not end the invocation prefix")
                 return
             kind = issue["kind"]
@@ -2285,9 +2338,9 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             if issue_id is None:
                 integrity.append("the retained shadow frame has no first issue invocation")
                 return
-            if frame_invocation <= len(sequence):
-                anchor = sequence[frame_invocation - 1]
-                if anchor["selector"] != "present":
+            if frame_invocation <= last_id:
+                anchor = by_id.get(frame_invocation, {})
+                if anchor.get("selector") != "present":
                     integrity.append("the retained shadow frame does not name a present invocation")
                     return
                 if frame_invocation == issue_id:
@@ -2303,7 +2356,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                     integrity.append("the retained shadow frame is not the issue invocation")
                     return
             else:
-                frame_index = frame_invocation - len(sequence) - 1
+                frame_index = frame_invocation - last_id - 1
                 if frame_index < 0 or frame_index >= len(post):
                     integrity.append("the retained shadow frame precedes the first issue")
                     return
@@ -2377,7 +2430,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         return
     if integrity:
         return None
-    return _shadow_verified_coverage(sequence, post, hooks)
+    return _shadow_verified_coverage(sequence, post, hooks, compacted)
 
 
 def _verify_continuity_pair(before_continuity: dict, after: dict,
