@@ -24,12 +24,9 @@ and [evidence rules](evidence.md); the plan is
 - The loop stops at the first discrepancy. A run that finds one now records
   `scenario.bin`, and `tools.replay --scenario` replays it offline
   ([live-seams](knowledge/renderer/live-seams.md#scenario-record-and-replay)).
-  An authentic recording of 2027-01-02 (acquisition `dsh-gl-8lyfrff1`, 47,855
+  An authentic recording of 2027-01-02 (acquisition `dsh-gl-qut9e8ko`, 47,855
   calls) reproduces the missing `_GfxDraw2dLines` offline after 72 matching
-  presentations. The PR #398 review fixes then changed the presentation record,
-  so current code no longer replays that recording, and the one re-recording run
-  (`dsh-gl-a0k8dxw2`) ended before the issue. No recording for the current code
-  exists yet. The inner loop is not built.
+  presentations. The inner loop is not built.
 
 ## Migration orientation
 

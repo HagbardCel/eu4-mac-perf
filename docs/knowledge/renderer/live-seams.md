@@ -74,11 +74,10 @@ when it ends in an issue. The record format is declared in
   and the observer writes bytes per record kind to `game.stderr`. Recording
   stops at the first issue. A scenario that fails to close leaves the run
   incomplete.
-  The pinned in-game situation needs 1.48 GB (820 MB
-  input ranges, 610 MB texture readbacks), so it requires `max_bytes` 2 GiB and
-  `duration_ms` above 90,000: recording roughly doubles the time to the issue,
-  and of two 90 s runs one reached it at 85 s while the other ended 1,880 calls
-  short.
+  The pinned in-game situation needs 1.5–1.6 GB (mostly
+  input ranges and texture readbacks), so it requires `max_bytes` 2 GiB and
+  `duration_ms` 105,000: recording roughly doubles the time to the issue, which
+  has taken 85–89 s, and one 90 s run ended 1,880 calls short.
 - **Completeness.** Verification and replay require the recorded calls to end at
   the first issue and to equal, per site, the observation's top-level calls
   (folded counters plus kept rows). The presentation record holds the original's
