@@ -4657,9 +4657,11 @@ class ShadowCaptureTests(unittest.TestCase):
             '#define EU4_GL_SHADOW_MISSING_SITES(X) \\\n'
             '    X(boundary, BOUNDARY, 0x2, 0x2, "boundary", p, wrapper, '
             '(const void *const *uint_buffers, double float_gain, std::int64_t int_count, '
-            'GLint size_point, GLuint uint_size, _Bool ok), ())\n'
+            'GLint size_point, GLuint uint_size, _Bool ok), (), '
+            'EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)), "")\n'
             '#define EU4_GL_SHADOW_UNCERTAIN_SITES(X) \\\n'
-            '    X(uncertain, UNCERTAIN, 0x3, 0x3, "uncertain", p, wrapper, (void), ())\n'
+            '    X(uncertain, UNCERTAIN, 0x3, 0x3, "uncertain", p, wrapper, (void), (), '
+            'EU4_BOUNDARY_SPANS(), "")\n'
         )
         with mock.patch.object(Path, "read_text", return_value=header):
             artifacts.gl_live_registration_inventory.cache_clear()
@@ -4673,14 +4675,17 @@ class ShadowCaptureTests(unittest.TestCase):
         self.assertEqual(
             inventory["boundaries"]["boundary"]["arguments"],
             ["ptr", "float", "signed", "signed", "unsigned", "unsigned"])
-        unsupported = header.replace("GLuint uint_size", "NSUInteger uint_size")
-        with mock.patch.object(Path, "read_text", return_value=unsupported):
-            artifacts.gl_live_registration_inventory.cache_clear()
-            try:
-                with self.assertRaisesRegex(artifacts.InspectionError, "unsupported"):
-                    artifacts.gl_live_registration_inventory()
-            finally:
+        for invalid, message in (
+                (header.replace("GLuint uint_size", "NSUInteger uint_size"), "unsupported"),
+                (header.replace("EU4_BOUNDARY_HEADER(0, 8)",
+                                "EU4_BOUNDARY_HEADER(x, 8)"), "span")):
+            with mock.patch.object(Path, "read_text", return_value=invalid):
                 artifacts.gl_live_registration_inventory.cache_clear()
+                try:
+                    with self.assertRaisesRegex(artifacts.InspectionError, message):
+                        artifacts.gl_live_registration_inventory()
+                finally:
+                    artifacts.gl_live_registration_inventory.cache_clear()
 
     def test_shadow_verifier_preserves_typed_missing_boundary_inputs(self):
         fixture = self.fixture()

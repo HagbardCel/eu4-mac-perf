@@ -1802,7 +1802,7 @@ static const char eu4_gl_live_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME)
 
 #define EU4_GL_SHADOW_SITE_NAME(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
     #sel " " #sfn " " #entry " " #hook " " sym "\n"
-#define EU4_GL_SHADOW_BOUNDARY_NAME(sel, id, entry, hook, sym, pro, sfn, params, args, evidence) \
+#define EU4_GL_SHADOW_BOUNDARY_NAME(sel, id, entry, hook, sym, pro, sfn, params, args, spans, witness) \
     #sel " " #sfn " " #entry " " #hook " " sym "\n"
 __attribute__((used, section("__TEXT,__eu4_gl_shadow")))
 static const char eu4_gl_shadow_site_index[] =
@@ -1811,57 +1811,72 @@ static const char eu4_gl_shadow_site_index[] =
 #undef EU4_GL_SHADOW_BOUNDARY_NAME
 #undef EU4_GL_SHADOW_SITE_NAME
 
+#define EU4_GL_DECLARE_SITE(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
+    extern "C" ret fn params; \
+    extern "C" ret sfn params;
+EU4_GL_LIVE_SITES(EU4_GL_DECLARE_SITE)
+#undef EU4_GL_DECLARE_SITE
+#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, spans, witness) \
+    extern "C" void sfn params;
+EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_DECLARE_BOUNDARY)
+#undef EU4_GL_DECLARE_BOUNDARY
+
+struct GlLiveRegistration {
+    const char *selector;
+    uint32_t entry_rva;
+    uint32_t hook_rva;
+    const char *symbol;
+    uint8_t length;
+    uint8_t shadow_length;
+    const uint8_t *prefix;
+    const uint8_t *shadow_prefix;
+    void (*wrapper)(void);
+    void (*shadow_wrapper)(void);
+    const char *shadow_symbol;
+};
+#define EU4_GL_REGISTRATION_ROW(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
+    {#sel, entry, hook, sym, static_cast<uint8_t>(sizeof pro), \
+     static_cast<uint8_t>(sizeof spro), pro, spro, \
+     reinterpret_cast<void (*)(void)>(fn), reinterpret_cast<void (*)(void)>(sfn), #sfn},
+#define EU4_GL_BOUNDARY_REGISTRATION_ROW(sel, id, entry, hook, sym, pre, sfn, params, args, spans, witness) \
+    {#sel, entry, hook, sym, 0, static_cast<uint8_t>(sizeof pre), nullptr, pre, \
+     nullptr, reinterpret_cast<void (*)(void)>(sfn), #sfn},
+static const GlLiveRegistration kRegistrations[] = {
+    EU4_GL_LIVE_SITES(EU4_GL_REGISTRATION_ROW)
+    EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_BOUNDARY_REGISTRATION_ROW)
+};
+#undef EU4_GL_BOUNDARY_REGISTRATION_ROW
+#undef EU4_GL_REGISTRATION_ROW
+constexpr size_t kRegistrationCount = sizeof kRegistrations / sizeof kRegistrations[0];
+static_assert(kRegistrationCount == static_cast<size_t>(kEu4GlShadowSiteCount),
+              "registration inventory disagrees with the authoritative rows");
+
 extern "C" __attribute__((visibility("default")))
 int eu4_gl_live_shadow_site_count(void) {
-    return kEu4GlShadowSiteCount;
+    return static_cast<int>(kRegistrationCount);
 }
 
 extern "C" __attribute__((visibility("default")))
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
                                 uint32_t *entry_rva, uint32_t *hook_rva) {
-    int i = 0;
-    const int found = [&]() {
-#define EU4_GL_DESCRIBE(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-        if (i++ == index) { \
-            if (selector) *selector = #sel; \
-            if (prefix) *prefix = spro; \
-            if (length) *length = sizeof spro; \
-            if (entry_rva) *entry_rva = entry; \
-            if (hook_rva) *hook_rva = hook; \
-            return 1; \
-        }
-        EU4_GL_LIVE_SITES(EU4_GL_DESCRIBE)
-#undef EU4_GL_DESCRIBE
-#define EU4_GL_DESCRIBE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
-        if (i++ == index) { \
-            if (selector) *selector = #sel; \
-            if (prefix) *prefix = pre; \
-            if (length) *length = sizeof pre; \
-            if (entry_rva) *entry_rva = entry; \
-            if (hook_rva) *hook_rva = hook; \
-            return 1; \
-        }
-        EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_DESCRIBE_BOUNDARY)
-#undef EU4_GL_DESCRIBE_BOUNDARY
-        return 0;
-    }();
-    return found;
+    if (index < 0 || static_cast<size_t>(index) >= kRegistrationCount) return 0;
+    const GlLiveRegistration &registration = kRegistrations[index];
+    if (selector) *selector = registration.selector;
+    if (prefix) *prefix = registration.shadow_prefix;
+    if (length) *length = registration.shadow_length;
+    if (entry_rva) *entry_rva = registration.entry_rva;
+    if (hook_rva) *hook_rva = registration.hook_rva;
+    return 1;
 }
 
 extern "C" __attribute__((visibility("default")))
 bool eu4_gl_live_shadow_prefixes_supported(void) {
     bool ok = true;
-    int count = 0;
-#define EU4_GL_CHECK_SHADOW_PREFIX(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-    do { ++count; ok = ok && eu4_patch_shadow_prefix_supported(spro, sizeof spro); } while (0);
-    EU4_GL_LIVE_SITES(EU4_GL_CHECK_SHADOW_PREFIX)
-#define EU4_GL_CHECK_BOUNDARY_PREFIX(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
-    do { ++count; ok = ok && eu4_patch_shadow_prefix_supported(pre, sizeof pre); } while (0);
-    EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_CHECK_BOUNDARY_PREFIX)
-#undef EU4_GL_CHECK_BOUNDARY_PREFIX
-#undef EU4_GL_CHECK_SHADOW_PREFIX
-    return ok && count == kEu4GlShadowSiteCount;
+    for (const auto &registration : kRegistrations)
+        ok = ok && eu4_patch_shadow_prefix_supported(registration.shadow_prefix,
+                                                     registration.shadow_length);
+    return ok;
 }
 
 // Bounded newline-delimited committed slot identities, read by trusted observers.
@@ -1870,16 +1885,6 @@ __attribute__((visibility("default"))) char eu4_gl_live_installed[8192];
 __attribute__((visibility("default"))) char eu4_gl_live_shadow_installed[8192];
 }
 
-
-#define EU4_GL_DECLARE_SITE(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-    extern "C" ret fn params; \
-    extern "C" ret sfn params;
-EU4_GL_LIVE_SITES(EU4_GL_DECLARE_SITE)
-#undef EU4_GL_DECLARE_SITE
-#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
-    extern "C" void sfn params;
-EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_DECLARE_BOUNDARY)
-#undef EU4_GL_DECLARE_BOUNDARY
 extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
                                                const Eu4LiveSite *sites,
                                                int count, uint8_t *image_base);
@@ -1912,42 +1917,17 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {
         refuse("the admitted executable has no patchable __text extent");
     }
-    struct GlLiveRegistration {
-        const char *selector;
-        uint32_t entry_rva;
-        uint32_t hook_rva;
-        const char *symbol;
-        uint8_t length;
-        uint8_t shadow_length;
-        const uint8_t *prefix;
-        const uint8_t *shadow_prefix;
-        void (*wrapper)(void);
-        void (*shadow_wrapper)(void);
-        const char *shadow_symbol;
-    };
-#define EU4_GL_SITE_ROW(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-    {#sel, entry, hook, sym, static_cast<uint8_t>(sizeof pro), \
-     static_cast<uint8_t>(sizeof spro), pro, spro, \
-     reinterpret_cast<void (*)(void)>(fn), reinterpret_cast<void (*)(void)>(sfn), #sfn},
-#define EU4_GL_BOUNDARY_ROW(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
-    {#sel, entry, hook, sym, 0, static_cast<uint8_t>(sizeof pre), nullptr, pre, \
-     nullptr, reinterpret_cast<void (*)(void)>(sfn), #sfn},
-    static const GlLiveRegistration registrations[] = {
-        EU4_GL_LIVE_SITES(EU4_GL_SITE_ROW)
-        EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_BOUNDARY_ROW)
-    };
-#undef EU4_GL_BOUNDARY_ROW
-#undef EU4_GL_SITE_ROW
     const char *selection = std::getenv("EU4_GL_LIVE_SITE");
     if (selection == nullptr) selection = "depth_state";
     const bool shadow = std::getenv("EU4_GL_SHADOW") != nullptr;
     const bool all = std::strcmp(selection, "all") == 0;
     if (shadow && !all) refuse("shadow mode requires the complete gl-live site selection");
-    constexpr size_t capacity = sizeof registrations / sizeof registrations[0];
+    constexpr size_t capacity = kRegistrationCount;
     static_assert(capacity <= EU4_PATCH_SLOT_CAP);
     Eu4LiveSite sites[capacity];
+    const GlLiveRegistration *selected[capacity] = {};
     int count = 0;
-    for (const auto &registration : registrations) {
+    for (const auto &registration : kRegistrations) {
         if (!shadow && registration.wrapper == nullptr) continue;
         if (!shadow && !all && std::strcmp(selection, registration.selector) != 0) continue;
         if (registration.entry_rva == 0 || registration.hook_rva == 0)
@@ -1959,16 +1939,17 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
             if (registration.shadow_prefix == nullptr ||
                 registration.shadow_length == 0)
                 refuse("shadow registration has no complete hook prefix");
-            sites[count++] = {registration.hook_rva, registration.symbol,
-                              registration.shadow_length, registration.shadow_prefix, 0,
-                              "shadow", "reconstruction", registration.shadow_wrapper,
-                              registration.entry_rva, 0, registration.selector};
+            sites[count] = {registration.hook_rva, registration.symbol,
+                            registration.shadow_length, registration.shadow_prefix, 0,
+                            "shadow", "reconstruction", registration.shadow_wrapper,
+                            registration.entry_rva, 0, registration.selector};
         } else {
-            sites[count++] = {registration.entry_rva, registration.symbol,
-                              registration.length, registration.prefix, 0,
-                              "replacement", "replacement", registration.wrapper,
-                              registration.entry_rva, 0, registration.selector};
+            sites[count] = {registration.entry_rva, registration.symbol,
+                            registration.length, registration.prefix, 0,
+                            "replacement", "replacement", registration.wrapper,
+                            registration.entry_rva, 0, registration.selector};
         }
+        selected[count++] = &registration;
     }
     if (!count) refuse("unknown EU4_GL_LIVE_SITE selection");
     static Eu4PatchTx tx;
@@ -2006,13 +1987,7 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         bool hook_committed = true;
         for (int i = 0; hook_committed && i < count; ++i) {
             const auto &site = sites[i];
-            const char *shadow_symbol = nullptr;
-            for (const auto &registration : registrations)
-                if (registration.entry_rva == site.entry_rva &&
-                    std::strcmp(registration.selector, site.selector) == 0) {
-                    shadow_symbol = registration.shadow_symbol;
-                    break;
-                }
+            const char *shadow_symbol = selected[i]->shadow_symbol;
             int n = std::snprintf(hook_record + hook_used, sizeof hook_record - hook_used,
                                   "%s %s %08x %08x %s\n", site.selector,
                                   shadow_symbol != nullptr ? shadow_symbol : "",

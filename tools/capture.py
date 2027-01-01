@@ -1272,25 +1272,22 @@ SHADOW_ISSUE_KINDS = SHADOW_DISCREPANCY_KINDS | {
     "missing_harness_input", "unsupported_observation",
     "unsupported_dependency", "isolation_failure", "restoration_failure",
 }
+SHADOW_EFFECT_KEYS = {
+    "clear": (("target",), ("mask", "color", "depth", "stencil", "state")),
+    "transfer": (("source", "destination"),
+                 ("src_rect", "dst_rect", "mask", "filter", "scissor",
+                  "framebuffer_srgb", "destination_level")),
+}
 SHADOW_OUTCOMES = {
     "dispatched", "dispatch_failed", "nested", "unimplemented",
     "preparation_failed", "missing_producer", "pending",
 }
-SHADOW_STARTUP_PATHS = (
-    (0x12E15C0, 0x12E18E0, "sdl_renderer_create"),
-    (0x12EB420, 0x12EC4D0, "sdl_gl_texture_create"),
-    (0x12EC4D0, 0x12ECA30, "sdl_gl_texture_update"),
-    (0x12ED010, 0x12EF7F0, "sdl_gl_splash"),
-    (0x15ED388, 0x15ED9FC, "graphics_settings_probe"),
-)
-SHADOW_APPKIT_STARTUP = "appkit_independent_context"
+SHADOW_OWNERSHIP = artifacts.gl_shadow_ownership_rules()
+SHADOW_STARTUP_PATHS = SHADOW_OWNERSHIP["startup_paths"]
+SHADOW_APPKIT_STARTUP = SHADOW_OWNERSHIP["appkit_startup"]
 SHADOW_STARTUP_NAMES = frozenset(
     [name for _first, _last, name in SHADOW_STARTUP_PATHS] + [SHADOW_APPKIT_STARTUP])
-SHADOW_DELEGATED_CHILDREN = {
-    "begin_scene": frozenset({"set_blend_state"}),
-    "on_reset_master_context": frozenset({
-        "set_blend_state", "set_depth_state", "set_rasterizer_state"}),
-}
+SHADOW_DELEGATED_CHILDREN = SHADOW_OWNERSHIP["delegated_children"]
 
 
 def _shadow_detail(detail: object) -> dict[str, str] | None:
@@ -1350,124 +1347,124 @@ def _shadow_input_entries(fields: dict[str, str]) -> list[tuple[int, str]]:
     return entries
 
 
-def _shadow_boundary_evidence(evidence: object, values: list[int]
-                              ) -> tuple[list[int], list[str]] | None:
-    """Return the expected input extents and API-effect witnesses for one boundary."""
-    if not isinstance(evidence, str) or not evidence:
-        return None
+def _shadow_boundary_sizes(boundary: dict, values: list[int]) -> list[int] | None:
+    """Return the expected retained input extents for one typed missing boundary."""
     sizes: list[int] = []
-    witnesses: list[str] = []
-    for token in evidence.split(";"):
-        parts = token.split(":")
-        if parts[0] == "header" and len(parts) == 3:
-            argument, size = int(parts[1], 0), int(parts[2], 0)
-            if argument < 0 or argument >= 6 or size <= 0 or values[argument] == 0:
-                return None
-            sizes.append(size)
-        elif parts[0] == "counted" and len(parts) == 4:
-            argument, count_argument, stride = (int(parts[1], 0), int(parts[2], 0),
-                                                int(parts[3], 0))
-            if (argument < 0 or argument >= 6 or count_argument < 0 or
-                    count_argument >= 6 or stride <= 0):
-                return None
-            count = _shadow_int32(values[count_argument])
-            if count > 0:
-                if values[argument] == 0 or count * stride > SHADOW_BOUNDARY_INPUT_LIMIT:
+    spans = boundary.get("spans")
+    if not isinstance(spans, list):
+        return None
+    for span in spans:
+        try:
+            if span["kind"] == "header":
+                if not _integer(span["arg"]) or not 0 <= span["arg"] < 6:
                     return None
-                sizes.append(count * stride)
-        elif parts[0] == "witness" and len(parts) == 2 and parts[1]:
-            witnesses.append(parts[1])
-        else:
+                size = span["size"]
+                if not _integer(size) or size <= 0 or values[span["arg"]] == 0:
+                    return None
+                sizes.append(size)
+            elif span["kind"] == "counted":
+                arg, count_arg, stride = span["arg"], span["count_arg"], span["stride"]
+                if not _integer(arg) or not 0 <= arg < 6 or \
+                        not _integer(count_arg) or not 0 <= count_arg < 6 or \
+                        not _integer(stride) or stride <= 0:
+                    return None
+                count = _shadow_int32(values[count_arg])
+                if count > 0:
+                    if values[arg] == 0 or count * stride > SHADOW_BOUNDARY_INPUT_LIMIT:
+                        return None
+                    sizes.append(count * stride)
+            else:
+                return None
+        except (IndexError, KeyError, TypeError):
             return None
-    return sizes, witnesses
+    return sizes
 
-
-def _shadow_contract_fields(contract: str) -> frozenset[str] | None:
-    if contract == "create_render_target_texture":
-        from validation.function_compare import CREATE_RENDER_TARGET_TEXTURE_COMPARE
-        return frozenset(CREATE_RENDER_TARGET_TEXTURE_COMPARE)
-    if contract == "update_vertex_buffer":
-        from validation.function_compare import UPDATE_VERTEX_BUFFER_COMPARE
-        return frozenset(UPDATE_VERTEX_BUFFER_COMPARE)
-    return None
+SHADOW_CONTRACT_RULES = {
+    "create_render_target_texture": {
+        "required_on_discrepancy": True,
+        "missing_message": "the render-target issue lacks its contract identity",
+        "wrong_selector_message": "a render-target contract is attached to a different selector"},
+    "update_vertex_buffer": {
+        "required_on_discrepancy": False,
+        "missing_message": "the upload issue lacks its contract identity",
+        "wrong_selector_message": "an upload contract is attached to a different selector"},
+}
 
 
 def _verify_shadow_contract_evidence(selector: str, issue: dict,
                                      fields: dict[str, str],
                                      integrity: list[str]) -> bool:
     contract = fields.get("contract")
+    rule = SHADOW_CONTRACT_RULES.get(selector)
     if contract is None:
-        if selector == "create_render_target_texture" and \
+        if rule is not None and rule["required_on_discrepancy"] and \
                 issue.get("kind") in SHADOW_DISCREPANCY_KINDS:
-            integrity.append("the render-target issue lacks its contract identity")
+            integrity.append(rule["missing_message"])
             return False
         return True
+    rule = SHADOW_CONTRACT_RULES.get(contract)
+    if rule is None:
+        integrity.append(f"the shadow issue names an unknown contract {contract!r}")
+        return False
+    if selector != contract:
+        integrity.append(rule["wrong_selector_message"])
+        return False
+    from validation.function_compare import (
+        CREATE_RENDER_TARGET_TEXTURE_COMPARE, CREATE_RENDER_TARGET_TEXTURE_INPUT_SIZE,
+        LIVE_SHADOW_MASTER_SIZE, UPDATE_VERTEX_BUFFER_COMPARE,
+        UPDATE_VERTEX_BUFFER_HEADER_SIZE)
     if contract == "create_render_target_texture":
-        if selector != "create_render_target_texture":
-            integrity.append("a render-target contract is attached to a different selector")
-            return False
         values = [int(item, 16) for item in fields["args"].split(",")]
-        expected_sizes = [20] + ([408] if (values[5] & 0xFFFFFFFF) >= 2 else [])
+        expected_sizes = [CREATE_RENDER_TARGET_TEXTURE_INPUT_SIZE]
+        if (values[5] & 0xFFFFFFFF) >= 2:
+            expected_sizes.append(LIVE_SHADOW_MASTER_SIZE)
         if _shadow_input_extents(fields) != expected_sizes:
-            integrity.append(
-                "the render-target issue lacks its named input snapshot")
+            integrity.append("the render-target issue lacks its named input snapshot")
             return False
         inputs = b"".join((values[index] & 0xFFFFFFFF).to_bytes(4, "little")
                           for index in range(1, 6))
         entries = _shadow_input_entries(fields)
-        if not entries or entries[0] != (20, sha256_bytes(inputs)):
-            integrity.append(
-                "the render-target input snapshot disagrees with its arguments")
+        if not entries or entries[0] != (CREATE_RENDER_TARGET_TEXTURE_INPUT_SIZE,
+                                          sha256_bytes(inputs)):
+            integrity.append("the render-target input snapshot disagrees with its arguments")
             return False
         expected = fields.get("expected", "")
         actual = fields.get("actual", "")
         if expected == actual:
-            integrity.append(
-                "the render-target issue states identical placeholder effects")
+            integrity.append("the render-target issue states identical placeholder effects")
             return False
         if not expected.startswith("return: "):
             match = re.search(r"field=([a-z_]+)", expected)
-            known = _shadow_contract_fields(contract)
-            if match is None or known is None or match.group(1) not in known:
-                integrity.append(
-                    "the render-target issue does not use its contract projection")
+            if match is None or match.group(1) not in frozenset(
+                    CREATE_RENDER_TARGET_TEXTURE_COMPARE):
+                integrity.append("the render-target issue does not use its contract projection")
                 return False
             original = re.search(r"original=([^;]+)", expected)
             candidate = re.fullmatch(r"candidate=(.*)", actual)
             if original is None or candidate is None or \
                     original.group(1) == candidate.group(1):
-                integrity.append(
-                    "the render-target issue states identical placeholder effects")
+                integrity.append("the render-target issue states identical placeholder effects")
                 return False
         return True
-    if contract == "update_vertex_buffer":
-        if selector != "update_vertex_buffer":
-            integrity.append("an upload contract is attached to a different selector")
-            return False
-        known = _shadow_contract_fields(contract)
-        if known is None or not {"byte_count", "effective_count", "stride"} <= known:
-            integrity.append("the upload issue names no known contract projection")
-            return False
-        try:
-            byte_count = int(fields["byte_count"])
-            effective_count = int(fields["effective_count"])
-            stride = int(fields["stride"])
-        except (KeyError, ValueError):
-            integrity.append("the upload issue lacks its contract projection")
-            return False
-        sizes = _shadow_input_extents(fields)
-        if byte_count <= 0 or effective_count <= 0 or stride <= 0 or \
-                byte_count != effective_count * stride or \
-                len(sizes) < 3 or sizes[0] != byte_count or \
-                sizes[-2] != 12 or sizes[-1] != 408:
-            integrity.append("the upload issue lacks its named input snapshot")
-            return False
-        return True
-    if _shadow_contract_fields(contract) is None:
-        integrity.append(f"the shadow issue names an unknown contract {contract!r}")
+    known = frozenset(UPDATE_VERTEX_BUFFER_COMPARE)
+    if not {"byte_count", "effective_count", "stride"} <= known:
+        integrity.append("the upload issue names no known contract projection")
+        return False
+    try:
+        byte_count = int(fields["byte_count"])
+        effective_count = int(fields["effective_count"])
+        stride = int(fields["stride"])
+    except (KeyError, ValueError):
+        integrity.append("the upload issue lacks its contract projection")
+        return False
+    sizes = _shadow_input_extents(fields)
+    if byte_count <= 0 or effective_count <= 0 or stride <= 0 or \
+            byte_count != effective_count * stride or len(sizes) < 3 or \
+            sizes[0] != byte_count or sizes[-2] != UPDATE_VERTEX_BUFFER_HEADER_SIZE or \
+            sizes[-1] != LIVE_SHADOW_MASTER_SIZE:
+        integrity.append("the upload issue lacks its named input snapshot")
         return False
     return True
-
 
 def _verify_shadow_missing_boundary(selector: str, fields: dict[str, str],
                                     boundary: dict, integrity: list[str]
@@ -1501,12 +1498,17 @@ def _verify_shadow_missing_boundary(selector: str, fields: dict[str, str],
                 f"the callable boundary {selector} argument widths or unused slots "
                 "disagree with its ABI")
             return None
-    expected = _shadow_boundary_evidence(boundary.get("evidence"), values)
-    if expected is None:
+    witnesses = boundary.get("witnesses")
+    if not isinstance(witnesses, list) or \
+            any(not isinstance(witness, str) or not witness for witness in witnesses):
         integrity.append(
-            f"the authoritative callable boundary {selector} has no valid evidence descriptor")
+            f"the authoritative callable boundary {selector} has no valid witness list")
         return None
-    expected_sizes, witnesses = expected
+    expected_sizes = _shadow_boundary_sizes(boundary, values)
+    if expected_sizes is None:
+        integrity.append(
+            f"the authoritative callable boundary {selector} has no valid span descriptor")
+        return None
     actual_sizes = _shadow_input_extents(fields)
     if not expected_sizes or actual_sizes != expected_sizes:
         integrity.append(
@@ -1532,6 +1534,18 @@ def _shadow_active_parent(record_id: int, parent: int, thread: int,
         return "a nested shadow invocation parent is not the active call"
     stack.append(record_id)
     return None
+
+
+def _shadow_present_projection(sequence: list[dict], post: list[dict]) -> dict:
+    present = [record for record in sequence if record["selector"] == "present"]
+    return {
+        "present": present,
+        "post": [record for record in post if record["selector"] == "present"],
+        "compared": [record for record in present if record["comparison"] is not None],
+        "matched": [record for record in present if record["comparison"] == "matched"],
+        "mismatched": [record for record in present if record["comparison"] == "mismatched"],
+        "missing": [record for record in present if record["comparison"] == "missing"],
+    }
 
 
 def _shadow_verified_coverage(sequence: list[dict], post: list[dict],
@@ -1577,18 +1591,17 @@ def _shadow_verified_coverage(sequence: list[dict], post: list[dict],
         elif outcome == "missing_producer":
             site["preparation_failures"] += 1
             site["missing_producers"] += 1
-    present = [record for record in sequence if record["selector"] == "present"]
-    present_post = [record for record in post if record["selector"] == "present"]
-    compared = [record for record in present if record["comparison"] is not None]
+    projection = _shadow_present_projection(sequence, post)
     return {
         "sites": sites,
         "presentations": {
-            "observed": len(present) + len(present_post),
-            "compared": len(compared),
-            "matched": sum(record["comparison"] == "matched" for record in compared),
-            "mismatched": sum(record["comparison"] == "mismatched" for record in compared),
-            "missing": sum(record["comparison"] == "missing" for record in compared),
-            "observed_invocations": [record["id"] for record in present + present_post],
+            "observed": len(projection["present"]) + len(projection["post"]),
+            "compared": len(projection["compared"]),
+            "matched": len(projection["matched"]),
+            "mismatched": len(projection["mismatched"]),
+            "missing": len(projection["missing"]),
+            "observed_invocations": [record["id"] for record in
+                                     projection["present"] + projection["post"]],
         },
     }
 
@@ -1651,6 +1664,43 @@ def _shadow_event_ownership_problem(event: dict, engine_context: int | None,
             category = "integrity" if outcome in ("clean_coverage", "discrepancy") else "scientific"
             return (category, "an unowned pre-issue O effect was retained")
     return None
+
+
+def _shadow_append_problem(problem: tuple[str, str] | None, integrity: list[str],
+                           scientific: list[str]) -> bool:
+    if problem is None:
+        return False
+    category, message = problem
+    (integrity if category == "integrity" else scientific).append(message)
+    return category == "integrity"
+
+
+def _verify_shadow_events(observation: dict, key: str, label: str, order_field: str,
+                          engine_context: int | None, issue: dict | None, outcome: str,
+                          prefix_ids: set[int], post_ids: set[int], integrity: list[str],
+                          scientific: list[str], before_submission: bool = False
+                          ) -> list[dict] | None:
+    events = observation.get(key, [])
+    if not isinstance(events, list):
+        integrity.append(f"the shadow {label} evidence is malformed")
+        return None
+    for index, event in enumerate(events):
+        if not isinstance(event, dict):
+            integrity.append(f"a shadow {label} record is malformed")
+            return None
+        if event.get(order_field) != index or (
+                before_submission and
+                (not _integer(event.get("before_submission")) or
+                 event["before_submission"] < 0)):
+            integrity.append(
+                f"a shadow {label.replace('-', ' ')} has no consecutive order")
+            return None
+        if _shadow_append_problem(
+                _shadow_event_ownership_problem(
+                    event, engine_context, issue, outcome, prefix_ids, post_ids),
+                integrity, scientific):
+            return None
+    return events
 
 
 def _verify_shadow_observation(request: dict, observation: dict, integrity: list[str],
@@ -2050,47 +2100,19 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         if post:
             integrity.append("post-issue coverage is present without a first issue")
             return
-    engine_thread = observation.get("thread")
     if engine_context is not None:
         prefix_ids = {record["id"] for record in sequence}
         post_ids = {record["id"] for record in post}
-        submissions = observation.get("submissions", [])
-        if not isinstance(submissions, list):
-            integrity.append("the shadow submission evidence is malformed")
+        submissions = _verify_shadow_events(
+            observation, "submissions", "submission", "sequence", engine_context,
+            issue, outcome, prefix_ids, post_ids, integrity, scientific)
+        if submissions is None:
             return
-        for index, event in enumerate(submissions):
-            if not isinstance(event, dict):
-                integrity.append("a shadow submission record is malformed")
-                return
-            if event.get("sequence") != index:
-                integrity.append("a shadow submission has no consecutive order")
-                return
-            problem = _shadow_event_ownership_problem(
-                event, engine_context, issue, outcome, prefix_ids, post_ids)
-            if problem is not None:
-                category, message = problem
-                (integrity if category == "integrity" else scientific).append(message)
-                if category == "integrity":
-                    return
-        lifecycle = observation.get("lifecycle", [])
-        if not isinstance(lifecycle, list):
-            integrity.append("the shadow resource-mutation evidence is malformed")
+        if _verify_shadow_events(
+                observation, "lifecycle", "resource-mutation", "order", engine_context,
+                issue, outcome, prefix_ids, post_ids, integrity, scientific,
+                before_submission=True) is None:
             return
-        for index, event in enumerate(lifecycle):
-            if not isinstance(event, dict):
-                integrity.append("a shadow resource-mutation record is malformed")
-                return
-            if event.get("order") != index or not _integer(event.get("before_submission")) \
-                    or event["before_submission"] < 0:
-                integrity.append("a shadow resource mutation has no consecutive order")
-                return
-            problem = _shadow_event_ownership_problem(
-                event, engine_context, issue, outcome, prefix_ids, post_ids)
-            if problem is not None:
-                category, message = problem
-                (integrity if category == "integrity" else scientific).append(message)
-                if category == "integrity":
-                    return
         effects = report.get("effects", [])
         if not isinstance(effects, list):
             integrity.append("the shadow effect evidence is malformed")
@@ -2110,21 +2132,18 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
                 integrity.append("a shadow effect record has no valid identity or order")
                 return
             if role == "O":
-                problem = _shadow_event_ownership_problem(
-                    event, engine_context, issue, outcome, prefix_ids, post_ids)
-                if problem is not None:
-                    category, message = problem
-                    (integrity if category == "integrity" else scientific).append(message)
-                    if category == "integrity":
-                        return
-            else:
-                if not _integer(event.get("thread")) or event["thread"] < 1 or \
-                        _address(event.get("context")) in (None, 0) or \
-                        _address(event.get("context")) == engine_context or \
-                        not _integer(invocation) or invocation not in prefix_ids or \
-                        event.get("post_issue") is True or event.get("startup_path") is not None:
-                    integrity.append("a shadow G effect is outside an owned invocation")
+                if _shadow_append_problem(
+                        _shadow_event_ownership_problem(
+                            event, engine_context, issue, outcome, prefix_ids, post_ids),
+                        integrity, scientific):
                     return
+            elif not _integer(event.get("thread")) or event["thread"] < 1 or \
+                    _address(event.get("context")) in (None, 0) or \
+                    _address(event.get("context")) == engine_context or \
+                    not _integer(invocation) or invocation not in prefix_ids or \
+                    event.get("post_issue") is True or event.get("startup_path") is not None:
+                integrity.append("a shadow G effect is outside an owned invocation")
+                return
             if role == "O" and event.get("startup_path") is not None and \
                     event["startup_path"] not in SHADOW_STARTUP_NAMES:
                 integrity.append("a shadow effect names no documented startup path")
@@ -2133,22 +2152,12 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             if not isinstance(operation, dict) or not operation:
                 integrity.append("a shadow effect has no operation witness")
                 return
-            if kind == "clear":
-                if operation.get("kind") != "clear" or \
-                        not isinstance(event.get("target"), dict) or \
-                        any(key not in operation for key in (
-                            "mask", "color", "depth", "stencil", "state")):
-                    integrity.append("a shadow clear effect lacks its clear witness")
-                    return
-            else:
-                if operation.get("kind") != "transfer" or \
-                        not isinstance(event.get("source"), dict) or \
-                        not isinstance(event.get("destination"), dict) or \
-                        any(key not in operation for key in (
-                            "src_rect", "dst_rect", "mask", "filter", "scissor",
-                            "framebuffer_srgb", "destination_level")):
-                    integrity.append("a shadow transfer effect lacks its transfer witness")
-                    return
+            roles, required_keys = SHADOW_EFFECT_KEYS[kind]
+            if operation.get("kind") != kind or \
+                    any(not isinstance(event.get(role), dict) for role in roles) or \
+                    any(key not in operation for key in required_keys):
+                integrity.append(f"a shadow {kind} effect lacks its {kind} witness")
+                return
             key = (role, invocation, kind, occurrence)
             if key in pair_by_key:
                 integrity.append("a shadow effect repeats its invocation and occurrence")
@@ -2226,14 +2235,12 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         integrity.append("a shadow issue is present without a discrepancy or incomplete outcome")
         return
     # Derive presentation coverage from the invocation comparison results.
-    present_sequence = [record for record in sequence if record["selector"] == "present"]
-    present_post = [record for record in post if record["selector"] == "present"]
-    mismatched = [record for record in present_sequence
-                  if record["comparison"] == "mismatched"]
-    missing_comparisons = [record for record in present_sequence
-                           if record["comparison"] == "missing"]
-    matched_present = [record for record in present_sequence
-                       if record["comparison"] == "matched"]
+    projection = _shadow_present_projection(sequence, post)
+    present_sequence = projection["present"]
+    present_post = projection["post"]
+    mismatched = projection["mismatched"]
+    missing_comparisons = projection["missing"]
+    matched_present = projection["matched"]
     if outcome == "clean_coverage":
         for record in present_sequence:
             if record["outcome"] != "dispatched" or record["comparison"] != "matched":

@@ -28,13 +28,13 @@
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
 #include "gl/drawable.h"
+#include "live/gl_live_sites.h"
 #include "live/shadow_contract.h"
 #include "draw_semantics.h"
 #include "process_identity.h"
 #include "workload_io.h"
 
 #pragma clang diagnostic ignored "-Wunused-function"
-
 
 #if defined(__x86_64__)
 #define EU4_PROCESS_ARCHITECTURE "x86_64"
@@ -980,12 +980,11 @@ static int shadow_site_for_invocation(uint64_t invocation) {
 
 static BOOL shadow_parent_owns_child(NSString *parent, NSString *child) {
     if (parent == nil || child == nil) return NO;
-    if ([parent isEqualToString:@"begin_scene"])
-        return [child isEqualToString:@"set_blend_state"];
-    if ([parent isEqualToString:@"on_reset_master_context"])
-        return [child isEqualToString:@"set_blend_state"] ||
-               [child isEqualToString:@"set_depth_state"] ||
-               [child isEqualToString:@"set_rasterizer_state"];
+#define EU4_GL_SHADOW_DELEGATED_MATCH(parent_selector, child_selector) \
+    if ([parent isEqualToString:@#parent_selector] && \
+        [child isEqualToString:@#child_selector]) return YES;
+    EU4_GL_SHADOW_DELEGATED_CHILDREN(EU4_GL_SHADOW_DELEGATED_MATCH)
+#undef EU4_GL_SHADOW_DELEGATED_MATCH
     return NO;
 }
 
@@ -2086,13 +2085,11 @@ struct ShadowStartupPath {
     uint64_t last;
     const char *name;
 };
+#define EU4_GL_SHADOW_STARTUP_ROW(first, last, name) {first, last, name},
 static const ShadowStartupPath kShadowStartupPaths[] = {
-    {0x12e15c0, 0x12e18e0, "sdl_renderer_create"},
-    {0x12eb420, 0x12ec4d0, "sdl_gl_texture_create"},
-    {0x12ec4d0, 0x12eca30, "sdl_gl_texture_update"},
-    {0x12ed010, 0x12ef7f0, "sdl_gl_splash"},
-    {0x15ed388, 0x15ed9fc, "graphics_settings_probe"},
+    EU4_GL_SHADOW_STARTUP_PATHS(EU4_GL_SHADOW_STARTUP_ROW)
 };
+#undef EU4_GL_SHADOW_STARTUP_ROW
 
 static NSString *shadow_independent_startup_path(Transaction *tx, uint64_t caller_rva,
                                                  CGLContextObj current, void *caller) {
@@ -2106,7 +2103,7 @@ static NSString *shadow_independent_startup_path(Transaction *tx, uint64_t calle
         Dl_info info = {};
         if (dladdr(caller, &info) != 0 && info.dli_fname != nullptr &&
             strstr(info.dli_fname, "AppKit.framework") != nullptr)
-            return @"appkit_independent_context";
+            return @EU4_GL_SHADOW_APPKIT_STARTUP;
     }
     return nil;
 }

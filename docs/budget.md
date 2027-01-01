@@ -343,6 +343,46 @@ retained its 1728×1117 O-only frame (`cca7fb0cbcb84c40ed5f3cdb85a3dbf379f0b0d16
 settings and continuation were restored, and the earlier `36b69bd6`
 acquisition and intermediate diagnostics remain retained but are superseded.
 
+### PR #396 consolidation audit (2027-01-01)
+
+The consolidation audit in
+[live-shadow-outer-loop.md](plans/live-shadow-outer-loop.md#consolidation-audit-for-pr-396)
+was applied against `d3865e3f` (101,329 maintained LOC; 11,050 incremental
+Phase 0 harness LOC). It generates the 36 live entry wrappers from the site
+rows, shares the prefix literals and one registration view, consolidates master
+and resource preparation/finish mechanics, moves EU4 master/state/shader and
+constant-buffer interpretation out of `shadow_core` into the GL adapter, and
+makes startup/delivery ownership, missing-boundary inputs, and contract
+projections typed and shared. The boundary move is accounted as a matched
+move, not as a saving.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow runtime and GL adapters (`renderer/live/`) | 1,203 | 1,808 | −605 |
+| Acquisition, observers and trusted readers (`tools/capture*`, `tools/candidate.py`) | 319 | 258 | +61 |
+| Qualification (`validation/function_compare.py`, `validation/shadow_controls.mm`) | 12 | 7 | +5 |
+| Harness controls (`tests/test_capture.py`) | 14 | 9 | +5 |
+| **Total** | **1,548** | **2,082** | **−534** |
+
+The grouped census is **100,795** maintained LOC, a net reduction of **534**
+from `d3865e3f`. The PR #396 incremental harness is therefore **10,516 net
+harness LOC** (100,795 − 88,456 − 1,823). This is **91 above** the plan's
+10,425 upper bound and **396 above** its 10,120 lower bound. The live
+runtime/adapters saved 605 net LOC; the acquisition, qualification and test
+changes required by typed boundary and registration evidence added 71 net LOC
+instead of the 210–325 savings estimated for that part of the audit. The
+shortfall is reported as measured; no formatting compression or removal of
+surviving controls was used to close it.
+
+Verification: both Release architectures build; `eu4-live-host` passes 459
+arm64 / 466 x86-64 native checks; the full Python suite passes 427 tests with
+4 skipped; DSH plugin integration passes 35/35; the `shadow_core` domain-purity
+grep returns no matches; and `git diff --check` is clean. No fresh authentic
+`gl-shadow` acquisition was run in this coding session, so `986e510a` remains
+historical evidence rather than acceptance of this revision. Final merge still
+requires an authentic reacquisition through the operator-bound live session and
+operator approval of the incremental harness budget.
+
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 
 The operator requested the in-game route, in-profile capture-tool diagnosis and

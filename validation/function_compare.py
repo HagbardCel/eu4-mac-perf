@@ -45,6 +45,10 @@ FORCE_WIREFRAME_OFFSET = 0x194
 FORCE_WIREFRAME_SIZE = 0x1A0
 HOST_TIMEOUT = 60
 
+# The live shadow observes the full 0x198-byte engine master. The offline
+# update-vertex-buffer contract deliberately observes only its 0x178-byte prefix.
+LIVE_SHADOW_MASTER_SIZE = 0x198
+
 # The function-host input line order and encoding. This is the one serializer;
 # the frozen corpus and a live-derived observation share it.
 PROTOCOLS = {
@@ -2971,7 +2975,8 @@ def evaluate_clear_texture(original: dict, replacement: dict) -> dict:
 CREATE_RENDER_TARGET_TEXTURE_FUNCTION = "_GfxCreateRenderTargetTexture"
 CREATE_RENDER_TARGET_TEXTURE_ENTRY = "0x15ecb7f"
 CREATE_RENDER_TARGET_TEXTURE_HEADER_SIZE = 0x44
-CREATE_RENDER_TARGET_TEXTURE_MASTER_SIZE = 0x198
+CREATE_RENDER_TARGET_TEXTURE_INPUT_SIZE = 20
+CREATE_RENDER_TARGET_TEXTURE_MASTER_SIZE = LIVE_SHADOW_MASTER_SIZE
 CREATE_RENDER_TARGET_TEXTURE_WRITTEN = (
     (0x04, 0x18),
     (0x28, 0x10),

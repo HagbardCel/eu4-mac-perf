@@ -9,18 +9,10 @@
 #include <new>
 #include <pthread.h>
 
-#include "engine/gfx_draw.hpp"
-#include "engine/gfx_force_wireframe.hpp"
-#include "engine/gfx_set_constant_buffer.hpp"
-#include "engine/gfx_set_shader.hpp"
-#include "engine/gfx_set_textures.hpp"
-#include "engine/gfx_set_vertex_buffers.hpp"
 #include "live/readable_range.h"
 #include "process_identity.h"
 
 namespace eu4::shadow {
-
-using namespace eu4::re::gfx;
 
 std::vector<Site> g_sites;
 ObserverApi g_observer;
@@ -188,11 +180,14 @@ MappedObject *find_mapping(void *object) {
     return nullptr;
 }
 
-bool owned_shadow_object(ObjectKind kind) {
-    return kind != ObjectKind::ConstantBuffer;
+void destroy_mapping_aux(MappedObject &entry) {
+    if (entry.aux != nullptr && entry.destroy_aux != nullptr)
+        entry.destroy_aux(entry.aux);
+    entry.aux = nullptr;
+    entry.destroy_aux = nullptr;
 }
 
-MappedObject *replace_mapping(void *object, ObjectKind kind, void *shadow,
+MappedObject *replace_mapping(void *object, uint32_t kind, void *shadow,
                               std::vector<uint8_t> auxiliary) {
     g_released.erase(std::remove_if(g_released.begin(), g_released.end(),
                                     [&](const ReleasedObject &entry) {
@@ -202,12 +197,10 @@ MappedObject *replace_mapping(void *object, ObjectKind kind, void *shadow,
     for (auto &entry : g_objects) {
         if (entry.object == object) {
             if (entry.shadow != nullptr && entry.shadow != shadow &&
-                owned_shadow_object(entry.kind))
+                g_backend.owns_object != nullptr &&
+                g_backend.owns_object(entry.kind))
                 ::operator delete(entry.shadow);
-            if (entry.kind == ObjectKind::Shader && entry.shader_attributes != nullptr) {
-                ::operator delete(entry.shader_attributes);
-                entry.shader_attributes = nullptr;
-            }
+            destroy_mapping_aux(entry);
             entry.kind = kind;
             entry.shadow = shadow;
             entry.auxiliary = std::move(auxiliary);
@@ -224,7 +217,7 @@ MappedObject *replace_mapping(void *object, ObjectKind kind, void *shadow,
     return &g_objects.back();
 }
 
-MappedObject *add_mapping(void *object, ObjectKind kind, void *shadow,
+MappedObject *add_mapping(void *object, uint32_t kind, void *shadow,
                           std::vector<uint8_t> auxiliary) {
     return replace_mapping(object, kind, shadow, std::move(auxiliary));
 }
@@ -241,15 +234,14 @@ void remove_mapping(void *object) {
 void destroy_mapping_object(void *object, bool free_shadow) {
     for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
         if (it->object != object) continue;
-        if (free_shadow && it->shadow != nullptr && owned_shadow_object(it->kind))
+        if (free_shadow && it->shadow != nullptr && g_backend.owns_object != nullptr &&
+            g_backend.owns_object(it->kind))
             ::operator delete(it->shadow);
-        if (it->shader_attributes != nullptr) ::operator delete(it->shader_attributes);
+        destroy_mapping_aux(*it);
         g_objects.erase(it);
         return;
     }
 }
-
-void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow);
 
 // A destroyed engine binding remains in the master until the next setter, so
 // keep the O/G pointer pair as a tombstone for master comparison without
@@ -257,33 +249,25 @@ void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow);
 void release_mapping(void *object, bool free_shadow) {
     for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
         if (it->object != object) continue;
-        remember_stale_master_binding(object, it->kind, it->shadow);
+        if (g_backend.on_release != nullptr)
+            g_backend.on_release(object, it->kind, it->shadow);
         g_released.push_back({object, it->kind, it->shadow});
-        if (free_shadow && it->shadow != nullptr && owned_shadow_object(it->kind))
+        if (free_shadow && it->shadow != nullptr && g_backend.owns_object != nullptr &&
+            g_backend.owns_object(it->kind))
             ::operator delete(it->shadow);
-        if (it->shader_attributes != nullptr) ::operator delete(it->shader_attributes);
+        destroy_mapping_aux(*it);
         g_objects.erase(it);
         return;
     }
 }
 
-bool has_released_identity(const void *object, ObjectKind kind) {
+bool has_released_identity(const void *object, uint32_t kind) {
     for (const auto &entry : g_released)
         if (entry.object == object && entry.kind == kind) return true;
     return false;
 }
 
-bool texture_kind(ObjectKind kind);
-
-bool has_object_identity(const void *object, ObjectKind kind) {
-    MappedObject *mapping = find_mapping(const_cast<void *>(object));
-    if (mapping != nullptr && (mapping->kind == kind ||
-        (texture_kind(kind) && texture_kind(mapping->kind))))
-        return true;
-    return has_released_identity(object, kind);
-}
-
-void remember_stale_binding_at(std::size_t offset, ObjectKind kind, void *object,
+void remember_stale_binding_at(std::size_t offset, uint32_t kind, void *object,
                                void *shadow) {
     for (auto &entry : g_stale_bindings) {
         if (entry.offset == offset) {
@@ -296,45 +280,6 @@ void remember_stale_binding_at(std::size_t offset, ObjectKind kind, void *object
     g_stale_bindings.push_back({offset, kind, object, shadow});
 }
 
-void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow) {
-    if (g_master.size() != kMasterExtent || g_active_call == nullptr ||
-        g_active_call->original_master == nullptr)
-        return;
-    const auto *o = static_cast<const uint8_t *>(g_active_call->original_master);
-    if (!eu4_live_range_readable(o, kMasterExtent)) return;
-    auto *g = g_master.data();
-    auto remember = [&](std::size_t offset) {
-        void *o_pointer = nullptr, *g_pointer = nullptr;
-        std::memcpy(&o_pointer, o + offset, sizeof o_pointer);
-        std::memcpy(&g_pointer, g + offset, sizeof g_pointer);
-        if (o_pointer != object || g_pointer != shadow) return;
-        remember_stale_binding_at(offset, kind, object, shadow);
-    };
-    if (kind == ObjectKind::Shader) {
-        remember(kGfxDrawShaderOffset);
-    } else if (kind == ObjectKind::Target) {
-        remember(kGfxDrawTargetOffset);
-    } else if (texture_kind(kind)) {
-        remember(kGfxMasterFallbackTextureOffset);
-    } else if (kind == ObjectKind::VertexBuffer) {
-        for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot)
-            remember(kGfxDrawVertexBuffer0Offset + slot * 8u);
-    }
-}
-
-bool stale_master_binding(std::size_t offset, const uint8_t *o,
-                          const uint8_t *g) {
-    for (auto it = g_stale_bindings.begin(); it != g_stale_bindings.end(); ++it) {
-        if (it->offset != offset) continue;
-        void *o_pointer = nullptr, *g_pointer = nullptr;
-        std::memcpy(&o_pointer, o + offset, sizeof o_pointer);
-        std::memcpy(&g_pointer, g + offset, sizeof g_pointer);
-        if (o_pointer == it->o_object && g_pointer == it->g_shadow) return true;
-        g_stale_bindings.erase(it);
-        return false;
-    }
-    return false;
-}
 void record_issue_effect(const char *effect, const std::string &expected,
                          const std::string &actual) {
     g_issue_expected = std::string(effect) + ": " + expected;
@@ -374,51 +319,6 @@ uint32_t load_u32(const void *base, std::size_t offset);
 void *load_pointer(const void *base, std::size_t offset);
 void *shadow_allocate(std::size_t size);
 
-bool sync_shader_inputs(MappedObject &mapping, const void *o_shader) {
-    if (o_shader == nullptr || !eu4_live_range_readable(o_shader, kShaderExtent) ||
-        mapping.shadow == nullptr)
-        return false;
-    const auto *o = static_cast<const uint8_t *>(o_shader);
-    auto *g = static_cast<uint8_t *>(mapping.shadow);
-    sync_object_external(mapping, o_shader, kShaderExtent, 0x0c, 0x10);
-    sync_object_external(mapping, o_shader, kShaderExtent, 0x18, 0x1c);
-    const uint32_t count = load_u32(o, 0x18);
-    const void *records = load_pointer(o, 0x10);
-    const void *old_records = mapping.last_o.size() == kShaderExtent
-        ? load_pointer(mapping.last_o.data(), 0x10) : nullptr;
-    const uint32_t old_count = mapping.last_o.size() == kShaderExtent
-        ? load_u32(mapping.last_o.data(), 0x18) : 0xffffffffu;
-    if (records != old_records || count != old_count ||
-        (count != 0 && mapping.shader_attributes == nullptr)) {
-        if (count != 0) {
-            const std::uint64_t bytes = static_cast<std::uint64_t>(count) *
-                                        kGfxShaderAttributeStride;
-            if (bytes > SIZE_MAX || records == nullptr ||
-                !eu4_live_range_readable(records, static_cast<std::size_t>(bytes)))
-                return false;
-            auto *attributes = static_cast<uint8_t *>(shadow_allocate(
-                static_cast<std::size_t>(bytes)));
-            if (attributes == nullptr) return false;
-            std::memcpy(attributes, records, static_cast<std::size_t>(bytes));
-            if (mapping.shader_attributes != nullptr)
-                ::operator delete(mapping.shader_attributes);
-            mapping.shader_attributes = attributes;
-            std::memcpy(g + 0x10, &attributes, sizeof attributes);
-        } else {
-            if (mapping.shader_attributes != nullptr)
-                ::operator delete(mapping.shader_attributes);
-            mapping.shader_attributes = nullptr;
-            void *pointer = nullptr;
-            std::memcpy(g + 0x10, &pointer, sizeof pointer);
-        }
-        std::memcpy(g + 0x18, &count, sizeof count);
-    } else if (count != 0) {
-        void *pointer = mapping.shader_attributes;
-        std::memcpy(g + 0x10, &pointer, sizeof pointer);
-    }
-    return true;
-}
-
 void record_first_difference(const char *effect, const void *o_data,
                              const void *g_data, std::size_t size) {
     const auto *o = static_cast<const uint8_t *>(o_data);
@@ -448,311 +348,8 @@ void *shadow_allocate(std::size_t size) {
     return ::operator new(size, std::nothrow);
 }
 
-bool texture_kind(ObjectKind kind) {
-    return kind == ObjectKind::Texture || kind == ObjectKind::Target;
-}
+;
 
-
-void invalidate_stale_state_mapping(void *o_object);
-
-void *mapped_state_object(void *o_object) {
-    if (o_object == nullptr) return nullptr;
-    invalidate_stale_state_mapping(o_object);
-    MappedObject *mapping = find_mapping(o_object);
-    return mapping != nullptr && mapping->kind == ObjectKind::State
-        ? mapping->shadow : nullptr;
-}
-
-struct ConstantBufferInput {
-    void *o_buffer = nullptr;
-    const uint8_t *payload = nullptr;
-    std::size_t total = 0;
-    std::uint32_t bit = 0;
-    bool valid = false;
-};
-
-bool refresh_constant_buffer_group(void *o_buffer, std::size_t total,
-                                   uint32_t *missing_fields, uint32_t bit) {
-    if (o_buffer == nullptr) return true;
-    if (!eu4_live_range_readable(o_buffer, kGfxDrawCbHeaderMinSize)) {
-        if (missing_fields) *missing_fields |= bit;
-        return false;
-    }
-    const void *payload = nullptr;
-    std::memcpy(&payload, static_cast<const uint8_t *>(o_buffer) + 8, sizeof payload);
-    const std::size_t bytes = total - kGfxDrawCbHeaderMinSize;
-    if (bytes != 0 &&
-        (payload == nullptr ||
-         !eu4_live_range_readable(payload, bytes))) {
-        if (missing_fields) *missing_fields |= bit;
-        return false;
-    }
-    MappedObject *entry = find_mapping(o_buffer);
-    if (entry == nullptr || entry->kind != ObjectKind::ConstantBuffer) {
-        std::vector<uint8_t> shadow(total);
-        std::memcpy(shadow.data(), o_buffer, kGfxDrawCbHeaderMinSize);
-        if (bytes != 0)
-            std::memcpy(shadow.data() + kGfxDrawCbHeaderMinSize, payload, bytes);
-        void *shadow_payload =
-            bytes == 0 ? nullptr : shadow.data() + kGfxDrawCbHeaderMinSize;
-        std::memcpy(shadow.data() + 8, &shadow_payload, sizeof shadow_payload);
-        std::vector<uint8_t> last_o(total);
-        std::memcpy(last_o.data(), o_buffer, kGfxDrawCbHeaderMinSize);
-        if (bytes != 0)
-            std::memcpy(last_o.data() + kGfxDrawCbHeaderMinSize, payload, bytes);
-        std::memset(last_o.data() + 8, 0, sizeof(void *));
-        entry = add_mapping(o_buffer, ObjectKind::ConstantBuffer, shadow.data(),
-                            std::move(shadow));
-        entry->shadow = entry->auxiliary.data();
-        entry->last_o = std::move(last_o);
-    } else {
-        if (entry->auxiliary.size() != total) {
-            entry->auxiliary.resize(total);
-            entry->last_o.resize(total, 0);
-        }
-        auto *shadow = entry->auxiliary.data();
-        std::vector<uint8_t> current(total);
-        std::memcpy(current.data(), o_buffer, kGfxDrawCbHeaderMinSize);
-        if (bytes != 0)
-            std::memcpy(current.data() + kGfxDrawCbHeaderMinSize, payload, bytes);
-        std::memset(current.data() + 8, 0, sizeof(void *));
-        if (entry->last_o.size() != total) entry->last_o.assign(total, 0);
-        for (std::size_t i = 0; i < total; ++i) {
-            if (i >= 8 && i < 8 + sizeof(void *)) continue;
-            if (current[i] != entry->last_o[i]) shadow[i] = current[i];
-        }
-        entry->last_o = std::move(current);
-        void *shadow_payload =
-            bytes == 0 ? nullptr : shadow + kGfxDrawCbHeaderMinSize;
-        std::memcpy(shadow + 8, &shadow_payload, sizeof shadow_payload);
-        entry->shadow = shadow;
-    }
-    return true;
-}
-
-MappedObject *map_default_state(void *o_state) {
-    if (o_state == nullptr) return nullptr;
-    invalidate_stale_state_mapping(o_state);
-    if (MappedObject *existing = find_mapping(o_state)) return existing;
-    void *g_state = nullptr;
-    std::size_t extent = 0;
-    if (eu4_live_range_readable(o_state, kBlendExtent) &&
-        gfx_is_default_blend_state(o_state)) {
-        g_state = gfx_create_default_blend_state();
-        extent = kBlendExtent;
-    } else if (eu4_live_range_readable(o_state, kDepthExtent) &&
-               gfx_is_default_depth_state(o_state)) {
-        g_state = gfx_create_default_depth_state();
-        extent = kDepthExtent;
-    } else if (eu4_live_range_readable(o_state, kRasterExtent) &&
-               gfx_is_default_raster_state(o_state)) {
-        g_state = gfx_create_default_raster_state();
-        extent = kRasterExtent;
-    }
-    if (g_state == nullptr) return nullptr;
-    auto *bytes = static_cast<const uint8_t *>(o_state);
-    MappedObject *mapping = add_mapping(o_state, ObjectKind::State, g_state);
-    mapping->last_o.assign(bytes, bytes + extent);
-    return mapping;
-}
-bool state_mapping_current(const MappedObject &mapping) {
-    const std::size_t extent = mapping.last_o.size();
-    if (extent == 0 || mapping.shadow == nullptr ||
-        !eu4_live_range_readable(mapping.object, extent))
-        return false;
-    const uint8_t *unwritten = nullptr;
-    std::size_t count = 0;
-    if (extent == kBlendExtent) {
-        static constexpr std::uint8_t offsets[] = {EU4_GFX_BLEND_STATE_UNWRITTEN};
-        unwritten = offsets; count = sizeof offsets;
-    } else if (extent == kDepthExtent) {
-        static constexpr std::uint8_t offsets[] = {EU4_GFX_DEPTH_STATE_UNWRITTEN};
-        unwritten = offsets; count = sizeof offsets;
-    } else if (extent == kRasterExtent) {
-        static constexpr std::uint8_t offsets[] = {EU4_GFX_RASTER_STATE_UNWRITTEN};
-        unwritten = offsets; count = sizeof offsets;
-    } else {
-        return false;
-    }
-    const auto *o = static_cast<const uint8_t *>(mapping.object);
-    for (std::size_t offset = 0; offset < extent; ++offset) {
-        bool skip = false;
-        for (std::size_t i = 0; i < count; ++i)
-            if (unwritten[i] == offset) { skip = true; break; }
-        if (!skip && o[offset] != mapping.last_o[offset]) return false;
-    }
-    return true;
-}
-
-void invalidate_stale_state_mapping(void *o_object) {
-    if (o_object == nullptr) return;
-    for (const auto &entry : g_objects)
-        if (entry.object == o_object && entry.kind == ObjectKind::State &&
-            !state_mapping_current(entry)) {
-            destroy_mapping_object(o_object, true);
-            return;
-        }
-}
-void apply_external_master_inputs(const uint8_t *o_bytes, uint8_t *g_bytes) {
-    std::memcpy(g_bytes + kGfxDrawModeOffset, o_bytes + kGfxDrawModeOffset,
-                sizeof(std::uint32_t));
-    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
-        const std::size_t word_offset = kWordCountBase + slot * kSlotStride;
-        std::memcpy(g_bytes + word_offset, o_bytes + word_offset,
-                    sizeof(std::uint32_t));
-    }
-    g_bytes[kDirtyOffset] = o_bytes[kDirtyOffset];
-    g_bytes[kWireframeByteOffset] = o_bytes[kWireframeByteOffset];
-}
-
-bool sync_master(Call &call, void *o_master, uint32_t *missing_fields,
-                 uint32_t *required_bits) {
-    if (o_master == nullptr || !eu4_live_range_readable(o_master, kMasterExtent))
-        return false;
-    const auto *o_bytes = static_cast<const uint8_t *>(o_master);
-    uint32_t missing = 0;
-    uint8_t *master = nullptr;
-    if (g_master.empty()) {
-        if (g_backend.build_initial_master == nullptr ||
-            !g_backend.build_initial_master(call, o_bytes, &missing, master))
-            return false;
-    } else if (g_master.size() != kMasterExtent) {
-        return false;
-    } else {
-        master = g_master.data();
-    }
-    apply_external_master_inputs(o_bytes, master);
-    // A destroyed binding can remain in the master across calls. Remember the
-    // O/G pair while the O object is still released so address reuse by a
-    // later allocation cannot turn that stale slot into a false binding.
-    auto observe_stale = [&](std::size_t offset, ObjectKind kind) {
-        void *o_pointer = nullptr, *g_pointer = nullptr;
-        std::memcpy(&o_pointer, o_bytes + offset, sizeof o_pointer);
-        std::memcpy(&g_pointer, master + offset, sizeof g_pointer);
-        if (o_pointer == nullptr || find_mapping(o_pointer) != nullptr) return;
-        for (const auto &released : g_released) {
-            if (released.object == o_pointer && released.kind == kind &&
-                released.shadow == g_pointer) {
-                remember_stale_binding_at(offset, kind, o_pointer, g_pointer);
-                return;
-            }
-        }
-    };
-    observe_stale(kGfxDrawShaderOffset, ObjectKind::Shader);
-    observe_stale(kGfxDrawTargetOffset, ObjectKind::Target);
-    observe_stale(kGfxMasterFallbackTextureOffset, ObjectKind::Texture);
-    for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot)
-        observe_stale(kGfxDrawVertexBuffer0Offset + slot * 8u,
-                      ObjectKind::VertexBuffer);
-    // Report missing producers and external constant-buffer bindings without
-    // rewriting renderer-produced bindings from the original master.
-    const struct { std::size_t offset; ObjectKind kind; uint32_t bit; } inputs[] = {
-        {kGfxDrawShaderOffset, ObjectKind::Shader, 1u << 0},
-        {kGfxDrawTargetOffset, ObjectKind::Target, 1u << 1},
-        {0x80, ObjectKind::State, 1u << 2},
-        {0x88, ObjectKind::State, 1u << 3},
-        {0x90, ObjectKind::State, 1u << 4},
-        {kGfxMasterFallbackTextureOffset, ObjectKind::Texture, 1u << 5},
-    };
-    for (const auto &field : inputs) {
-        void *o_pointer = nullptr;
-        std::memcpy(&o_pointer, o_bytes + field.offset, sizeof o_pointer);
-        if (o_pointer == nullptr) continue;
-        MappedObject *mapping = find_mapping(o_pointer);
-        if (field.kind == ObjectKind::State) {
-            if (mapping == nullptr) mapping = map_default_state(o_pointer);
-            if ((mapping == nullptr || mapping->kind != ObjectKind::State) &&
-                !has_released_identity(o_pointer, ObjectKind::State))
-                missing |= field.bit;
-        } else if (!has_object_identity(o_pointer, field.kind)) {
-            missing |= field.bit;
-        }
-    }
-    for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot) {
-        const std::size_t offset = kGfxDrawVertexBuffer0Offset + slot * 8u;
-        void *o_pointer = nullptr;
-        std::memcpy(&o_pointer, o_bytes + offset, sizeof o_pointer);
-        if (o_pointer == nullptr) continue;
-        if (!has_object_identity(o_pointer, ObjectKind::VertexBuffer))
-            missing |= 1u << (12u + slot);
-    }
-    // Constant-buffer slots are documented external inputs owned by the
-    // unshadowed setter. Import them with maximum-extent alias sharing.
-    struct SlotInput {
-        void *o_buffer = nullptr;
-        std::uint32_t bit = 0;
-        std::size_t total = 0;
-        bool valid = true;
-    };
-    SlotInput slots[kSlotCount] = {};
-    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
-        const std::size_t offset = kBufferBase + slot * kSlotStride;
-        SlotInput &input = slots[slot];
-        input.bit = 1u << (6u + slot);
-        std::memcpy(&input.o_buffer, o_bytes + offset, sizeof input.o_buffer);
-        if (input.o_buffer == nullptr) continue;
-        const std::uint32_t word_count = load_u32(
-            o_bytes, kWordCountBase + slot * kSlotStride);
-        const std::uint64_t bytes = static_cast<std::uint64_t>(word_count) * 16u;
-        if (bytes > SIZE_MAX ||
-            !eu4_live_range_readable(input.o_buffer, kGfxDrawCbHeaderMinSize)) {
-            input.valid = false;
-            missing |= input.bit;
-            continue;
-        }
-        const void *payload = nullptr;
-        std::memcpy(&payload, static_cast<const uint8_t *>(input.o_buffer) + 8,
-                    sizeof payload);
-        if (bytes != 0 &&
-            (payload == nullptr ||
-             !eu4_live_range_readable(payload, static_cast<std::size_t>(bytes)))) {
-            input.valid = false;
-            missing |= input.bit;
-            continue;
-        }
-        input.total = kGfxDrawCbHeaderMinSize + static_cast<std::size_t>(bytes);
-    }
-    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
-        SlotInput &input = slots[slot];
-        if (input.o_buffer == nullptr || !input.valid) continue;
-        std::size_t group_total = input.total;
-        for (std::size_t other = 0; other < kSlotCount; ++other) {
-            if (other != slot && slots[other].o_buffer == input.o_buffer &&
-                slots[other].valid && slots[other].total > group_total)
-                group_total = slots[other].total;
-        }
-        if (!refresh_constant_buffer_group(input.o_buffer, group_total, &missing,
-                                           input.bit))
-            input.valid = false;
-    }
-    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
-        const std::size_t offset = kBufferBase + slot * kSlotStride;
-        void *g_pointer = nullptr;
-        if (slots[slot].o_buffer != nullptr && slots[slot].valid) {
-            MappedObject *mapping = find_mapping(slots[slot].o_buffer);
-            if (mapping != nullptr && mapping->kind == ObjectKind::ConstantBuffer)
-                g_pointer = mapping->shadow;
-            else
-                missing |= slots[slot].bit;
-        }
-        std::memcpy(master + offset, &g_pointer, sizeof g_pointer);
-    }
-    void *self = g_master.data();
-    std::memcpy(master, &self, sizeof self);
-    call.original_master = o_master;
-    call.original_master_before.assign(o_bytes, o_bytes + kMasterExtent);
-    call.missing_fields = missing;
-    if (missing_fields != nullptr) *missing_fields |= missing;
-    if (required_bits != nullptr && (missing & *required_bits) != 0) return false;
-    return true;
-}
-void reset_master_ptr() {
-    g_shadow_master = g_master.empty() ? nullptr : g_master.data();
-    if (!g_master.empty()) {
-        void *self = g_master.data();
-        std::memcpy(g_master.data(), &self, sizeof self);
-    }
-}
 uint64_t current_thread_id() {
     uint64_t thread_id = 0;
     pthread_threadid_np(nullptr, &thread_id);
@@ -826,124 +423,11 @@ void notify_left(Call &call) {
     }
 }
 
-bool compare_pointer_field(const uint8_t *o_bytes, const uint8_t *g_bytes,
-                           std::size_t offset, ObjectKind kind) {
-    void *o_pointer = nullptr, *g_pointer = nullptr;
-    std::memcpy(&o_pointer, o_bytes + offset, sizeof o_pointer);
-    std::memcpy(&g_pointer, g_bytes + offset, sizeof g_pointer);
-    if (o_pointer == nullptr) return g_pointer == nullptr;
-    MappedObject *mapping = find_mapping(o_pointer);
-    if (mapping != nullptr && mapping->kind == kind)
-        return g_pointer == mapping->shadow;
-    for (const auto &released : g_released)
-        if (released.object == o_pointer && released.kind == kind)
-            return g_pointer == released.shadow;
-    return g_pointer == nullptr;
-}
-
-bool compare_master(const uint8_t *o_master, const char *kind_reason) {
-    if (g_master.empty() || o_master == nullptr) return true;
-    auto *o_bytes = static_cast<const uint8_t *>(o_master);
-    auto *g_bytes = g_master.data();
-    std::size_t offset = 0;
-    {
-        void *o_self = nullptr, *g_self = nullptr;
-        std::memcpy(&o_self, o_bytes, sizeof o_self);
-        std::memcpy(&g_self, g_bytes, sizeof g_self);
-        if (o_self != o_master || g_self != g_master.data()) {
-            record_issue_effect("master self-pointer", "original master identity",
-                                "candidate master identity");
-            stop_shadow("cpu_divergence", g_active_call ? g_active_call->site : -1,
-                        kind_reason ? kind_reason : "master self-pointer differs");
-            return false;
-        }
-    }
-    const std::size_t fields[] = {
-        kGfxDrawShaderOffset, kGfxDrawTargetOffset, 0x80, 0x88, 0x90,
-        kGfxMasterFallbackTextureOffset};
-    const ObjectKind kinds[] = {ObjectKind::Shader, ObjectKind::Target, ObjectKind::State,
-                                ObjectKind::State, ObjectKind::State, ObjectKind::Texture};
-    for (std::size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
-        const std::size_t field = fields[i];
-        if (stale_master_binding(field, o_bytes, g_bytes)) continue;
-        if (!compare_pointer_field(o_bytes, g_bytes, field, kinds[i])) {
-            offset = field;
-            goto mismatch;
-        }
-    }
-    for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
-        const std::size_t field = kBufferBase + slot * kSlotStride;
-        void *o_pointer = nullptr, *g_pointer = nullptr;
-        std::memcpy(&o_pointer, o_bytes + field, sizeof o_pointer);
-        std::memcpy(&g_pointer, g_bytes + field, sizeof g_pointer);
-        if (o_pointer != nullptr) {
-            MappedObject *mapping = find_mapping(o_pointer);
-            if (mapping == nullptr || mapping->kind != ObjectKind::ConstantBuffer ||
-                mapping->shadow != g_pointer)
-                { offset = field; goto mismatch; }
-        } else if (g_pointer != nullptr) { offset = field; goto mismatch; }
-    }
-    for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot) {
-        const std::size_t field = kGfxDrawVertexBuffer0Offset + slot * 8u;
-        if (stale_master_binding(field, o_bytes, g_bytes)) continue;
-        if (!compare_pointer_field(o_bytes, g_bytes, field, ObjectKind::VertexBuffer))
-            { offset = field; goto mismatch; }
-    }
-    for (std::size_t i = 0; i < kMasterExtent; ++i) {
-        bool pointer_field = i < sizeof(void *);
-        for (std::size_t field : fields)
-            if (i >= field && i < field + sizeof(void *)) pointer_field = true;
-        for (std::size_t slot = 0; slot < kSlotCount; ++slot) {
-            const std::size_t field = kBufferBase + slot * kSlotStride;
-            if (i >= field && i < field + sizeof(void *)) pointer_field = true;
-        }
-        for (std::size_t slot = 0; slot < kGfxVertexSlotCount; ++slot) {
-            const std::size_t field = kGfxDrawVertexBuffer0Offset + slot * 8u;
-            if (i >= field && i < field + sizeof(void *)) pointer_field = true;
-        }
-        // The G master keeps its own backend context pointer.
-        if (i >= kGfxMasterBackendContextOffset &&
-            i < kGfxMasterBackendContextOffset + sizeof(void *))
-            pointer_field = true;
-        // State-header padding bytes are shared with gfx_state_contract.h.
-        static constexpr std::uint8_t kBlendUnwritten[] = {EU4_GFX_BLEND_STATE_UNWRITTEN};
-        static constexpr std::uint8_t kDepthUnwritten[] = {EU4_GFX_DEPTH_STATE_UNWRITTEN};
-        static constexpr std::uint8_t kRasterUnwritten[] = {EU4_GFX_RASTER_STATE_UNWRITTEN};
-        for (std::size_t offset : kBlendUnwritten)
-            if (offset < EU4_GFX_BLEND_SNAPSHOT_SIZE &&
-                i == kGfxMasterBlendSnapshotOffset + offset) pointer_field = true;
-        for (std::size_t offset : kDepthUnwritten)
-            if (offset < EU4_GFX_DEPTH_SNAPSHOT_SIZE &&
-                i == kGfxMasterDepthSnapshotOffset + offset) pointer_field = true;
-        for (std::size_t offset : kRasterUnwritten)
-            if (offset < EU4_GFX_RASTER_SNAPSHOT_SIZE &&
-                i == kGfxMasterRasterSnapshotOffset + offset) pointer_field = true;
-        if (!pointer_field && o_bytes[i] != g_bytes[i]) {
-            offset = i;
-            goto mismatch;
-        }
-    }
-    return true;
-mismatch:
-    {
-        char expected[32] = {}, actual[32] = {};
-        std::snprintf(expected, sizeof expected, "offset=0x%zx byte=0x%02x", offset,
-                      o_bytes[offset]);
-        std::snprintf(actual, sizeof actual, "offset=0x%zx byte=0x%02x", offset,
-                      g_bytes[offset]);
-        record_issue_effect("master state", expected, actual);
-    }
-    stop_shadow("cpu_divergence", g_active_call ? g_active_call->site : -1,
-                kind_reason ? kind_reason : "master state differs");
-    return false;
-}
-
 uint32_t load_u32(const void *base, std::size_t offset) {
     uint32_t value = 0;
     std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
     return value;
 }
-
 
 void *load_pointer(const void *base, std::size_t offset) {
     void *value = nullptr;
@@ -956,8 +440,9 @@ void snapshot_bytes(Call &call, int index, const void *data, std::size_t size) {
 }
 
 void snapshot_master_input(Call &call, int index, const void *master) {
-    if (master != nullptr && eu4_live_range_readable(master, kMasterExtent))
-        snapshot_bytes(call, index, master, kMasterExtent);
+    if (master != nullptr && g_backend.master_extent != 0 &&
+        eu4_live_range_readable(master, g_backend.master_extent))
+        snapshot_bytes(call, index, master, g_backend.master_extent);
 }
 bool snapshot_boundary_input(Call &call, int index, const void *data,
                              std::size_t bytes, const char *what) {
@@ -973,7 +458,6 @@ bool snapshot_boundary_input(Call &call, int index, const void *data,
     snapshot_bytes(call, index, data, bytes);
     return true;
 }
-
 
 [[noreturn]] void uncertain_boundary(int site, uint64_t caller, const char *reason) {
     const uint64_t thread = current_thread_id();

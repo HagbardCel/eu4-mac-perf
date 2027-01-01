@@ -8,7 +8,7 @@ enum ShadowSite : int {
     SITE_##id,
     EU4_GL_LIVE_SITES(EU4_GL_SITE_ENUM)
 #undef EU4_GL_SITE_ENUM
-#define EU4_GL_BOUNDARY_ENUM(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
+#define EU4_GL_BOUNDARY_ENUM(sel, id, entry, hook, sym, pre, sfn, params, args, spans, witness) \
     SITE_##id,
     EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_BOUNDARY_ENUM)
 #undef EU4_GL_BOUNDARY_ENUM

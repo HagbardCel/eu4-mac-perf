@@ -27,6 +27,7 @@
 #include "live/readable_range.h"
 #include "sha256.h"
 
+using namespace eu4::re::gfx;
 using namespace eu4::shadow;
 using namespace eu4::gl_shadow;
 
@@ -229,10 +230,11 @@ int test_drawable(Eu4GlDrawableSpec *out) {
 
 void test_reset_shadow(void) {
     for (auto &entry : g_objects) {
-        if (entry.shadow != nullptr && owned_shadow_object(entry.kind))
+        if (entry.shadow != nullptr && g_backend.owns_object != nullptr &&
+            g_backend.owns_object(entry.kind))
             ::operator delete(entry.shadow);
-        if (entry.shader_attributes != nullptr)
-            ::operator delete(entry.shader_attributes);
+        if (entry.aux != nullptr && entry.destroy_aux != nullptr)
+            entry.destroy_aux(entry.aux);
     }
     g_objects.clear();
     g_released.clear();
@@ -261,7 +263,7 @@ void test_reset_shadow(void) {
         site.hook_rva = hook;                                                               \
         g_sites.push_back(site);                                                            \
     }
-#define EU4_GL_TEST_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
+#define EU4_GL_TEST_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, spans, witness) \
     {                                                                           \
         Site site;                                                              \
         site.selector = #sel;                                                   \
@@ -337,7 +339,6 @@ void fake_o_draw_2d_lines(void **handle, std::int32_t count,
                           const float *vertices, const float *color, float width) {
     (void)handle; (void)count; (void)vertices; (void)color; (void)width;
 }
-
 
 int fake_o_present(void *master) {
     return master != nullptr ? 1 : 0;
@@ -562,7 +563,6 @@ extern "C" int eu4_gl_shadow_test_single_sample_present(void) {
     test_destroy_o_master(master);
     return ok ? 1 : 0;
 }
-
 
 extern "C" int eu4_gl_shadow_test_drawable_change(void) {
     test_reset_shadow();

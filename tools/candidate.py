@@ -27,6 +27,91 @@ SITE_SELECTOR = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 GIT_HEAD = re.compile(r"[0-9a-f]{40}")
 GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false")
+
+
+def _gl_site_header() -> str:
+    return (Path(__file__).resolve().parents[1] / "renderer/live/gl_live_sites.h").read_text()
+
+
+def _gl_rows(text: str, macro: str) -> list[list[str]]:
+    match = re.search(rf"#define\s+{macro}\(X\)(.*?)(?=\n#|\Z)", text, re.S)
+    if not match:
+        raise InspectionError(f"the authoritative {macro} rows are missing")
+    body = match.group(1).replace("\\\n", " ")
+    result: list[list[str]] = []
+    cursor = 0
+    while (start := body.find("X(", cursor)) >= 0:
+        index = start + 2
+        depth = 1
+        arguments: list[str] = []
+        current: list[str] = []
+        quoted = False
+        while index < len(body):
+            char = body[index]
+            if quoted:
+                current.append(char)
+                if char == "\\" and index + 1 < len(body):
+                    index += 1
+                    current.append(body[index])
+                elif char == '"':
+                    quoted = False
+            elif char in '("':
+                if char == '"':
+                    quoted = True
+                else:
+                    depth += 1
+                current.append(char)
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    arguments.append("".join(current).strip())
+                    break
+                current.append(char)
+            elif char == "," and depth == 1:
+                arguments.append("".join(current).strip())
+                current = []
+            else:
+                current.append(char)
+            index += 1
+        result.append(arguments)
+        cursor = index + 1
+    if not result:
+        raise InspectionError(f"the authoritative {macro} rows are empty")
+    return result
+
+def _gl_quoted(value: str) -> str:
+    if len(value) < 2 or not (value.startswith('"') and value.endswith('"')):
+        raise InspectionError("an authoritative GL registration symbol is malformed")
+    return value[1:-1]
+
+
+def _gl_boundary_spans(value: str) -> list[dict]:
+    match = re.fullmatch(r"EU4_BOUNDARY_SPANS\((.*)\)", value.strip(), re.S)
+    if not match:
+        raise InspectionError("an authoritative boundary span list is malformed")
+    body = match.group(1).strip()
+    if not body:
+        return []
+    items = re.findall(r"EU4_BOUNDARY_(HEADER|COUNTED)\(([^)]*)\)", body)
+    leftover = re.sub(r"EU4_BOUNDARY_(?:HEADER|COUNTED)\([^)]*\)", "", body)
+    if not items or leftover.replace(",", " ").strip():
+        raise InspectionError("an authoritative boundary span is malformed")
+    spans = []
+    for kind, values in items:
+        try:
+            args = [int(part) for part in values.split(",")]
+        except ValueError as error:
+            raise InspectionError("an authoritative boundary span is malformed") from error
+        if kind == "HEADER" and len(args) == 2:
+            spans.append({"kind": "header", "arg": args[0], "size": args[1]})
+        elif kind == "COUNTED" and len(args) == 3:
+            spans.append({"kind": "counted", "arg": args[0], "count_arg": args[1],
+                          "stride": args[2]})
+        else:
+            raise InspectionError("an authoritative boundary span is malformed")
+    return spans
+
+
 @cache
 def gl_live_registration_inventory() -> dict[str, dict]:
     """Parse the authoritative reconstructed-GL rows from gl_live_sites.h.
@@ -35,62 +120,10 @@ def gl_live_registration_inventory() -> dict[str, dict]:
     derives its expected inventory here; the admitted binary is compared
     against these rows independently after inspection.
     """
-    path = Path(__file__).resolve().parents[1] / "renderer/live/gl_live_sites.h"
-    text = path.read_text()
+    text = _gl_site_header()
 
     def rows(macro: str) -> list[list[str]]:
-        match = re.search(rf"#define\s+{macro}\(X\)(.*?)(?=\n#|\Z)", text, re.S)
-        if not match:
-            raise InspectionError(f"the authoritative {macro} rows are missing")
-        body = match.group(1).replace("\\\n", " ")
-        result: list[list[str]] = []
-        cursor = 0
-        while True:
-            start = body.find("X(", cursor)
-            if start < 0:
-                break
-            index = start + 2
-            depth = 1
-            arguments: list[str] = []
-            current: list[str] = []
-            quoted = False
-            while index < len(body):
-                char = body[index]
-                if quoted:
-                    current.append(char)
-                    if char == "\\" and index + 1 < len(body):
-                        index += 1
-                        current.append(body[index])
-                    elif char == '"':
-                        quoted = False
-                elif char == '"':
-                    quoted = True
-                    current.append(char)
-                elif char == "(":
-                    depth += 1
-                    current.append(char)
-                elif char == ")":
-                    depth -= 1
-                    if depth == 0:
-                        arguments.append("".join(current).strip())
-                        break
-                    current.append(char)
-                elif char == "," and depth == 1:
-                    arguments.append("".join(current).strip())
-                    current = []
-                else:
-                    current.append(char)
-                index += 1
-            result.append(arguments)
-            cursor = index + 1
-        if not result:
-            raise InspectionError(f"the authoritative {macro} rows are empty")
-        return result
-
-    def quoted(value: str) -> str:
-        if len(value) < 2 or not (value.startswith('"') and value.endswith('"')):
-            raise InspectionError("an authoritative GL registration symbol is malformed")
-        return value[1:-1]
+        return _gl_rows(text, macro)
 
     def argument_types(params: str) -> list[str]:
         if not (params.startswith("(") and params.endswith(")")):
@@ -170,26 +203,55 @@ def gl_live_registration_inventory() -> dict[str, dict]:
             raise InspectionError("the authoritative gl-live rows repeat a selector")
         live[selector] = {
             "entry": int(fields[2], 16), "hook": int(fields[3], 16),
-            "symbol": quoted(fields[4]), "live_wrapper": fields[8],
+            "symbol": _gl_quoted(fields[4]), "live_wrapper": fields[8],
             "shadow_wrapper": fields[9], "arguments": argument_types(fields[10]),
         }
     boundaries = {}
     for macro, kind in (("EU4_GL_SHADOW_MISSING_SITES", "missing"),
                         ("EU4_GL_SHADOW_UNCERTAIN_SITES", "uncertain")):
         for fields in rows(macro):
-            if len(fields) < 9:
+            if len(fields) < 11:
                 raise InspectionError("an authoritative shadow-boundary row is malformed")
             selector = fields[0]
             if selector in boundaries or selector in live:
                 raise InspectionError("the authoritative shadow-boundary rows repeat a selector")
+            witness = _gl_quoted(fields[10]) if fields[10] else ""
             boundaries[selector] = {
                 "entry": int(fields[2], 16), "hook": int(fields[3], 16),
-                "symbol": quoted(fields[4]), "wrapper": fields[6], "kind": kind,
+                "symbol": _gl_quoted(fields[4]), "wrapper": fields[6], "kind": kind,
                 "arguments": argument_types(fields[7]),
-                "evidence": quoted(fields[9]) if len(fields) > 9 and fields[9] else "",
+                "spans": _gl_boundary_spans(fields[9]),
+                "witnesses": [witness] if witness else [],
             }
     return {"live": live, "boundaries": boundaries}
 
+
+@cache
+def gl_shadow_ownership_rules() -> dict:
+    """Read the startup ranges and parent-owned delegation routes from the binding."""
+    text = _gl_site_header()
+    def body(macro: str) -> str:
+        match = re.search(rf"#define\s+{macro}\(X\)(.*?)(?=\n#|\Z)", text, re.S)
+        if not match:
+            raise InspectionError(f"the authoritative {macro} rows are missing")
+        return match.group(1)
+    paths = re.findall(r'X\((0x[0-9a-f]+),\s*(0x[0-9a-f]+),\s*"([^"]+)"\)',
+                       body("EU4_GL_SHADOW_STARTUP_PATHS"))
+    appkit = re.search(r'#define\s+EU4_GL_SHADOW_APPKIT_STARTUP\s+"([^"]+)"', text)
+    children = re.findall(r'X\((\w+),\s*(\w+)\)',
+                          body("EU4_GL_SHADOW_DELEGATED_CHILDREN"))
+    if not paths or not appkit or not children:
+        raise InspectionError("the authoritative ownership rules are incomplete")
+    delegated: dict[str, set[str]] = {}
+    for parent, child in children:
+        delegated.setdefault(parent, set()).add(child)
+    return {
+        "startup_paths": tuple((int(first, 0), int(last, 0), name)
+                               for first, last, name in paths),
+        "appkit_startup": appkit.group(1),
+        "delegated_children": {parent: frozenset(values)
+                               for parent, values in delegated.items()},
+    }
 
 def gl_shadow_expected_inventory() -> dict[str, dict]:
     """Expected compiled shadow rows: live rows plus callable/uncertain boundaries."""
@@ -206,11 +268,6 @@ def gl_shadow_expected_inventory() -> dict[str, dict]:
             "wrapper": row["wrapper"],
         }
     return expected
-
-
-def gl_shadow_boundaries() -> dict[str, dict]:
-    """Authoritative harness-only shadow boundaries derived from the C++ rows."""
-    return gl_live_registration_inventory()["boundaries"]
 
 
 class Refused(RuntimeError):

@@ -16,46 +16,32 @@
 #include <type_traits>
 #include <vector>
 
-#include "engine/gfx_state.hpp"
 #include "live/readable_range.h"
 #include "live/shadow_contract.h"
 
 namespace eu4::shadow {
 
-using namespace eu4::re::gfx;
-
-inline constexpr std::size_t kMasterExtent = kGfxMasterSize;
-inline constexpr std::size_t kShaderExtent = 0x78;
-inline constexpr std::size_t kTextureExtent = 0x44;
-inline constexpr std::size_t kVertexExtent = 0x0c;
-inline constexpr std::size_t kIndexExtent = 0x08;
-inline constexpr std::size_t kRasterExtent = 0x2c;
-inline constexpr std::size_t kBlendExtent = 0x48;
-inline constexpr std::size_t kDepthExtent = 0x4c;
 inline constexpr std::size_t kBoundaryInputLimit = 16u << 20;
-
-enum class ObjectKind : uint8_t {
-    State, Shader, Texture, VertexBuffer, IndexBuffer, Target, ConstantBuffer, Sampler
-};
 
 struct MappedObject {
     void *object = nullptr;
     void *shadow = nullptr;
-    ObjectKind kind = ObjectKind::State;
-    void *shader_attributes = nullptr;
+    uint32_t kind = 0;
+    void *aux = nullptr;
+    void (*destroy_aux)(void *) = nullptr;
     std::vector<uint8_t> auxiliary;
     std::vector<uint8_t> last_o;
 };
 
 struct ReleasedObject {
     void *object = nullptr;
-    ObjectKind kind = ObjectKind::State;
+    uint32_t kind = 0;
     void *shadow = nullptr;
 };
 
 struct StaleBinding {
     std::size_t offset = 0;
-    ObjectKind kind = ObjectKind::State;
+    uint32_t kind = 0;
     void *o_object = nullptr;
     void *g_shadow = nullptr;
 };
@@ -89,6 +75,7 @@ struct Call {
     void *original_master = nullptr;
     uint64_t return_value = 0;
     bool has_return = false;
+    std::size_t original_master_size = 0;
     std::vector<uint8_t> original_master_before;
     uint32_t missing_fields = 0;
     uint32_t required_fields = 0;
@@ -130,6 +117,9 @@ struct ShadowBackendOps {
     const char *(*reconstruction_reason)(Call &call) = nullptr;
     bool (*build_initial_master)(Call &call, const uint8_t *original,
                                  uint32_t *missing, uint8_t *&master) = nullptr;
+    bool (*owns_object)(uint32_t kind) = nullptr;
+    void (*on_release)(void *object, uint32_t kind, void *shadow) = nullptr;
+    std::size_t master_extent = 0;
 };
 
 extern std::vector<Site> g_sites;
@@ -173,23 +163,17 @@ void report_preparation(Call &call);
 void report_unimplemented(Call &call);
 void notify_left(Call &call);
 
-bool owned_shadow_object(ObjectKind kind);
 MappedObject *find_mapping(void *object);
-MappedObject *replace_mapping(void *object, ObjectKind kind, void *shadow,
+MappedObject *replace_mapping(void *object, uint32_t kind, void *shadow,
                               std::vector<uint8_t> auxiliary = {});
-MappedObject *add_mapping(void *object, ObjectKind kind, void *shadow,
+MappedObject *add_mapping(void *object, uint32_t kind, void *shadow,
                           std::vector<uint8_t> auxiliary = {});
 void remove_mapping(void *object);
 void destroy_mapping_object(void *object, bool free_shadow);
 void release_mapping(void *object, bool free_shadow);
-bool has_released_identity(const void *object, ObjectKind kind);
-bool texture_kind(ObjectKind kind);
-bool has_object_identity(const void *object, ObjectKind kind);
-void remember_stale_binding_at(std::size_t offset, ObjectKind kind, void *object,
+bool has_released_identity(const void *object, uint32_t kind);
+void remember_stale_binding_at(std::size_t offset, uint32_t kind, void *object,
                                void *shadow);
-void remember_stale_master_binding(void *object, ObjectKind kind, void *shadow);
-bool stale_master_binding(std::size_t offset, const uint8_t *original,
-                          const uint8_t *candidate);
 
 void record_issue_effect(const char *effect, const std::string &expected,
                          const std::string &actual);
@@ -199,24 +183,10 @@ void record_first_difference(const char *effect, const void *original,
                              const void *candidate, std::size_t size);
 void sync_object_external(MappedObject &mapping, const void *original,
                           std::size_t size, std::size_t begin, std::size_t end);
-bool sync_shader_inputs(MappedObject &mapping, const void *original);
 void commit_object_o(MappedObject &mapping, const void *original, std::size_t size);
 void *shadow_allocate(std::size_t size);
-MappedObject *map_default_state(void *original);
-bool state_mapping_current(const MappedObject &mapping);
-void invalidate_stale_state_mapping(void *object);
-void *mapped_state_object(void *object);
 uint32_t load_u32(const void *base, std::size_t offset);
 void *load_pointer(const void *base, std::size_t offset);
-bool refresh_constant_buffer_group(void *original, std::size_t total,
-                                   uint32_t *missing_fields, uint32_t bit);
-bool sync_master(Call &call, void *original, uint32_t *missing_fields = nullptr,
-                 uint32_t *required_bits = nullptr);
-void reset_master_ptr();
-void apply_external_master_inputs(const uint8_t *original, uint8_t *candidate);
-bool compare_pointer_field(const uint8_t *original, const uint8_t *candidate,
-                           std::size_t offset, ObjectKind kind);
-bool compare_master(const uint8_t *original, const char *kind_reason);
 void snapshot_bytes(Call &call, int index, const void *data, std::size_t size);
 void snapshot_master_input(Call &call, int index, const void *master);
 bool snapshot_boundary_input(Call &call, int index, const void *data,
@@ -376,19 +346,22 @@ bool run_reconstructed(Call &call, const char *kind, Body body, bool graphics = 
     call.dispatched = true;
     if (g_backend.arm_reconstruction != nullptr)
         g_backend.arm_reconstruction(call);
+    const std::size_t master_size = call.original_master_size != 0
+        ? call.original_master_size : g_backend.master_extent;
     std::vector<uint8_t> original_master_before;
-    if (call.original_master != nullptr &&
-        eu4_live_range_readable(call.original_master, kMasterExtent))
+    if (call.original_master != nullptr && master_size != 0 &&
+        eu4_live_range_readable(call.original_master, master_size))
         original_master_before.assign(
             static_cast<const uint8_t *>(call.original_master),
-            static_cast<const uint8_t *>(call.original_master) + kMasterExtent);
+            static_cast<const uint8_t *>(call.original_master) + master_size);
     bool ok = false;
     try {
         body(call);
-        if (original_master_before.size() == kMasterExtent &&
-            (!eu4_live_range_readable(call.original_master, kMasterExtent) ||
+        if (call.original_master != nullptr && master_size != 0 &&
+            original_master_before.size() == master_size &&
+            (!eu4_live_range_readable(call.original_master, master_size) ||
              std::memcmp(original_master_before.data(), call.original_master,
-                         kMasterExtent) != 0))
+                         master_size) != 0))
             stop_isolation_failure("isolation_failure", call.site,
                                    "reconstructed execution modified the original master");
         ok = !g_stopped;
@@ -409,7 +382,6 @@ bool run_reconstructed(Call &call, const char *kind, Body body, bool graphics = 
     if (!ok) call.dispatch_failure = true;
     return ok;
 }
-
 
 }  // namespace eu4::shadow
 
