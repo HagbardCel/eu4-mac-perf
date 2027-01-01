@@ -56,7 +56,10 @@ Use exact symbol matches to open the function that owns the current effect. For 
 ### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_shadow_sites.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
 
 - **Mode and launch.** `mode: "gl-shadow"` requests the complete registered
-  G-site selection derived from `renderer/live/gl_live_sites.h`. `tools/shadow_loop.py` binds the launch; the launcher sets
+  G-site selection derived from `renderer/live/gl_live_sites.h`. `tools/shadow_loop.py` binds the launch and
+  refuses a candidate whose harness sources differ from its own checkout (the
+  adapters compile from the candidate, so this protects only when the two are
+  separate directories; G bodies and engine rules stay editable); the launcher sets
   `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`. DSH has no shadow route. The request, candidate snapshot,
   selection limits (`duration_ms`, `max_bytes`) and launch receipt retain the
   mode, inventory, candidate identity and observer identity.
@@ -140,7 +143,12 @@ Use exact symbol matches to open the function that owns the current effect. For 
   shadow adapter and becomes live when the candidate exports
   `eu4_gl_live_<selector>`. Until then shadow snapshots the row's typed input
   spans, runs O once and reports `missing_implementation`, and `gl-live` leaves
-  the original in place. Uncertain rows stop as `unsupported_dependency`:
+  the original in place. Each optional adapter has native controls with a
+  faithful and a wrong substitute body. A destroy must delete the GL name and a
+  scissor must match the original's box. Multiple vertex upload follows the
+  original: nothing without a GL name, otherwise consecutive ranges of signed
+  `stride * counts[i]` bytes from offset zero with no fallback count. Uncertain
+  rows stop as `unsupported_dependency`:
   `_GfxUpdateTextureRectangle`, `_GfxWriteScreenshot`,
   `_GfxWriteTextureAsTGA` and `_GfxGetTextureBuffer`.
   `_GfxInitializeRenderTargetTexture` and `_GfxResolveTexture` are internal

@@ -13,9 +13,8 @@ and [evidence rules](evidence.md); the plan is
   `generate_mipmaps`, `set_scissor`, `draw_indexed_instanced`, `draw_2d_lines`,
   `update_vertex_buffer_multiple`) and four with an unestablished ABI that stop
   the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
-- The six adapters have no real body yet; only `draw_2d_lines` has a native
-  control with a substitute body. `update_vertex_buffer_multiple` assumes its
-  ranges are written consecutively from the buffer start.
+- The six adapters have no real body yet; each has native controls with
+  substitute bodies.
 - The first loop run on 2027-01-01 (acquisition `dsh-gl-f5eotpnu`) reached
   `_GfxDraw2dLines` at invocation 48,049 after 72 presentations, but the
   verifier rejected it because lifecycle rows of folded frames were retained.

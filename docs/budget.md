@@ -404,6 +404,15 @@ The rework did not reduce the PR: the tree is 101,302 LOC, 12,846 above
 `tools/candidate.py`, typed issue fields replacing the `k=v;` detail string and
 removal of ordering checks duplicated between observer and verifier.
 
+### Shadow adapter corrections and harness guard (2027-01-01, operator-approved plan)
+
+Approved on condition that observation trust and replay capture do not suffer.
+Corrects the optional adapters, adds their controls and refuses a candidate that
+changes the harness. Census: 101,339 (`95b03d4b`) to 101,624 (**+285**: live
++51, qualification +190, acquisition +23, tests +21). Proposed removals were
+dropped because each one removed a check or diagnostic; no reduction results.
+The ceiling for the PR remains unapproved.
+
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 
 The operator requested the in-game route, in-profile capture-tool diagnosis and
