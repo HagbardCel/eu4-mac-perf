@@ -15,8 +15,8 @@ and [evidence rules](evidence.md); the plan is
   the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
 - The six adapters have no real body yet; each has native controls with
   substitute bodies.
-- Accepted authentic run on 2027-01-01 at `813f88b5` through the loop
-  (acquisition `dsh-gl-dshxsry0`): 72 of 72 presentations matched, 35 entries
+- Accepted authentic run on 2027-01-01 at `b8eb18f3` through the loop
+  (acquisition `dsh-gl-r7co228_`): 72 of 72 presentations matched, 35 entries
   reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
   invocation 48,049. Process reaped and display settings restored.
 - The harness guard does not cover hook installation in `eu4_gl_live.cpp`; use
