@@ -913,6 +913,7 @@ int eu4_gl_capture_shadow_probe_enter(int site, uint64_t *invocation);
 void eu4_gl_capture_shadow_probe_deadline(void);
 int eu4_gl_capture_shadow_probe_pending(void);
 int eu4_gl_capture_shadow_probe_open(void);
+void eu4_gl_capture_shadow_probe_rows(uint64_t invocation);
 void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation);
 }
 
@@ -966,6 +967,7 @@ extern "C" int eu4_gl_capture_shadow_test_compaction(const char *directory) {
         const int sites[] = {1, 1, 0, 1, 0};
         for (const int site : sites) {
             if (!eu4_gl_capture_shadow_probe_enter(site, &invocation)) return 0;
+            eu4_gl_capture_shadow_probe_rows(invocation);
             eu4_gl_capture_shadow_probe_settle(site, invocation);
         }
         if (!eu4_gl_capture_shadow_probe_enter(0, &invocation)) return 0;
@@ -979,7 +981,15 @@ extern "C" int eu4_gl_capture_shadow_test_compaction(const char *directory) {
         NSDictionary *shadow = report[@"gl_shadow"];
         NSArray *ids = [shadow[@"invocations"] valueForKey:@"id"];
         NSDictionary *site = [shadow[@"compacted"][@"sites"] firstObject];
-        return invocation == 6 && [ids isEqual:@[@3, @5, @6]] &&
+        // Only the two presentations' rows survive, renumbered in order.
+        NSDictionary *effects = @{@"rows": shadow[@"effects"] ?: @[]};
+        const bool rows =
+            [[report[@"submissions"] valueForKey:@"invocation"] isEqual:@[@3, @5]] &&
+            [[report[@"submissions"] valueForKey:@"sequence"] isEqual:@[@0, @1]] &&
+            [[report[@"lifecycle"] valueForKey:@"order"] isEqual:@[@0, @1]] &&
+            [[report[@"lifecycle"] valueForKey:@"before_submission"] isEqual:@[@0, @1]] &&
+            [[effects[@"rows"] valueForKey:@"order"] isEqual:@[@0, @1]];
+        return rows && invocation == 6 && [ids isEqual:@[@3, @5, @6]] &&
                [shadow[@"outcome"] isEqual:@"clean_coverage"] &&
                [shadow[@"compacted"][@"count"] isEqual:@3] &&
                [site[@"site"] isEqual:@1] && [site[@"reached"] isEqual:@3] &&

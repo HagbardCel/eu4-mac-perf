@@ -1156,6 +1156,18 @@ static void shadow_compact(Transaction &tx) {
     if (folded.count == 0) return;
     g_shadow_compacted += folded.count;
     [g_shadow_invocations setArray:kept];
+    // Lifecycle rows name their position among the submissions; move it with them.
+    NSMutableArray<NSNumber *> *position = [NSMutableArray arrayWithObject:@0];
+    for (NSDictionary *row in tx.submissions)
+        [position addObject:@(position.lastObject.unsignedIntegerValue +
+            ([folded containsObject:row[@"invocation"]] ? 0 : 1))];
+    for (NSUInteger i = 0; i < tx.lifecycle.count; ++i) {
+        NSMutableDictionary *row = [tx.lifecycle[i] mutableCopy];
+        row[@"before_submission"] =
+            position[[row[@"before_submission"] unsignedIntegerValue]];
+        tx.lifecycle[i] = row;
+    }
+    shadow_drop_rows(tx.lifecycle, @"order", folded, &tx.metadata_bytes);
     shadow_drop_rows(tx.submissions, @"sequence", folded, &tx.metadata_bytes);
     shadow_drop_rows(tx.shadow_effects, @"order", folded, nullptr);
 }
@@ -3522,6 +3534,18 @@ extern "C" int eu4_gl_capture_shadow_probe_pending(void) {
 
 extern "C" int eu4_gl_capture_shadow_probe_open(void) {
     return g_acquisition.load() != nullptr;
+}
+
+// One submission, effect and lifecycle row owned by the invocation.
+extern "C" void eu4_gl_capture_shadow_probe_rows(uint64_t invocation) {
+    Transaction *tx = g_acquisition.load();
+    if (tx == nullptr) return;
+    retain_metadata(*tx, tx->lifecycle, @{@"invocation": @(invocation),
+        @"order": @(tx->lifecycle.count), @"before_submission": @(tx->submissions.count)});
+    retain_metadata(*tx, tx->submissions, @{@"invocation": @(invocation),
+        @"sequence": @(tx->submissions.count)});
+    [tx->shadow_effects addObject:@{@"invocation": @(invocation),
+        @"order": @(tx->shadow_effects.count)}];
 }
 
 extern "C" void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation) {

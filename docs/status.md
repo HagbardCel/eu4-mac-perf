@@ -16,9 +16,12 @@ and [evidence rules](evidence.md); the plan is
 - The six adapters have no real body yet; only `draw_2d_lines` has a native
   control with a substitute body. `update_vertex_buffer_multiple` assumes its
   ranges are written consecutively from the buffer start.
-- No authentic run exists for the current source. The last one (`986e510a`,
-  acquisition `dsh-gl-7h4lxl19`) matched 72 consecutive presentations and first
-  reported `_GfxDraw2dLines` as missing at invocation 48,049.
+- The first loop run on 2027-01-01 (acquisition `dsh-gl-f5eotpnu`) reached
+  `_GfxDraw2dLines` at invocation 48,049 after 72 presentations, but the
+  verifier rejected it because lifecycle rows of folded frames were retained.
+  That is fixed and the retained rows verify offline after the same folding; no
+  accepted authentic run exists for the current source. The last accepted one is
+  `986e510a` (acquisition `dsh-gl-7h4lxl19`).
 - The loop stops at the first discrepancy. Offline replay and the inner loop are
   not built.
 
