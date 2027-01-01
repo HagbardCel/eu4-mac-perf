@@ -411,7 +411,14 @@ Corrects the optional adapters, adds their controls and refuses a candidate that
 changes the harness. Census: 101,339 (`95b03d4b`) to 101,624 (**+285**: live
 +51, qualification +190, acquisition +23, tests +21). Proposed removals were
 dropped because each one removed a check or diagnostic; no reduction results.
-The ceiling for the PR remains unapproved.
+The ceiling was unapproved at this point; see the next entry.
+
+### PR #396 ceiling approval and folding check (2027-01-01, approved)
+
+The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This
+covers the Phase 0 growth recorded above, including the transferred renderer
+work. The folding check and its controls bring the census to **101,712** (+88:
+acquisition +51, qualification +37), **288 below** the ceiling.
 
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 
