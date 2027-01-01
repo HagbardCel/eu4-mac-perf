@@ -1126,11 +1126,8 @@ library. A G function experiment additionally binds
 `--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
 strictly inside `.build`, with the live identities required); it requires the
 same launch envelope as rendering capture (`--live-capture-lib` and a 15–120
-second limit) and does not change the original observer binding. That binding
-authorizes `gl-live` replacement; shadow execution is authorized separately by
-adding `--live-gl-shadow`, which requires `--live-candidate-gl` and extends the
-allowed modes with `gl-shadow`. A `gl` trace never inherits a rendering
-candidate binding. The operator approves the
+second limit) and does not change the original observer binding. A `gl` trace
+never inherits a rendering candidate binding. The operator approves the
 executable, observer, window probe and display libraries by digest. The window
 probe is built from the maintained `tools/window_probe.mm` and reports active
 displays, per-window placement and focus checks, and `all_layer_window_count`
@@ -1197,8 +1194,9 @@ environment (`EU4_GL_LIVE_EXECUTABLE_SHA256` and, when selected,
 the effective request, observer checks and launch receipt. A reconstructed-GL
 acquisition is candidate evidence even when the executable matches the
 original and is excluded from original-only staging. The observer retains the installation record from the committed slots.
-`--gl-shadow` prepares the bounded Phase 0 shadow request for the same
-`--live-candidate-gl` binding: `mode: "gl-shadow"`, the complete registered site
+Shadow execution is not a DSH tool:
+[`tools.shadow_loop`](../tools/shadow_loop.py) runs it from the trusted
+checkout. The shadow request is `mode: "gl-shadow"`, the complete registered site
 selection and explicit `duration_ms`/`max_bytes` limits (defaulting to 30 s and
 256 MiB only when omitted from the request). The launcher binds
 `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`; the observer validates committed

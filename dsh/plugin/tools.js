@@ -413,17 +413,17 @@ export const DEFINITIONS = [
   {
     name: 'eu4_capture',
     live: true,
-    description: 'Acquire verified observations in the operator-bound display. With mode gl, gl-live, gl-shadow or metal-live, '
+    description: 'Acquire verified observations in the operator-bound display. With mode gl, gl-live or metal-live, '
       + 'pass {"selection":{"present_indices":[1,302,613]}} for selected engine presentations, or '
       + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
       + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
-      + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. With mode gl-shadow, selection is bounded by duration_ms and max_bytes (defaults 30 s / 256 MiB). '
+      + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. '
       + 'For multi-submission or partial-clear metal-live captures past startup uploads, pass max_bytes: 2147483648 if needed. '
       + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
       explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
-      mode: { type: 'string', enum: ['metal-live', 'gl', 'gl-live', 'gl-shadow'], description: 'Run Metal, original GL, reconstructed GL or a reconstructed-GL/O shadow directly.' },
+      mode: { type: 'string', enum: ['metal-live', 'gl', 'gl-live'], description: 'Run Metal, original GL or reconstructed GL directly.' },
       prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
       site: { type: 'string', description: 'Reconstructed GL installation selector, including all.' },
       selection: { type: 'object', additionalProperties: true,
@@ -438,21 +438,21 @@ export const DEFINITIONS = [
       if (config.session.science)
         operator.scientificMetal = config.scientificMetal
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
-      if (args.mode !== undefined && !['metal-live', 'gl', 'gl-live', 'gl-shadow'].includes(args.mode))
-        throw new ToolError('mode must be metal-live, gl, gl-live or gl-shadow when supplied')
+      if (args.mode !== undefined && !['metal-live', 'gl', 'gl-live'].includes(args.mode))
+        throw new ToolError('mode must be metal-live, gl or gl-live when supplied')
       if (args.mode !== undefined && args.request !== undefined)
         throw new ToolError(`request cannot be combined with direct mode ${args.mode}`)
       if (args.prepared_association !== undefined && args.mode !== 'metal-live')
         throw new ToolError('prepared_association requires mode metal-live')
       if (args.selection !== undefined && (args.mode === undefined || !isRecord(args.selection)))
-        throw new ToolError('selection requires mode gl, gl-live, gl-shadow or metal-live and a JSON object')
-      if (args.site !== undefined && !['gl-live', 'gl-shadow'].includes(args.mode)) throw new ToolError('site requires mode gl-live or gl-shadow')
+        throw new ToolError('selection requires mode gl or gl-live or metal-live and a JSON object')
+      if (args.site !== undefined && args.mode !== 'gl-live') throw new ToolError('site requires mode gl-live')
       const selection = args.selection === undefined ? [] : ['--selection', JSON.stringify(args.selection)]
       if (args.mode === 'metal-live')
         return ['acquire-metal', JSON.stringify(operator), ...selection, ...(args.prepared_association === undefined
           ? [] : ['--prepared-association', required(args.prepared_association, 'prepared_association')])]
-      if (args.mode === 'gl' || args.mode === 'gl-live' || args.mode === 'gl-shadow')
-        return ['acquire-gl', JSON.stringify(operator), ...(args.mode !== 'gl' ? ['--mode', args.mode] : []),
+      if (args.mode === 'gl' || args.mode === 'gl-live')
+        return ['acquire-gl', JSON.stringify(operator), ...(args.mode === 'gl-live' ? ['--mode', args.mode] : []),
           ...optional([], '--site', args.site), ...selection]
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
     },
