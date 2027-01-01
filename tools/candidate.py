@@ -112,17 +112,47 @@ def gl_live_registration_inventory() -> dict[str, dict]:
             else:
                 current.append(char)
         parts.append("".join(current).strip())
+        qualifiers = {"const", "volatile", "restrict", "__restrict", "__restrict__",
+                      "struct", "class", "enum", "union", "typename"}
+        floats = {"float", "double", "GLfloat", "GLdouble", "GLclampf", "GLclampd"}
+        unsigned = {
+            "unsigned", "size_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+            "uintptr_t", "uintmax_t", "uint_least8_t", "uint_least16_t",
+            "uint_least32_t", "uint_least64_t", "uint_fast8_t", "uint_fast16_t",
+            "uint_fast32_t", "uint_fast64_t", "bool", "_Bool", "GLenum",
+            "GLboolean", "GLuint", "GLushort", "GLubyte", "GLbitfield",
+            "GLuint64", "GLuint64EXT",
+        }
+        signed = {
+            "signed", "short", "int", "long", "int8_t", "int16_t", "int32_t",
+            "int64_t", "intptr_t", "intmax_t", "ptrdiff_t", "ssize_t",
+            "int_least8_t", "int_least16_t", "int_least32_t", "int_least64_t",
+            "int_fast8_t", "int_fast16_t", "int_fast32_t", "int_fast64_t",
+            "GLint", "GLshort", "GLbyte", "GLsizei", "GLintptr", "GLsizeiptr",
+            "GLint64", "GLint64EXT", "GLfixed", "GLclampx",
+        }
+        type_words = qualifiers | floats | unsigned | signed | {"void"}
         result: list[str] = []
         for part in parts:
             if not part:
                 raise InspectionError("an authoritative GL registration parameter is malformed")
-            if "*" in part:
+            tokens = re.findall(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*|\*", part)
+            if not tokens:
+                raise InspectionError("an authoritative GL registration parameter is malformed")
+            # The final declarator identifier names the parameter; it is not
+            # evidence of the parameter's type.
+            if tokens[-1] != "*" and tokens[-1].rsplit("::", 1)[-1] not in type_words:
+                tokens.pop()
+            if "*" in tokens:
                 result.append("ptr")
-            elif "double" in part or "float" in part:
+                continue
+            names = [token.rsplit("::", 1)[-1] for token in tokens
+                     if token not in qualifiers]
+            if any(name in floats for name in names):
                 result.append("float")
-            elif any(token in part for token in ("uint", "unsigned", "size_t")):
+            elif any(name in unsigned for name in names):
                 result.append("unsigned")
-            elif any(token in part for token in ("int", "short", "long", "ssize_t")):
+            elif any(name in signed for name in names):
                 result.append("signed")
             else:
                 raise InspectionError(

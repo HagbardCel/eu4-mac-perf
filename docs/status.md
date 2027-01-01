@@ -15,6 +15,25 @@ dispatch; four ABI-uncertain dependencies fail closed as
 `unsupported_dependency` incomplete results; `_GfxInitializeRenderTargetTexture`
 and `_GfxResolveTexture` remain internal callees of shadowed parent bodies.
 
+The charter and PR #396 refactor (`docs/agents-charter`, 2026-12-31/2027-01-01)
+condenses `AGENTS.md` to 86 lines and moves procedural detail into
+[architecture](architecture.md#charter-operating-detail) and
+[budget](budget.md); `AGENTS.migration.md` is unchanged. The shadow runtime is
+split into backend-neutral `renderer/live/shadow_core.{h,cpp}` (call lifecycle,
+observer admission, object identity/tombstone tracking, the engine master
+contract and generic missing/uncertain boundary reporting) and the GL adapter
+`renderer/live/eu4_gl_shadow.cpp` (context, drawable, capabilities, engine-GL
+creation and resource/frame readback). `gl_shadow_contract.h` is removed in
+favor of the shared drawable spec and a backend-neutral outcome header.
+Six missing-boundary and four uncertain-boundary stubs are now generated from
+the authoritative site rows; missing boundaries capture a compact direct input
+header instead of per-selector payload loops, and custom multi-range capture is
+deferred to Phase 1. Native controls moved to
+`validation/shadow_controls.mm`; no test suite remains embedded in the shadow
+runtime or the capture interposer. The Python verifier is table-driven from
+`gl_live_sites.h`, and `tools/candidate.py` strips parameter identifiers before
+classifying argument types (including bool, GLenum and GLboolean).
+
 The shadow now uses the shared invisible native drawable
 (`renderer/gl/drawable.mm`) with an independent share group and an offscreen
 window that is never ordered onscreen. G and O use the same class of default
@@ -41,9 +60,10 @@ for every present before a credited issue, zero missing observations and a
 failure only at the issue itself. The observer keeps one G drawable context for
 Phase 0, applies `GL_FRAMEBUFFER_SRGB` in place and stops incomplete before
 touching the context when extent or attachment format changes. Full-width
-argument records preserve IEEE float bits and types. Missing boundaries snapshot
-their consumed inputs including all upload ranges and the verifier enforces
-each contract's full typed ABI and named input extents; compressed texture
+argument records preserve IEEE float bits and types. Missing boundaries are
+generated from the authoritative rows, snapshot a compact direct input header
+and are verified only for their typed ABI and non-empty input evidence;
+custom multi-range payload capture is deferred to Phase 1. Compressed texture
 formats 1–6 use the shared checked bound-level read in
 `renderer/gl/readback.h`, which verifies driver format, extent and compressed
 size before allocation, compares admitted O/G level descriptors before payloads
@@ -58,16 +78,16 @@ mismatches, and applies these checks to discrepancy outcomes as well as clean
 coverage. DSH shadow authorization remains explicit via `--live-gl-shadow`.
 
 Verification completed locally: both Release architectures build; the full
-Python suite passes 419 tests (4 skipped); `eu4-live-host` passes 460 arm64 /
-467 x86-64 native checks including shared native-drawable single-sample/MSAA
+Python suite passes 420 tests (4 skipped); `eu4-live-host` passes 459 arm64 /
+466 x86-64 native checks including shared native-drawable single-sample/MSAA
 equivalence, two presentations, deliberate G-only change, in-place sRGB toggle
 and resize refusal after live G shader/texture creation, compressed-size
 mismatch, cubemap face identity, bound pixel-pack and read-buffer restoration
 with a distinct FBO bound, linear/sRGB descriptor divergence, actual compressed
 readback, foreign-owner refusal, deadline settlement without premature
-publication, typed fractional width, upload-range evidence and a missed G
-binding transition; DSH plugin integration passes 35/35; `git diff --check` is
-clean.
+publication, typed fractional width, compact boundary input evidence and a
+missed G binding transition; DSH plugin integration passes 35/35; `git diff
+--check` is clean.
 
 **Authentic Phase 0 result (2026-12-31, clean revision `36b69bd6`):**
 acquisition `/Users/fabian/eu4-science/research/dsh-gl-yaemdv4_/gl-shadow`
@@ -95,6 +115,10 @@ artifact and is superseded; the earlier `dsh-gl-hj9ln_5m` acquisition from
 intermediate diagnostics before `36b69bd6` are not accepted. The budget split
 and the outstanding operator approval requirement
 are in the Phase 0 budget entry.
+
+This authentic result belongs to the pre-refactor `36b69bd6` runtime. The
+refactored commit requires one fresh clean admitted `gl-shadow` launch before
+merge; that reacquisition is not run in the development worktree.
 
 ## Migration orientation
 

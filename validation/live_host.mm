@@ -74,7 +74,6 @@ int eu4_gl_shadow_test_missing_boundary(void);
 int eu4_gl_shadow_test_foreign_owner(void);
 int eu4_gl_shadow_test_missing_2d_line_width(void);
 int eu4_gl_shadow_test_texture_level_descriptors(void);
-int eu4_gl_shadow_test_update_vertex_buffer_multiple_inputs(void);
 int eu4_gl_shadow_test_master_binding_transition(void);
 int eu4_gl_shadow_test_missing_producer_attribution(void);
 int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle);
@@ -3421,8 +3420,6 @@ void control_shadow_execution_controls() {
           c, "draw2d-lines width argument did not retain its IEEE bits and type");
     check(eu4_gl_shadow_test_texture_level_descriptors(),
           c, "texture level descriptor mismatch was not a resource divergence");
-    check(eu4_gl_shadow_test_update_vertex_buffer_multiple_inputs(),
-          c, "update-vertex-buffer-multiple evidence omitted its upload ranges");
     check(eu4_gl_shadow_test_master_binding_transition(),
           c, "missed G binding transition was concealed by master synchronization");
     check(eu4_gl_shadow_test_missing_producer_attribution(),

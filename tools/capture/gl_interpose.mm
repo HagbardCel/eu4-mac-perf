@@ -27,14 +27,14 @@
 #include <execinfo.h>
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
-#include "live/gl_shadow_contract.h"
+#include "gl/drawable.h"
+#include "live/shadow_contract.h"
 #include "draw_semantics.h"
 #include "process_identity.h"
 #include "workload_io.h"
 
-#ifdef EU4_GL_CAPTURE_TEST_HOST
 #pragma clang diagnostic ignored "-Wunused-function"
-#endif
+
 
 #if defined(__x86_64__)
 #define EU4_PROCESS_ARCHITECTURE "x86_64"
@@ -755,12 +755,12 @@ static void shadow_adopt_transaction_context(Transaction &tx, CGLContextObj curr
 
 static const char *shadow_outcome_text(int outcome) {
     switch (outcome) {
-        case EU4_GL_SHADOW_OUTCOME_DISPATCHED: return "dispatched";
-        case EU4_GL_SHADOW_OUTCOME_DISPATCH_FAILED: return "dispatch_failed";
-        case EU4_GL_SHADOW_OUTCOME_NESTED: return "nested";
-        case EU4_GL_SHADOW_OUTCOME_UNIMPLEMENTED: return "unimplemented";
-        case EU4_GL_SHADOW_OUTCOME_PREPARATION_FAILED: return "preparation_failed";
-        case EU4_GL_SHADOW_OUTCOME_MISSING_PRODUCER: return "missing_producer";
+        case EU4_SHADOW_OUTCOME_DISPATCHED: return "dispatched";
+        case EU4_SHADOW_OUTCOME_DISPATCH_FAILED: return "dispatch_failed";
+        case EU4_SHADOW_OUTCOME_NESTED: return "nested";
+        case EU4_SHADOW_OUTCOME_UNIMPLEMENTED: return "unimplemented";
+        case EU4_SHADOW_OUTCOME_PREPARATION_FAILED: return "preparation_failed";
+        case EU4_SHADOW_OUTCOME_MISSING_PRODUCER: return "missing_producer";
         default: return "pending";
     }
 }
@@ -863,7 +863,7 @@ void eu4_gl_capture_shadow_incomplete(const char *reason) {
 }
 
 extern "C" __attribute__((visibility("default")))
-int eu4_gl_capture_shadow_drawable(Eu4GlShadowDrawable *out) {
+int eu4_gl_capture_shadow_drawable(Eu4GlDrawableSpec *out) {
     if (out == nullptr) return 1;
     memset(out, 0, sizeof *out);
     if (!getenv("EU4_GL_CAPTURE_REQUEST")) return 1;
@@ -1908,7 +1908,7 @@ static void observe_activation(NSOpenGLContext *context, SEL selector) {
     pthread_mutex_unlock(&g_transaction_lock);
 }
 
-#ifndef EU4_GL_CAPTURE_TEST_HOST
+#ifndef EU4_LIVE_TESTING
 __attribute__((constructor)) static void install_cocoa_observation() {
     if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
     Class context = objc_getClass("NSOpenGLContext");
@@ -2901,7 +2901,7 @@ static void *capture_lookup(void *handle, const char *name) {
     EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nubv), EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nuiv), \
     EU4_REFUSE_IMMEDIATE(glVertexAttrib4Nusv)
 
-#ifndef EU4_GL_CAPTURE_TEST_HOST
+#ifndef EU4_LIVE_TESTING
 __attribute__((used)) static const struct {
     const void *replacement;
     const void *replacee;
@@ -2958,9 +2958,9 @@ __attribute__((used)) static const struct {
 #undef EU4_REFUSE_IMMEDIATE_PAIR
 #undef EU4_REFUSE_IMMEDIATE
 
-#ifdef EU4_GL_CAPTURE_TEST_HOST
-static NSMutableArray *shadow_test_invocations;
-static void shadow_test_clear(void) {
+// Small native-test helpers for the shadow observer deadline settlement. The
+// validation checks and assertions live in validation/shadow_controls.mm.
+static void shadow_probe_clear_state(void) {
     pthread_mutex_lock(&g_transaction_lock);
     Transaction *tx = g_acquisition.load();
     if (tx != nullptr) {
@@ -2973,8 +2973,8 @@ static void shadow_test_clear(void) {
     pthread_mutex_unlock(&g_transaction_lock);
 }
 
-static int shadow_test_setup(const char *directory) {
-    shadow_test_clear();
+static int shadow_probe_setup_state(const char *directory) {
+    shadow_probe_clear_state();
     pthread_mutex_lock(&g_transaction_lock);
     g_config.gl_shadow = true;
     g_config.enabled = 1;
@@ -3023,52 +3023,40 @@ static int shadow_test_setup(const char *directory) {
     return 1;
 }
 
-extern "C" int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle) {
-    if (directory == nullptr || !shadow_test_setup(directory)) return 0;
-    NSString *observation = [[NSString stringWithUTF8String:directory]
-        stringByAppendingPathComponent:@"observation.json"];
-    uint64_t invocation = 0;
-    const int admitted = shadow_entered_impl(
-        0, &invocation, 42, 0x1234, 0, 0);
-    if (!admitted || invocation != 1 || g_acquisition.load() == nullptr)
-        return 0;
-    acquisition_deadline(nullptr);
-    Transaction *tx = g_acquisition.load();
-    const bool pending = tx != nullptr && tx->forwarding &&
-        g_shadow_duration_reached && g_shadow_close_pending;
-    uint64_t refused = 0;
-    const int stopped = shadow_entered_impl(
-        0, &refused, 42, 0x1234, 0, 0);
-    if (!pending || stopped != 0) return 0;
-    if (!settle) {
-        const bool missing = ![[NSFileManager defaultManager]
-            fileExistsAtPath:observation];
-        shadow_test_clear();
-        return missing ? 1 : 0;
+extern "C" int eu4_gl_capture_shadow_probe_setup(const char *directory) {
+    if (directory == nullptr) return 0;
+    @autoreleasepool {
+        return shadow_probe_setup_state(directory);
     }
-    g_shadow_present_observed = true;
-    shadow_set_present_comparison(invocation, @"matched");
-    shadow_outcome_impl(invocation, EU4_GL_SHADOW_OUTCOME_DISPATCHED);
-    shadow_left_impl("present", invocation);
-    if (g_acquisition.load() != nullptr) return 0;
-    NSData *data = [NSData dataWithContentsOfFile:observation];
-    NSDictionary *report = data == nil ? nil :
-        [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    NSDictionary *shadow = [report isKindOfClass:NSDictionary.class]
-        ? report[@"gl_shadow"] : nil;
-    NSArray *invocations = [shadow isKindOfClass:NSDictionary.class]
-        ? shadow[@"invocations"] : nil;
-    NSDictionary *record = invocations.count == 1 &&
-        [invocations[0] isKindOfClass:NSDictionary.class]
-        ? invocations[0] : nil;
-    const int ok = [report[@"status"] isEqual:@"complete"] &&
-        [shadow[@"outcome"] isEqual:@"clean_coverage"] &&
-        record != nil && [record[@"outcome"] isEqual:@"dispatched"] &&
-        [record[@"comparison"] isEqual:@"matched"];
-    return ok ? 1 : 0;
 }
 
-extern "C" void eu4_gl_capture_shadow_test_cleanup(void) {
-    shadow_test_clear();
+extern "C" void eu4_gl_capture_shadow_probe_cleanup(void) {
+    @autoreleasepool {
+        shadow_probe_clear_state();
+    }
 }
-#endif
+
+extern "C" int eu4_gl_capture_shadow_probe_enter(uint64_t *invocation) {
+    return shadow_entered_impl(0, invocation, 42, 0x1234, 0, 0);
+}
+
+extern "C" void eu4_gl_capture_shadow_probe_deadline(void) {
+    acquisition_deadline(nullptr);
+}
+
+extern "C" int eu4_gl_capture_shadow_probe_pending(void) {
+    Transaction *tx = g_acquisition.load();
+    return tx != nullptr && tx->forwarding && g_shadow_duration_reached &&
+           g_shadow_close_pending;
+}
+
+extern "C" int eu4_gl_capture_shadow_probe_open(void) {
+    return g_acquisition.load() != nullptr;
+}
+
+extern "C" void eu4_gl_capture_shadow_probe_settle(uint64_t invocation) {
+    g_shadow_present_observed = true;
+    shadow_set_present_comparison(invocation, @"matched");
+    shadow_outcome_impl(invocation, EU4_SHADOW_OUTCOME_DISPATCHED);
+    shadow_left_impl("present", invocation);
+}

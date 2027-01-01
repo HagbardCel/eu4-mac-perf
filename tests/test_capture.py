@@ -4298,6 +4298,15 @@ class ShadowCaptureTests(unittest.TestCase):
             self.assertIn(fragment, " ".join(all_problems(verdict)))
 
         fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        zero = self.clean_report(fixture)
+        zero["invocations"] = [self.invocation(compiled, "shader")]
+        result, _ = self.acquire(fixture, report=zero, pixels=None)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("the clean coverage has no compared presentation",
+                      " ".join(all_problems(result)))
+
+        fixture = self.fixture()
         report, pixels = self.report(fixture)
         report["limits"]["retained_bytes"] = 8
         result, _ = self.acquire(fixture, report=report, pixels=pixels)
@@ -4372,6 +4381,14 @@ class ShadowCaptureTests(unittest.TestCase):
             presentation_invocation=1))
         self.assertFalse(result["ok"], result)
         self.assertIn("not the issue invocation", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["frame"].update(
+            presentation_invocation=0))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no authoritative presentation identity", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["issue"].update(
+            site_presentation=99))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("issue presentation count disagrees", " ".join(all_problems(result)))
 
     def test_shadow_verifier_rejects_broken_prefix_and_unsupported_work(self):
         fixture = self.fixture()
@@ -4392,6 +4409,16 @@ class ShadowCaptureTests(unittest.TestCase):
         result = acquire_report(failed_prefix)
         self.assertFalse(result["ok"], result)
         self.assertIn("pre-issue top-level invocation did not complete successfully",
+                      " ".join(all_problems(result)))
+
+        def trailing_nested(item):
+            item["invocations"].append(self.invocation(
+                compiled, "shader", "nested", parent=2))
+            item["frame"]["presentation_invocation"] = 4
+
+        result = acquire_report(trailing_nested)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("does not end the invocation prefix",
                       " ".join(all_problems(result)))
 
         def deleted_startup(item):
@@ -4552,6 +4579,41 @@ class ShadowCaptureTests(unittest.TestCase):
                       " ".join(result["scientific"]["problems"]))
         self.assertNotIn("does not correspond", " ".join(all_problems(result)))
 
+    def test_shadow_boundary_inventory_derives_types_from_declarations(self):
+        header = (
+            '#define EU4_GL_LIVE_SITES(X) \\\n'
+            '    X(types, TYPES, 0x1, 0x1, "types", p, p, void, live, shadow, '
+            '(void *uint_name, int float_name, unsigned double_name, GLboolean int_flag, '
+            'bool uint_flag, GLenum short_mode), '
+            '(uint_name, float_name, double_name, int_flag, uint_flag, short_mode))\n'
+            '#define EU4_GL_SHADOW_MISSING_SITES(X) \\\n'
+            '    X(boundary, BOUNDARY, 0x2, 0x2, "boundary", p, wrapper, '
+            '(const void *const *uint_buffers, double float_gain, std::int64_t int_count, '
+            'GLint size_point, GLuint uint_size, _Bool ok), ())\n'
+            '#define EU4_GL_SHADOW_UNCERTAIN_SITES(X) \\\n'
+            '    X(uncertain, UNCERTAIN, 0x3, 0x3, "uncertain", p, wrapper, (void), ())\n'
+        )
+        with mock.patch.object(Path, "read_text", return_value=header):
+            artifacts.gl_live_registration_inventory.cache_clear()
+            try:
+                inventory = artifacts.gl_live_registration_inventory()
+            finally:
+                artifacts.gl_live_registration_inventory.cache_clear()
+        self.assertEqual(
+            inventory["live"]["types"]["arguments"],
+            ["ptr", "signed", "unsigned", "unsigned", "unsigned", "unsigned"])
+        self.assertEqual(
+            inventory["boundaries"]["boundary"]["arguments"],
+            ["ptr", "float", "signed", "signed", "unsigned", "unsigned"])
+        unsupported = header.replace("GLuint uint_size", "NSUInteger uint_size")
+        with mock.patch.object(Path, "read_text", return_value=unsupported):
+            artifacts.gl_live_registration_inventory.cache_clear()
+            try:
+                with self.assertRaisesRegex(artifacts.InspectionError, "unsupported"):
+                    artifacts.gl_live_registration_inventory()
+            finally:
+                artifacts.gl_live_registration_inventory.cache_clear()
+
     def test_shadow_verifier_preserves_typed_missing_boundary_inputs(self):
         fixture = self.fixture()
         compiled, _installed_text, hooks = self.records(fixture)
@@ -4592,15 +4654,9 @@ class ShadowCaptureTests(unittest.TestCase):
             return report, pixels
 
         line_args = "0x1,0x5,0x2,0x3,0x3fc00000,0x0"
-        line_inputs = (f"408:{sha256_bytes(bytes(408))},16:{sha256_bytes(bytes(16))},"
-                       f"40:{sha256_bytes(bytes(40))},120:{sha256_bytes(bytes(120))}")
-        line_witness = {
-            "boundary_invocation": 2, "caller_rva": "0x15eae7c",
-            "context": "0x2000", "expected_missing_boundary": "missing_draw_2d_lines",
-            "forwarded": True, "kind": "glEnd", "sequence": 0, "thread": 1,
-        }
+        line_input = f"1:{sha256_bytes(b'x')}"
 
-        def line_acquire(report, pixels, *, witness=None):
+        def acquire_boundary(report, pixels, *, witness=None):
             def observation(observation):
                 if witness is not None:
                     observation["submissions"].append(dict(witness))
@@ -4609,59 +4665,66 @@ class ShadowCaptureTests(unittest.TestCase):
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args=line_args, inputs=line_inputs)
-        result, _ = line_acquire(report, pixels, witness=line_witness)
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
         self.assertTrue(result["ok"], result)
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,unsigned,none",
-            args=line_args, inputs=line_inputs)
-        result, _ = line_acquire(report, pixels, witness=line_witness)
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("argument types disagree with its ABI", " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args=line_args, inputs=f"1:{sha256_bytes(b'x')}")
-        result, _ = line_acquire(report, pixels, witness=line_witness)
+            args=line_args, inputs="none")
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("lacks its complete typed input evidence",
                       " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args="0x1,0x100000005,0x2,0x3,0x3fc00000,0x0", inputs=line_inputs)
-        result, _ = line_acquire(report, pixels, witness=line_witness)
+            args=line_args, inputs=f"0:{sha256_bytes(b'')}")
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args="0x1,0x100000005,0x2,0x3,0x3fc00000,0x0", inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("argument widths or unused slots disagree with its ABI",
                       " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args="0x1,0x5,0x2,0x3,0x3fc00000,0x1", inputs=line_inputs)
-        result, _ = line_acquire(report, pixels, witness=line_witness)
+            args="0x1,0x5,0x2,0x3,0x3fc00000,0x1", inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("argument widths or unused slots disagree with its ABI",
                       " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
-            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args=line_args, inputs=line_inputs)
-        result, _ = line_acquire(report, pixels)
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,long,none",
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
-        self.assertIn("lacks its pinned glEnd witness", " ".join(all_problems(result)))
+        self.assertIn("lacks input or effect evidence", " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args=line_args, inputs=line_inputs)
-        result, _ = line_acquire(report, pixels,
-                                 witness={**line_witness, "caller_rva": "0x1234"})
+            args="0x1,0x5,0x2,0x3,0x100000000,0x0", inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
-        self.assertIn("not its pinned glEnd", " ".join(all_problems(result)))
+        self.assertIn("lacks input or effect evidence", " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
-            args=line_args, inputs=line_inputs)
+            args=line_args, inputs=line_input)
         report["invocations"][-1] = self.invocation(
             compiled, "draw", "unimplemented")
         report["issue"].update(
@@ -4670,28 +4733,25 @@ class ShadowCaptureTests(unittest.TestCase):
             detail=(report["issue"]["detail"].replace(
                 "missing callable boundary for _GfxDraw2dLines",
                 "missing callable boundary for _GfxDraw")))
-        result, _ = line_acquire(report, pixels, witness=line_witness)
+        result, _ = acquire_boundary(report, pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("no callable missing boundary", " ".join(all_problems(result)))
 
-        update_args = "0x1,0x2,0x3,0x4,0x1,0x0"
-        update_inputs = (f"408:{sha256_bytes(bytes(408))},12:{sha256_bytes(bytes(12))},"
-                         f"4:{sha256_bytes(bytes(4))},24:{sha256_bytes(bytes(24))}")
         report, pixels = boundary_report(
-            "missing_update_vertex_buffer_multiple",
-            arg_types="ptr,ptr,ptr,ptr,signed,none",
-            args=update_args, inputs=update_inputs)
-        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+            "missing_destroy_index_buffer", arg_types="ptr,none,none,none,none,none",
+            args="0x1,0x0,0x0,0x0,0x0,0x0", inputs=line_input)
+        witness = {
+            "boundary_invocation": 2, "caller_rva": "0x1234",
+            "context": "0x2000", "expected_missing_boundary": "missing_destroy_index_buffer",
+            "forwarded": True, "kind": "glEnd", "sequence": 0, "thread": 1,
+        }
+        result, _ = acquire_boundary(report, pixels, witness=witness)
         self.assertTrue(result["ok"], result)
 
-        report, pixels = boundary_report(
-            "missing_update_vertex_buffer_multiple",
-            arg_types="ptr,ptr,ptr,ptr,signed,none",
-            args=update_args, inputs=update_inputs.rsplit(",", 1)[0])
-        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        result, _ = acquire_boundary(
+            report, pixels, witness={**witness, "boundary_invocation": 1})
         self.assertFalse(result["ok"], result)
-        self.assertIn("lacks its complete typed input evidence",
-                      " ".join(all_problems(result)))
+        self.assertIn("lacks its issue binding", " ".join(all_problems(result)))
 
     def test_shadow_request_native_identity_receipt(self):
         fixture = self.fixture()

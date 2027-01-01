@@ -223,6 +223,52 @@ divergence was an offscreen-FBO drawable artifact and is superseded;
 intermediate diagnostics before `36b69bd6` are not accepted. The historical
 acquisition `dsh-gl-09jv3dov` remains retained as historical diagnosis.
 
+### Charter and PR #396 refactor (2027-01-01)
+
+The [AGENTS.md](../AGENTS.md) charter rework is commit `d000d485` on
+`docs/agents-charter`; it condenses the charter to 86 lines, moves procedural
+detail into [architecture](architecture.md#charter-operating-detail) and this
+budget, and leaves `AGENTS.migration.md` byte-identical. Documentation is
+outside the source census, so that commit has no harness LOC effect.
+
+The follow-on PR #396 refactor splits the backend-neutral shadow lifecycle and
+engine master contract into `renderer/live/shadow_core.{h,cpp}`, leaves the GL
+context/drawable/readback adapter in `renderer/live/eu4_gl_shadow.cpp`,
+generates missing/uncertain boundary stubs from the authoritative site rows,
+relocates native controls to `validation/shadow_controls.mm`, removes the
+capture-interposer deadline test block, makes the Python boundary verifier
+table-driven and fixes identifier/type parsing in `tools/candidate.py`. The
+measured change against `efb8c7ce` is:
+
+| Refactor scope | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow core, GL adapter, headers and deleted duplicate contract (`renderer/live/`) | 1,693 | 2,825 | −1,132 |
+| Native shadow controls relocated to `validation/` | 930 | 3 | +927 |
+| Python verifier and candidate argument parser (`tools/capture.py`, `tools/candidate.py`) | 42 | 76 | −34 |
+| Python shadow tests (`tests/test_capture.py`) | 102 | 42 | +60 |
+| Capture observer (`tools/capture/gl_interpose.mm`) | 48 | 60 | −12 |
+| Build wiring (`CMakeLists.txt`) | 4 | 2 | +2 |
+| **Total** | **2,819** | **3,008** | **−189** |
+
+The grouped census is **100,022** maintained LOC after the refactor, against
+**100,211** at `efb8c7ce` and **88,456** at `a2c543d7`. The PR #396 incremental
+harness is therefore **9,743 net harness LOC** (100,022 − 88,456 − 1,823
+transferred), down 189 from 9,932. The plan's estimated target was
+approximately 6,400–6,850 incremental harness LOC; the actual remains
+**2,893–3,343 above that target**. The refactor did not meet the planned
+−3,100 to −3,500 reduction: relocating the test suite moves lines rather than
+removing them, and the GL adapter still retains the per-site prepare/finish
+boundaries. The remainder is reported as measured rather than compressed.
+Operator approval for the incremental harness increase remains required before
+merge; this refactor supplies none.
+
+Verification after the refactor: both Release architectures build; the full
+Python suite passes 420 tests with 4 skipped; `eu4-live-host` passes 459 arm64
+/ 466 x86-64 native checks; DSH plugin integration passes 35/35; `git diff
+--check` is clean. The clean authentic `gl-shadow` result at `36b69bd6` is
+retained as pre-refactor evidence; one fresh clean admitted launch on the
+refactored commit is still required before merge.
+
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 
 The operator requested the in-game route, in-profile capture-tool diagnosis and
