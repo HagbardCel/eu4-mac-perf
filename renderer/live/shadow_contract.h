@@ -39,7 +39,12 @@ typedef enum {
     EU4_VALUE_TEXTURE,         /* u8 readable, level description, pixels */
     EU4_VALUE_SCISSOR,         /* int32[4] */
     EU4_VALUE_TARGET,          /* u8 readable, RGBA8 pixels of the draw target */
-    EU4_VALUE_PRESENT,         /* hex digest of the presented frame */
+    EU4_VALUE_PRESENT,         /* Eu4ScenarioPresent */
 } Eu4ScenarioValue;
+
+typedef struct {
+    uint32_t width, height;
+    char sha256[64]; /* hex digest of the presented frame */
+} Eu4ScenarioPresent;
 
 #endif

@@ -69,6 +69,7 @@ int eu4_gl_shadow_test_index_lifecycle(void);
 int eu4_gl_shadow_test_single_sample_present(void);
 int eu4_gl_shadow_test_drawable_change(void);
 int eu4_gl_shadow_test_record_scenario(const char *directory);
+int eu4_gl_shadow_test_draw_target(void);
 int eu4_gl_shadow_test_restoration_failure(void);
 int eu4_gl_shadow_test_isolation_failure(void);
 int eu4_gl_shadow_test_missing_boundary(void);
@@ -3425,6 +3426,9 @@ void control_shadow_execution_controls() {
           c, "draw2d-lines width argument did not retain its IEEE bits and type");
     check(eu4_gl_shadow_test_optional_adapters(),
           c, "an optional adapter refused a faithful body or accepted a wrong one");
+    check(eu4_gl_shadow_test_draw_target(),
+          "shadow_execution_controls",
+          "the draw check read a target that does not receive the draw");
     check(eu4_gl_shadow_test_optional_body(),
           c, "a supplied optional body did not run as an ordinary shadowed entry");
     check(eu4_gl_shadow_test_texture_level_descriptors(),

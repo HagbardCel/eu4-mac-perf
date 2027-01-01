@@ -1489,11 +1489,14 @@ static void shadow_settle_scenario(Transaction &tx) {
     const uint64_t bytes = g_scenario.bytes();
     std::fprintf(stderr, "eu4_gl_capture: %s\n", g_scenario.summary().c_str());
     char digest[65] = {};
-    if (g_scenario.finish(digest) && g_shadow_issue_set) {
+    const bool written = g_scenario.finish(digest);
+    if (written && g_shadow_issue_set) {
         [tx.artifacts addObject:@{@"path": @EU4_SCENARIO_FILE, @"bytes": @(bytes),
                                   @"sha256": text(digest)}];
     } else {
         unlinkat(tx.directory, EU4_SCENARIO_FILE, 0);
+        if (g_shadow_issue_set)
+            shadow_mark_incomplete(&tx, @"shadow_scenario_unrecorded");
     }
 }
 

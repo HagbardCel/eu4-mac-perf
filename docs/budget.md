@@ -431,6 +431,11 @@ and up to three live runs. No consolidation precedes it. Census: **103,200**,
 
 Nothing is retired: no earlier path reproduces a live issue offline.
 
+The PR #398 review fixes (completeness check, draw buffer refusal, original
+presentation size, close failure) were approved with one further live run and a
+ceiling of **103,450**. Census: **103,337**, +137 (acquisition +20, live +23,
+qualification +38, tests +56), **113 below** the ceiling.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This

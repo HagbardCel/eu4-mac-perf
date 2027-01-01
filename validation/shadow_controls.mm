@@ -570,6 +570,39 @@ void fake_o_lines_paint(void **, std::int32_t, const float *, const float *color
 
 }  // namespace
 
+// The draw check reads one colour buffer and refuses any other target of a write.
+extern "C" int eu4_gl_shadow_test_draw_target(void) {
+    test_reset_shadow();
+    Eu4GlNativeDrawable *original = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
+                                    sizeof reason) != EU4_OK ||
+        !eu4_gl_native_drawable_make_current(original))
+        return 0;
+    GLuint framebuffer = 0, colors[2] = {};
+    glGenFramebuffers(1, &framebuffer);
+    glGenRenderbuffers(2, colors);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    for (int i = 0; i < 2; ++i) {
+        glBindRenderbuffer(GL_RENDERBUFFER, colors[i]);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 4, 4);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i,
+                                  GL_RENDERBUFFER, colors[i]);
+    }
+    std::vector<uint8_t> pixels;
+    const CGLContextObj context = CGLGetCurrentContext();
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    bool ok = read_draw_target(context, false, pixels) && pixels.size() == 64;
+    glDrawBuffer(GL_COLOR_ATTACHMENT1);
+    ok = ok && !read_draw_target(context, false, pixels);
+    const GLenum both[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(2, both);
+    ok = ok && !read_draw_target(context, false, pixels);
+    CGLSetCurrentContext(nullptr);
+    eu4_gl_native_drawable_close(&original);
+    return ok ? 1 : 0;
+}
+
 // Records a short scenario that ends at a missing function, for the replay
 // control. The recorded issue is written beside it.
 extern "C" int eu4_gl_shadow_test_record_scenario(const char *directory) {

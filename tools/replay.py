@@ -225,7 +225,10 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
         issue = observation["gl_shadow"]["issue"]
         row, = [row for row in observation["artifacts"] if row["path"] == scenario.FILE]
         verified = verified_file(acquisition, scenario.FILE, row["bytes"], row["sha256"])
-        calls = len(scenario.parse(verified))
+        calls = scenario.parse(verified)
+        problem = scenario.problem(calls, observation["gl_shadow"])
+        if problem:
+            raise ValueError(problem)
         request_path = acquisition / "request.json"
         executable_row = (json.loads(request_path.read_text()).get("executable")
                           if request_path.is_file() else None)
@@ -252,7 +255,7 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
                 "reason": f"host exit {completed.returncode}: "
                           f"{completed.stderr.strip()[-2000:]}"}
     report = {"result": _scenario_result(issue, host), "recorded_issue": issue,
-              "replay": host, "recorded_calls": calls, "placements": placement,
+              "replay": host, "recorded_calls": len(calls), "placements": placement,
               "scenario_sha256": row["sha256"], "scenario_bytes": row["bytes"],
               "library": {"path": str(library), "sha256": sha256_file(library)},
               "host": {"path": str(binary), "sha256": sha256_file(binary)},

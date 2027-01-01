@@ -72,9 +72,17 @@ when it ends in an issue. The record format is declared in
 - **Limits.** The scenario counts against `max_bytes`. A run that cannot record
   is incomplete (`shadow_scenario_byte_limit` or `shadow_scenario_unrecorded`),
   and the observer writes bytes per record kind to `game.stderr`. Recording
-  stops at the first issue. The pinned in-game situation needs 1.48 GB (820 MB
+  stops at the first issue. A scenario that fails to close leaves the run
+  incomplete.
+  The pinned in-game situation needs 1.48 GB (820 MB
   input ranges, 610 MB texture readbacks), so it requires `max_bytes` 2 GiB and
-  `duration_ms` 90,000: recording roughly doubles the time to the issue.
+  `duration_ms` above 90,000: recording roughly doubles the time to the issue,
+  and of two 90 s runs one reached it at 85 s while the other ended 1,880 calls
+  short.
+- **Completeness.** Verification and replay require the recorded calls to end at
+  the first issue and to equal, per site, the observation's top-level calls
+  (folded counters plus kept rows). The presentation record holds the original's
+  width, height and digest.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
   <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
   `eu4-scenario-host`, which maps the recorded addresses, loads the library,
@@ -88,7 +96,8 @@ when it ends in an issue. The record format is declared in
   stale bytes; it shows only where it changes an effect.
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the
-  call belongs to an earlier G effect. Other target formats are refused.
+  call belongs to an earlier G effect. Other target formats are refused, as is
+  any enabled draw buffer other than the one read.
 
 ### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_shadow_sites.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
 

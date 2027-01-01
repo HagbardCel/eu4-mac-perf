@@ -1776,7 +1776,11 @@ void shadow_finish_present(Call &call, int, void *) {
     const int comparison = g_observer.presented(
         pixels.data(), pixels.size(), width, height, digest, call.invocation,
         original_digest, sizeof original_digest, &original_width, &original_height);
-    if (comparison >= 0) record_value(EU4_VALUE_PRESENT, original_digest, 64);
+    if (comparison >= 0) {
+        Eu4ScenarioPresent original = {original_width, original_height, {}};
+        std::memcpy(original.sha256, original_digest, sizeof original.sha256);
+        record_value(EU4_VALUE_PRESENT, &original, sizeof original);
+    }
     if (comparison == 1) {
         char expected[160] = {}, actual[160] = {};
         std::snprintf(expected, sizeof expected, "frame %ux%u sha256 %s",

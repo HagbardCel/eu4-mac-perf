@@ -540,6 +540,10 @@ bool snapshot_boundary_input(Call &call, int index, const void *data,
     record_issue_effect("shadow boundary", "callable boundary established",
                         "uncertain dependency blocks attribution");
     report_preparation(call);
+    // The run ends here, and its scenario has to hold this call too.
+    record_begin(call);
+    record_pause();
+    record_end(call);
     stop_shadow("unsupported_dependency", site, reason);
     g_active_call = nullptr;
     std::_Exit(3);

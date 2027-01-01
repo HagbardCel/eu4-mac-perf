@@ -472,6 +472,16 @@ static bool read_bound_target(std::vector<uint8_t> &out) {
             return false;
         }
     }
+    // A write to any other draw buffer would go unread.
+    GLint draw_buffers = 0;
+    glGetIntegerv(GL_MAX_DRAW_BUFFERS, &draw_buffers);
+    for (GLint i = 0; i < draw_buffers; ++i) {
+        GLint drawn = GL_NONE;
+        glGetIntegerv(static_cast<GLenum>(GL_DRAW_BUFFER0 + i), &drawn);
+        const bool read = framebuffer == 0 ? drawn == GL_BACK || drawn == GL_BACK_LEFT
+                                           : drawn == GL_COLOR_ATTACHMENT0;
+        if (i == 0 ? !read : drawn != GL_NONE) return false;
+    }
     // Reading through RGBA8 would hide differences in any wider format.
     if (format != GL_RGBA8 && format != GL_RGB8 && format != GL_SRGB8_ALPHA8 &&
         format != GL_RGBA && format != GL_RGB)

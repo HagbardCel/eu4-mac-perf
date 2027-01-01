@@ -363,16 +363,17 @@ EU4_OBSERVER int eu4_gl_capture_shadow_presented(
     uint64_t, char *o_digest, size_t o_digest_size, uint32_t *o_width,
     uint32_t *o_height) {
     const Blob *value = next_value(EU4_VALUE_PRESENT);
-    if (value == nullptr || value->size != 64 || digest == nullptr) {
+    Eu4ScenarioPresent original = {};
+    if (value == nullptr || value->size != sizeof original || digest == nullptr) {
         g_incomplete = "no recorded original presentation";
         return -1;
     }
-    std::string original(64, '\0');
-    value->copy_to(reinterpret_cast<uint8_t *>(original.data()));
-    if (o_digest != nullptr) std::snprintf(o_digest, o_digest_size, "%s", original.c_str());
-    if (o_width != nullptr) *o_width = width;
-    if (o_height != nullptr) *o_height = height;
-    if (original != digest) return 1;
+    value->copy_to(reinterpret_cast<uint8_t *>(&original));
+    const std::string sha256(original.sha256, sizeof original.sha256);
+    if (o_digest != nullptr) std::snprintf(o_digest, o_digest_size, "%s", sha256.c_str());
+    if (o_width != nullptr) *o_width = original.width;
+    if (o_height != nullptr) *o_height = original.height;
+    if (original.width != width || original.height != height || sha256 != digest) return 1;
     ++g_matched_presents;
     return 0;
 }
