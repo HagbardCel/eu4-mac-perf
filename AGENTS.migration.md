@@ -79,7 +79,7 @@ Consecutive sessions may focus on G; carry open M obligations in dossiers. Advan
 
 ## Authority and live safety
 
-Choose experiments within the envelope; routine O/G/M launches need no per-run approval unless restricted. Edits grant no permissions; every run needs admission. Use only the admitted live path; state question, config, observation and stop condition first; reuse evidence; bound duration/selectors; avoid repeating unchanged failures.
+Launch EU4 whenever the work needs it; no approval, authorization or retry limit applies. Use only the live tools, record what each run established and reuse evidence where it still applies.
 
 - Preserve lease, cleanup, display/focus isolation and settings restoration. Keep physical display primary and 1728×1117 window on BetterDisplay `EU4 Test` (1920×1200, HiDPI off, 27 px margin) with focus guard. Refuse/terminate on isolation failure; never activate EU4, send global input, fall back to foreground or move unrelated windows.
 
@@ -89,6 +89,6 @@ Operator approval is required for new enabling subsystems, substantial dependenc
 
 - DSH checkpoints changed rounds at `turn/end`. Keep `docs/status.md` compact (≤ 70 lines), updated after every settlement or consequential edit with checkpoint, open question, latest comparison, dossier and required evidence first; keep dossiers concise with shared descriptions and compact evidence tables.
 - Work through scientific difficulties (`input_differences`, unverified branches, O/M state, clean builds); no filler rounds or blind qualification. DSH owns continuation/checkpoints—never stage, commit, pull, switch branches, merge or edit auto-loaded instructions.
-- Fix malformed requests and candidate Python errors. Continue through scientific mismatches and authenticated G refusals (`operational.ok: true`). The trusted display guard may retry preflight once. **Stop on terminal operational failure**, including unsettled restoration. Report tool, request, failure, state and evidence. No live-tool retries or shell or offline fallback.
+- Fix malformed requests and candidate Python errors. Continue through scientific mismatches and authenticated G refusals (`operational.ok: true`). The trusted display guard may retry preflight once. Live calls may be repeated after other operational failures. **Stop after an isolation or settings restoration failure**, and report tool, request, failure, state and evidence. Never launch EU4 from the shell.
 - End normally only on expiry, cancellation, mission-wide blocker or completion. Reconnects never reset the deadline; DSH stops new rounds at `<10m` left. With `>=10m`, never emit empty "stopping" rounds; at `<10m`, checkpoint for [native settlement](dsh/README.md#deadline-cancellation-checkpoints). Never poll or mark complete to stop.
 - Report registered and cumulative G sites, exact O/G scope, M reach and correctness, retained/replaced work, checks and qualification, gaps, LOC deltas, decisions, stops, checkpoints and pending edits. Distinguish operational and scientific failures.

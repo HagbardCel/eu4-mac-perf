@@ -597,9 +597,9 @@ individual successes, failed experiments,
 guards, reconstructions, rendering milestones, tooling fixes and completed
 consolidations. Only envelope exhaustion, explicit operator cancellation, a
 genuine mission-wide blocker or actual mission completion ends work normally;
-report operational interruptions separately. Routine live execution is an
-agent-selected scientific operation subject to the existing technical
-admission and operational constraints
+report operational interruptions separately. Live execution is an
+agent-selected scientific operation that needs no approval, within the tools'
+technical checks and isolation
 ([AGENTS.md](../AGENTS.md#7-live-execution)). `dsh/` owns only
 the bounded session and the scientific tool definitions; those definitions map
 arguments to the existing Python CLIs instead of reimplementing them. Scientific

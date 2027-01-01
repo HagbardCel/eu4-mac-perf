@@ -1,7 +1,7 @@
 # G-first live shadow and offline replay
 
 **Target design only.** This roadmap grants no implementation, budget,
-live-session, validator or cutover approval. The [current operating rules](../../AGENTS.md)
+validator or cutover approval. The [current operating rules](../../AGENTS.md)
 remain in force. Each phase requires prior [§4 approval](../../AGENTS.md#4-budget-and-approval).
 
 Start with the complete existing G implementation on the actual EU4 route.
@@ -133,7 +133,7 @@ The [offline agent](autonomous-inner-loop.md) can inspect and edit only its
 permitted implementation, research the original, inspect the assigned case,
 request a check or escalate. The trusted checker owns build selection,
 comparison, regression membership and immutable receipts. The controller
-owns every live launch. Independent qualification remains separate.
+owns the loop's live launches. Independent qualification remains separate.
 
 ## Phased implementation roadmap
 
