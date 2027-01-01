@@ -222,12 +222,12 @@ static constexpr std::uint8_t kGenerateMipMapsEntryPrologue[5] = {0x48, 0x85, 0x
     X(generate_mipmaps, GENERATE_MIPMAPS, 0x15ec6fd, 0x15ec702, "_GfxGenerateMipMaps",         \
       kGenerateMipMapsEntryPrologue, kGenerateMipMapsPrologue,                                 \
       eu4_gl_live_generate_mipmaps, eu4_gl_shadow_generate_mipmaps,                            \
-      (void *master, void *header), (master, header),                                          \
+      (void **handle, void *header), (handle, header),                                         \
       EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 68)))                                          \
     X(set_scissor, SET_SCISSOR, 0x15ed0aa, 0x15ed0aa, "_GfxSetScissorRectangle",               \
       kSetScissorRectanglePrologue, kSetScissorRectanglePrologue,                              \
       eu4_gl_live_set_scissor, eu4_gl_shadow_set_scissor,                                      \
-      (void *master, const void *rectangle), (master, rectangle),                              \
+      (void **handle, const void *rectangle), (handle, rectangle),                             \
       EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(1, 8)))                                           \
     X(draw_indexed_instanced, DRAW_INDEXED_INSTANCED, 0x15eac9c, 0x15eac9c,                    \
       "_GfxDrawIndexedInstanced", kPrologue_55_48_89_e5_41_57, kPrologue_55_48_89_e5_41_57,    \

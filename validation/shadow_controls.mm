@@ -357,6 +357,185 @@ void *fake_o_create_index_buffer(void *handle, const void *data, std::uint32_t c
     return g_test_index_o_header;
 }
 
+// Original and substitute bodies for the optional adapters. `wrong` makes the
+// substitute omit or alter the one effect its adapter has to notice.
+bool g_test_wrong_body = false;
+GLuint g_test_o_name = 0;
+
+const std::uint8_t kTestVertexBytes[3][8] = {
+    {1, 2, 3, 4, 5, 6, 7, 8}, {0}, {9, 10, 11, 12}};
+const std::int32_t kTestVertexCounts[3] = {2, 0, 1};
+const std::int16_t kTestScissor[4] = {1, 1, 3, 3};
+
+void test_upload_ranges(GLuint name, std::int32_t stride, void *const *data,
+                        const std::int32_t *counts, std::int32_t ranges) {
+    glBindBuffer(GL_ARRAY_BUFFER, name);
+    GLintptr offset = 0;
+    for (std::int32_t i = 0; i < ranges; ++i) {
+        glBufferSubData(GL_ARRAY_BUFFER, offset, stride * counts[i], data[i]);
+        offset += static_cast<GLintptr>(stride) * counts[i];
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void test_scissor(const std::uint8_t *master, const void *rectangle) {
+    std::int16_t r[4] = {};
+    std::memcpy(r, rectangle, sizeof r);
+    std::int32_t height = 0;
+    std::memcpy(&height, master + 0xac, sizeof height);
+    glScissor(r[0], height - r[3], std::max(r[2] - r[0], 0), std::max(r[3] - r[1], 0));
+}
+
+void test_mipmaps(GLuint name) {
+    glBindTexture(GL_TEXTURE_2D, name);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void fake_o_destroy_named_buffer(void *header) {
+    const GLuint name = load_u32(header, 4);
+    glDeleteBuffers(1, &name);
+}
+void fake_g_destroy_named_buffer(void *header) {
+    if (!g_test_wrong_body) fake_o_destroy_named_buffer(header);
+}
+void fake_o_generate_mipmaps(void **, void *header) { test_mipmaps(load_u32(header, 4)); }
+void fake_g_generate_mipmaps(void **, void *header) {
+    test_mipmaps(load_u32(header, 4));
+    if (!g_test_wrong_body) return;
+    const std::uint8_t zero[16] = {};
+    glBindTexture(GL_TEXTURE_2D, load_u32(header, 4));
+    glTexSubImage2D(GL_TEXTURE_2D, 1, 0, 0, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, zero);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+void fake_o_set_scissor(void **handle, const void *rectangle) {
+    test_scissor(static_cast<const std::uint8_t *>(*handle), rectangle);
+}
+void fake_g_set_scissor(void **handle, const void *rectangle) {
+    if (g_test_wrong_body) glScissor(0, 0, 1, 1);
+    else test_scissor(static_cast<const std::uint8_t *>(*handle), rectangle);
+}
+// The original consumes the constant-buffer dirty byte on a draw.
+void fake_o_draw_instanced(void **handle, std::int32_t, std::int32_t) {
+    static_cast<std::uint8_t *>(*handle)[kDirtyOffset] = 0;
+}
+void fake_g_draw_instanced(void **handle, std::int32_t count, std::int32_t instances) {
+    if (!g_test_wrong_body && count == 6 && instances == 2)
+        static_cast<std::uint8_t *>(*handle)[kDirtyOffset] = 0;
+}
+void fake_o_update_multiple(void **, void *buffer, void *const *data,
+                            const std::int32_t *counts, std::int32_t ranges) {
+    test_upload_ranges(load_u32(buffer, 8), load_u32(buffer, 0), data, counts, ranges);
+}
+void fake_g_update_multiple(void **handle, void *buffer, void *const *data,
+                            const std::int32_t *counts, std::int32_t ranges) {
+    fake_o_update_multiple(handle, buffer, data, counts, g_test_wrong_body ? 1 : ranges);
+}
+
+// A GL name and header in each context, mapped as a produced object.
+void test_mapped_object(ObjectKind kind, std::uint8_t *o_header, std::size_t extent,
+                        std::size_t name_offset, void (*create)(GLuint)) {
+    CGLContextObj original = CGLGetCurrentContext();
+    GLuint name = 0;
+    (kind == ObjectKind::Texture ? glGenTextures : glGenBuffers)(1, &name);
+    create(name);
+    std::memcpy(o_header + name_offset, &name, sizeof name);
+    set_current_context(g_shadow_context);
+    (kind == ObjectKind::Texture ? glGenTextures : glGenBuffers)(1, &name);
+    create(name);
+    auto *shadow = static_cast<std::uint8_t *>(::operator new(extent));
+    std::memcpy(shadow, o_header, extent);
+    std::memcpy(shadow + name_offset, &name, sizeof name);
+    set_current_context(original);
+    add_mapping(o_header, kind, shadow);
+}
+
+void test_create_texture(GLuint name) {
+    std::uint8_t pixels[64];
+    std::memset(pixels, 0x80, sizeof pixels);
+    glBindTexture(GL_TEXTURE_2D, name);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+void test_create_buffer(GLuint name) {
+    const std::uint8_t zero[32] = {};
+    glBindBuffer(GL_ARRAY_BUFFER, name);
+    glBufferData(GL_ARRAY_BUFFER, sizeof zero, zero, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+// One adapter, one substitute body: the expected issue kind, or none.
+bool test_optional_adapter(int site, bool wrong) {
+    test_reset_shadow();
+    void *context = nullptr, *format = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) != EU4_OK ||
+        context == nullptr)
+        return false;
+    CGLSetCurrentContext(static_cast<CGLContextObj>(context));
+    std::vector<uint8_t> master;
+    if (!test_initialize_o_master(master) || !ensure_shadow_drawable()) return false;
+    g_test_wrong_body = wrong;
+    g_optional_body = [](const char *name) -> void * {
+        const std::string body = name;
+        if (body == "eu4_gl_live_destroy_index_buffer")
+            return reinterpret_cast<void *>(fake_g_destroy_named_buffer);
+        if (body == "eu4_gl_live_generate_mipmaps")
+            return reinterpret_cast<void *>(fake_g_generate_mipmaps);
+        if (body == "eu4_gl_live_set_scissor")
+            return reinterpret_cast<void *>(fake_g_set_scissor);
+        if (body == "eu4_gl_live_draw_indexed_instanced")
+            return reinterpret_cast<void *>(fake_g_draw_instanced);
+        if (body == "eu4_gl_live_update_vertex_buffer_multiple")
+            return reinterpret_cast<void *>(fake_g_update_multiple);
+        return nullptr;
+    };
+    void *handle = master.data();
+    std::uint8_t header[kTextureExtent] = {};
+    if (site == SITE_DESTROY_INDEX_BUFFER) {
+        test_set_original(site, reinterpret_cast<void *>(fake_o_destroy_named_buffer));
+        test_mapped_object(ObjectKind::IndexBuffer, header, kIndexExtent, 4,
+                           test_create_buffer);
+        eu4_gl_shadow_destroy_index_buffer(header);
+    } else if (site == SITE_GENERATE_MIPMAPS) {
+        test_set_original(site, reinterpret_cast<void *>(fake_o_generate_mipmaps));
+        test_mapped_object(ObjectKind::Texture, header, kTextureExtent, 4,
+                           test_create_texture);
+        eu4_gl_shadow_generate_mipmaps(&handle, header);
+    } else if (site == SITE_SET_SCISSOR) {
+        test_set_original(site, reinterpret_cast<void *>(fake_o_set_scissor));
+        eu4_gl_shadow_set_scissor(&handle, kTestScissor);
+    } else if (site == SITE_DRAW_INDEXED_INSTANCED) {
+        test_set_original(site, reinterpret_cast<void *>(fake_o_draw_instanced));
+        master[kDirtyOffset] = 1;
+        eu4_gl_shadow_draw_indexed_instanced(&handle, 6, 2);
+    } else {
+        test_set_original(site, reinterpret_cast<void *>(fake_o_update_multiple));
+        const std::int32_t stride = 4, fallback = 4;
+        std::memcpy(header, &stride, sizeof stride);
+        std::memcpy(header + 4, &fallback, sizeof fallback);
+        test_mapped_object(ObjectKind::VertexBuffer, header, kGfxVertexBufferHeaderSize,
+                           8, test_create_buffer);
+        void *data[3];
+        for (int i = 0; i < 3; ++i) data[i] = const_cast<std::uint8_t *>(kTestVertexBytes[i]);
+        eu4_gl_shadow_update_vertex_buffer_multiple(&handle, header, data,
+                                                    kTestVertexCounts, 3);
+    }
+    const char *expected = !wrong ? ""
+        : site == SITE_DRAW_INDEXED_INSTANCED ? "cpu_divergence" : "resource_divergence";
+    const bool ok = std::strcmp(g_test_capture.kind, expected) == 0 &&
+        g_test_capture.unimplemented == 0 && g_test_capture.dispatched == 1;
+    if (!ok)
+        std::fprintf(stderr, "optional adapter %d wrong=%d: issue %s %s %s\n", site,
+                     wrong, g_test_capture.kind, g_test_capture.reason,
+                     g_test_capture.detail);
+    test_reset_shadow();
+    CGLSetCurrentContext(nullptr);
+    eu4_gl_context_close_impl(context, format);
+    test_destroy_o_master(master);
+    return ok;
+}
+
 }  // namespace
 
 extern "C" int eu4_gl_shadow_test_default_state_setter(void) {
@@ -742,6 +921,14 @@ extern "C" int eu4_gl_shadow_test_optional_body(void) {
     CGLSetCurrentContext(nullptr);
     eu4_gl_context_close_impl(context, format);
     test_destroy_o_master(master);
+    return ok ? 1 : 0;
+}
+
+extern "C" int eu4_gl_shadow_test_optional_adapters(void) {
+    bool ok = true;
+    for (int site : {SITE_DESTROY_INDEX_BUFFER, SITE_GENERATE_MIPMAPS, SITE_SET_SCISSOR,
+                     SITE_DRAW_INDEXED_INSTANCED, SITE_UPDATE_VERTEX_BUFFER_MULTIPLE})
+        for (bool wrong : {false, true}) ok = test_optional_adapter(site, wrong) && ok;
     return ok ? 1 : 0;
 }
 

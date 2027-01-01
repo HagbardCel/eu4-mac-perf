@@ -2117,14 +2117,26 @@ bool shadow_prepare_destroy_index_buffer(Call &call, void *header) {
 }
 template <typename Body>
 void shadow_finish_destroy_index_buffer(Call &call, Body body, void *header) {
+    const GLuint name = header != nullptr ? load_u32(call.shadow_objects[0], 4) : 0;
+    bool survived = false;
     eu4_gl_live_index_state = &g_index_state;
-    run_reconstructed(call, "candidate_refusal", [&](Call &) { body(call.shadow_objects[0]); });
+    run_reconstructed(call, "candidate_refusal", [&](Call &) {
+        body(call.shadow_objects[0]);
+        survived = name != 0 && glIsBuffer(name) == GL_TRUE;
+    });
     eu4_gl_live_index_state = nullptr;
+    if (!g_stopped && survived) {
+        record_issue_effect("buffer destruction", "index buffer deleted",
+                            "candidate buffer still exists");
+        stop_shadow("resource_divergence", call.site, "index buffer was not destroyed");
+    }
     if (!g_stopped && header != nullptr) release_mapping(header, false);
 }
 
-bool shadow_prepare_generate_mipmaps(Call &call, void *master, void *header) {
-    if (!prepare_master_handle(call, master, false, -1, "mipmap master is unreadable", master))
+bool shadow_prepare_generate_mipmaps(Call &call, void **handle, void *header) {
+    void *master = nullptr;
+    if (!prepare_master_handle(call, handle, true, -1,
+                               "mipmap handle or master is unreadable", master))
         return false;
     if (header != nullptr) {
         MappedObject *mapping = prepare_mapped_object(
@@ -2139,8 +2151,8 @@ bool shadow_prepare_generate_mipmaps(Call &call, void *master, void *header) {
     return true;
 }
 template <typename Body>
-void shadow_finish_generate_mipmaps(Call &call, Body body, void *, void *header) {
-    finish_master_call(call, [&](Call &) { body(g_master.data(), call.shadow_objects[0]); });
+void shadow_finish_generate_mipmaps(Call &call, Body body, void **, void *header) {
+    finish_master_call(call, [&](Call &) { body(&g_shadow_master, call.shadow_objects[0]); });
     if (g_stopped || header == nullptr) return;
     const auto *original = static_cast<const uint8_t *>(header);
     const bool flat = load_u32(original, 0x18) == 0;
@@ -2167,8 +2179,10 @@ void shadow_finish_generate_mipmaps(Call &call, Body body, void *, void *header)
     }
 }
 
-bool shadow_prepare_set_scissor(Call &call, void *master, const void *rectangle) {
-    if (!prepare_master_handle(call, master, false, -1, "scissor master is unreadable", master))
+bool shadow_prepare_set_scissor(Call &call, void **handle, const void *rectangle) {
+    void *master = nullptr;
+    if (!prepare_master_handle(call, handle, true, -1,
+                               "scissor handle or master is unreadable", master))
         return false;
     if (!snapshot_boundary_input(call, 0, rectangle, 8, "scissor rectangle is unreadable") ||
         !sync_master_checked(call, master, "cpu_divergence", "scissor master is unreadable"))
@@ -2177,8 +2191,21 @@ bool shadow_prepare_set_scissor(Call &call, void *master, const void *rectangle)
     return true;
 }
 template <typename Body>
-void shadow_finish_set_scissor(Call &call, Body body, void *, const void *) {
-    finish_master_call(call, [&](Call &) { body(g_master.data(), call.snapshot[0].data()); });
+void shadow_finish_set_scissor(Call &call, Body body, void **, const void *) {
+    GLint original[4] = {}, candidate[4] = {};
+    glGetIntegerv(GL_SCISSOR_BOX, original);
+    finish_master_call(call, [&](Call &) {
+        body(&g_shadow_master, call.snapshot[0].data());
+        glGetIntegerv(GL_SCISSOR_BOX, candidate);
+    });
+    if (g_stopped || std::memcmp(original, candidate, sizeof original) == 0) return;
+    char expected[96] = {}, actual[96] = {};
+    std::snprintf(expected, sizeof expected, "%d,%d %dx%d", original[0], original[1],
+                  original[2], original[3]);
+    std::snprintf(actual, sizeof actual, "%d,%d %dx%d", candidate[0], candidate[1],
+                  candidate[2], candidate[3]);
+    record_issue_effect("scissor box", expected, actual);
+    stop_shadow("resource_divergence", call.site, "scissor box differs from the original");
 }
 
 bool shadow_prepare_draw_indexed_instanced(Call &call, void **handle, std::int32_t count_arg,
@@ -2208,27 +2235,46 @@ void shadow_finish_draw_2d_lines(Call &call, Body body, void **, std::int32_t co
     });
 }
 
-// Ranges are assumed to be `counts[i]` elements written consecutively from the
-// start of the buffer; the comparison covers exactly those bytes.
+// As the original does: nothing without a GL name, otherwise range i is
+// stride * counts[i] bytes written after range i - 1, starting at offset zero.
+// No fallback count applies, unlike the single upload.
 bool shadow_prepare_update_vertex_buffer_multiple(Call &call, void **handle, void *buffer,
                                                   void *const *data, const std::int32_t *counts,
                                                   std::int32_t range_count) {
     void *o_master = nullptr;
     if (!prepare_master_handle(call, handle, true, 3,
-                               "vertex-upload handle or master is unreadable", o_master) ||
-        !seed_buffer_header(call, buffer, ObjectKind::VertexBuffer,
-                            "missing producer vertex-buffer creation (_GfxCreateVertexBuffer)",
-                            kGfxVertexBufferHeaderSize))
+                               "vertex-upload handle or master is unreadable", o_master))
         return false;
-    const std::size_t ranges = range_count > 0 ? static_cast<std::size_t>(range_count) : 0;
+    if (buffer == nullptr || !eu4_live_range_readable(buffer, kGfxVertexBufferHeaderSize)) {
+        stop_shadow("missing_harness_input", call.site, "vertex buffer header is unreadable");
+        return false;
+    }
+    const bool named = load_u32(buffer, kGfxVertexBufferIdentityOffset) != 0;
+    if (named && !seed_buffer_header(
+            call, buffer, ObjectKind::VertexBuffer,
+            "missing producer vertex-buffer creation (_GfxCreateVertexBuffer)",
+            kGfxVertexBufferHeaderSize))
+        return false;
+    const std::size_t ranges =
+        named && range_count > 0 ? static_cast<std::size_t>(range_count) : 0;
     if (!snapshot_boundary_input(call, 0, counts, ranges * sizeof *counts,
                                  "vertex range counts are unreadable") ||
         !snapshot_boundary_input(call, 1, data, ranges * sizeof *data,
                                  "vertex range pointers are unreadable"))
         return false;
+    const auto stride = static_cast<std::int32_t>(load_u32(buffer, 0));
+    // The payload follows the header that seed_buffer_header retained in slot 2.
+    const std::size_t payload = call.snapshot[2].size();
     for (std::size_t i = 0; i < ranges; ++i) {
-        const std::size_t bytes = static_cast<std::size_t>(vertex_upload(buffer, counts[i]).bytes);
-        if (data[i] == nullptr || !eu4_live_range_readable(data[i], bytes)) {
+        const std::int64_t bytes = static_cast<std::int64_t>(stride) * counts[i];
+        if (stride < 0 || counts[i] < 0 ||
+            bytes > static_cast<std::int64_t>(kBoundaryInputLimit)) {
+            stop_shadow("unsupported_observation", call.site,
+                        "vertex range extent is unsupported");
+            return false;
+        }
+        if (bytes != 0 && (data[i] == nullptr || !eu4_live_range_readable(
+                               data[i], static_cast<std::size_t>(bytes)))) {
             stop_shadow("missing_harness_input", call.site, "vertex payload is unreadable");
             return false;
         }
@@ -2237,7 +2283,7 @@ bool shadow_prepare_update_vertex_buffer_multiple(Call &call, void **handle, voi
         call.object_array[0].push_back(reinterpret_cast<void *>(bytes));
     }
     // Turn the recorded lengths into pointers into the completed snapshot.
-    std::size_t offset = 0;
+    std::size_t offset = payload;
     for (void *&entry : call.object_array[0]) {
         const std::size_t bytes = reinterpret_cast<std::size_t>(entry);
         entry = call.snapshot[2].data() + offset;
@@ -2258,11 +2304,15 @@ void shadow_finish_update_vertex_buffer_multiple(Call &call, Body body, void **,
              reinterpret_cast<const std::int32_t *>(call.snapshot[0].data()), range_count);
     });
     if (g_stopped) return;
+    if (load_u32(buffer, kGfxVertexBufferIdentityOffset) == 0) {
+        finish_master(call);
+        return;
+    }
     MappedObject *mapping = find_mapping(buffer);
+    const std::size_t uploaded = call.snapshot[2].size() - kGfxVertexBufferHeaderSize;
     if (mapping == nullptr ||
         !compare_buffer_contents(call, GL_ARRAY_BUFFER, buffer, mapping->shadow,
-                                 kGfxVertexBufferIdentityOffset, !call.snapshot[2].empty(), 0,
-                                 call.snapshot[2].size()))
+                                 kGfxVertexBufferIdentityOffset, uploaded != 0, 0, uploaded))
         return;
     commit_object_o(*mapping, buffer, kGfxVertexBufferHeaderSize);
     finish_master(call);
