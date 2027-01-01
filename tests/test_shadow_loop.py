@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from tools import shadow_loop
+from tools import live_session, shadow_loop
 
 
 def config(root: Path, situations: int = 2) -> dict:
@@ -34,9 +34,12 @@ class ShadowLoopTests(unittest.TestCase):
                     return {"ok": True, "shadow": {"outcome": outcomes[len(bindings) - 1]}}
 
                 outcome, results = shadow_loop.run(
-                    settings, time.monotonic() + 600, acquire=acquire)
+                    settings, time.time() + 600, acquire=acquire)
                 self.assertEqual((outcome, len(results)), (expected, len(outcomes)))
             self.assertEqual(bindings[0]["mode"], "gl-shadow")
+            # the acquisition must see time left in the bound deadline
+            self.assertFalse(live_session.close_to(
+                bindings[0]["deadline"], bindings[0]["limit"], 15))
             self.assertEqual(bindings[0]["gameArguments"], ["--continuelastsave"])
             self.assertEqual(set(bindings[0]["files"]),
                              set(shadow_loop.FILES.values()))
@@ -46,10 +49,10 @@ class ShadowLoopTests(unittest.TestCase):
             settings = config(Path(scratch).resolve(), 1)
             refused = {"ok": False, "shadow": {"outcome": "clean_coverage"}}
             self.assertEqual(shadow_loop.run(
-                settings, time.monotonic() + 600,
+                settings, time.time() + 600,
                 acquire=lambda *_, **__: refused)[0], "incomplete")
             self.assertEqual(shadow_loop.run(
-                settings, time.monotonic() + 1,
+                settings, time.time() + 1,
                 acquire=self.fail), ("deadline", []))
             path = Path(scratch, "loop.json")
             path.write_text(json.dumps({**settings, "retries": 3}))

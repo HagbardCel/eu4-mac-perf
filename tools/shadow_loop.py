@@ -50,7 +50,7 @@ def build(candidate: Path, deadline: float) -> None:
     for command in (["cmake", "-S", ".", "-B", ".build/x86_64", "-G", "Ninja",
                      "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_BUILD_TYPE=Release"],
                     ["cmake", "--build", ".build/x86_64", "--target", "eu4-gl-live"]):
-        completed = process.run(command, cwd=candidate, timeout=deadline - time.monotonic())
+        completed = process.run(command, cwd=candidate, timeout=deadline - time.time())
         if completed.returncode != 0:
             raise RuntimeError(f"the candidate build failed:\n{completed.stdout}{completed.stderr}")
 
@@ -74,7 +74,7 @@ def run(config: dict, deadline: float, *,
     """Return the loop outcome and one summary per started situation."""
     results: list[dict] = []
     for situation in config["situations"]:
-        if deadline - time.monotonic() < situation["limit_seconds"]:
+        if deadline - time.time() < situation["limit_seconds"]:
             return "deadline", results
         result = acquire(
             operator(config, situation, deadline), "gl-shadow",
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         if sha256_file(Path(config["executable"])) != pinned:
             raise ValueError("the executable is not the pinned original")
         live_session.require_settings()
-        deadline = time.monotonic() + config["deadline_seconds"]
+        deadline = time.time() + config["deadline_seconds"]
         build(Path(config["candidate"]), deadline)
         outcome, results = run(config, deadline)
     except (OSError, ValueError, RuntimeError, artifacts.InspectionError,
