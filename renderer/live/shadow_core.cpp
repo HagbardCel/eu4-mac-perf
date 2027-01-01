@@ -97,6 +97,14 @@ void observer_emit_issue(const char *kind, int site, const char *reason) {
                           (unsigned long long)call->nested_parent);
             detail += piece;
         }
+        if (call->contract != nullptr && call->contract[0] != '\0') {
+            detail += ";contract=";
+            detail += call->contract;
+            if (!call->contract_evidence.empty()) {
+                detail += ";";
+                detail += call->contract_evidence;
+            }
+        }
     }
     if (!g_issue_expected.empty()) {
         detail += ";expected=";

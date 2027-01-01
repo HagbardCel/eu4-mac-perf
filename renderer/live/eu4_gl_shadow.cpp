@@ -63,7 +63,7 @@ extern char eu4_gl_live_shadow_installed[8192];
     ret sfn params;
 EU4_GL_LIVE_SITES(EU4_GL_DECLARE_SITE)
 #undef EU4_GL_DECLARE_SITE
-#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args) \
+#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
     void sfn params;
 EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_DECLARE_BOUNDARY)
 #undef EU4_GL_DECLARE_BOUNDARY
@@ -1090,18 +1090,35 @@ void finish_clear_texture(Call &call, void *result, void *header) {
     release_mapping(header, true);
 }
 
-bool prepare_create_render_target(Call &call, void *handle, uint32_t samples) {
+bool prepare_create_render_target(Call &call, void *handle, uint32_t width,
+                                  uint32_t height, uint32_t format,
+                                  uint32_t depth_flag, uint32_t samples) {
+    call.contract = "create_render_target_texture";
+    const std::uint32_t inputs[5] = {width, height, format, depth_flag, samples};
+    snapshot_bytes(call, 0, inputs, sizeof inputs);
     if (samples >= 2) {
         if (handle == nullptr || !eu4_live_range_readable(handle, kMasterExtent)) {
             stop_shadow("missing_harness_input", call.site, "render-target master is unreadable");
             return false;
         }
+        snapshot_master_input(call, 1, handle);
         if (!sync_master(call, handle)) {
             stop_shadow("cpu_divergence", call.site, "render-target master is unreadable");
             return false;
         }
     }
     return true;
+}
+
+void report_render_target_mismatch(Call &call, const char *field,
+                                   const std::string &original,
+                                   const std::string &candidate) {
+    call.contract = "create_render_target_texture";
+    record_issue_effect("render-target header",
+                        std::string("field=") + field + " original=" + original,
+                        "candidate=" + candidate);
+    stop_shadow("cpu_divergence", call.site,
+                "render-target header differs from the original");
 }
 
 void finish_create_render_target(Call &call, void *result, void *handle,
@@ -1115,13 +1132,62 @@ void finish_create_render_target(Call &call, void *result, void *handle,
     });
     if (g_stopped) return;
     if ((result == nullptr) != (g_result == nullptr)) {
+        record_issue_effect("return", result == nullptr ? "null" : "object",
+                            g_result == nullptr ? "null" : "object");
         stop_shadow("cpu_divergence", call.site, "render-target creation result differs");
         return;
     }
     if (result == nullptr) return;
+    const auto *original = static_cast<const uint8_t *>(result);
+    const auto *candidate = static_cast<const uint8_t *>(g_result);
+    if (!eu4_live_range_readable(result, kTextureExtent)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "render-target result is unreadable");
+        return;
+    }
+    auto nonzero = [](const uint8_t *h, std::size_t offset) {
+        return load_u32(h, offset) != 0 ? 1u : 0u;
+    };
+    auto compare_bool = [&](const char *field, bool o_value, bool g_value) {
+        if (o_value == g_value) return true;
+        report_render_target_mismatch(call, field, o_value ? "1" : "0",
+                                      g_value ? "1" : "0");
+        return false;
+    };
+    auto compare_u32 = [&](const char *field, uint32_t o_value, uint32_t g_value) {
+        if (o_value == g_value) return true;
+        report_render_target_mismatch(call, field, std::to_string(o_value),
+                                      std::to_string(g_value));
+        return false;
+    };
+    if (!compare_bool("texture_name_nonzero", nonzero(original, 0x04),
+                      nonzero(candidate, 0x04)) ||
+        !compare_bool("framebuffer_nonzero", nonzero(original, 0x08),
+                      nonzero(candidate, 0x08)) ||
+        !compare_bool("alias_framebuffer_nonzero", nonzero(original, 0x0c),
+                      nonzero(candidate, 0x0c)) ||
+        !compare_bool("depth_renderbuffer_present", nonzero(original, 0x10),
+                      nonzero(candidate, 0x10)) ||
+        !compare_bool("color_renderbuffer_present", nonzero(original, 0x14),
+                      nonzero(candidate, 0x14)) ||
+        !compare_u32("cube_flag", original[0x18], candidate[0x18]) ||
+        !compare_u32("framebuffer_flag", original[0x19], candidate[0x19]) ||
+        !compare_u32("depth_flag", original[0x1a], candidate[0x1a]) ||
+        !compare_u32("multisample_flag", original[0x1b], candidate[0x1b]) ||
+        !compare_u32("width", load_u32(original, 0x28), load_u32(candidate, 0x28)) ||
+        !compare_u32("height", load_u32(original, 0x2c), load_u32(candidate, 0x2c)) ||
+        !compare_u32("format", load_u32(original, 0x30), load_u32(candidate, 0x30)) ||
+        !compare_u32("bytes_per_pixel", load_u32(original, 0x34),
+                     load_u32(candidate, 0x34)) ||
+        !compare_u32("mip_count", load_u32(original, 0x40), load_u32(candidate, 0x40)) ||
+        !compare_bool("alias_matches_framebuffer",
+                      load_u32(original, 0x0c) == load_u32(original, 0x08) &&
+                          load_u32(original, 0x0c) != 0,
+                      load_u32(candidate, 0x0c) == load_u32(candidate, 0x08) &&
+                          load_u32(candidate, 0x0c) != 0))
+        return;
     MappedObject *mapping = add_mapping(result, ObjectKind::Target, g_result);
-    mapping->last_o.assign(static_cast<const uint8_t *>(result),
-                           static_cast<const uint8_t *>(result) + kTextureExtent);
+    mapping->last_o.assign(original, original + kTextureExtent);
 }
 
 bool prepare_set_render_target(Call &call, void *handle, void *target) {
@@ -1625,6 +1691,7 @@ bool seed_buffer_header(Call &call, void *o_buffer, ObjectKind kind, const char 
 bool prepare_update_vertex_buffer(Call &call, void **handle, const void *buffer,
                                   const void *data, std::int32_t count_arg,
                                   std::uint32_t offset, std::int32_t mode) {
+    call.contract = "update_vertex_buffer";
     if (handle == nullptr || !eu4_live_range_readable(handle, sizeof(void *))) {
         stop_shadow("missing_harness_input", call.site, "vertex-upload handle is unreadable");
         return false;
@@ -1651,9 +1718,13 @@ bool prepare_update_vertex_buffer(Call &call, void **handle, const void *buffer,
     const std::int32_t stride = *reinterpret_cast<const std::int32_t *>(buffer);
     const std::int32_t fallback = *reinterpret_cast<const std::int32_t *>(
         static_cast<const uint8_t *>(buffer) + 4);
-    const std::int32_t elements = count_arg < 1 ? fallback : count_arg;
+    const std::int32_t elements = gfx_effective_upload_count(fallback, count_arg);
     const std::uint64_t bytes = stride > 0 && elements > 0
         ? static_cast<std::uint64_t>(stride) * static_cast<std::uint64_t>(elements) : 0;
+    call.contract_evidence =
+        "byte_count=" + std::to_string(bytes) +
+        ";effective_count=" + std::to_string(elements) +
+        ";stride=" + std::to_string(stride);
     if (bytes > SIZE_MAX || (bytes != 0 &&
         (data == nullptr || !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))))) {
         stop_shadow("missing_harness_input", call.site, "vertex payload is unreadable");
@@ -1688,7 +1759,7 @@ void finish_update_vertex_buffer(Call &call, const void *buffer, const void *dat
         const std::int32_t stride = *reinterpret_cast<const std::int32_t *>(buffer);
         const std::int32_t fallback = *reinterpret_cast<const std::int32_t *>(
             static_cast<const uint8_t *>(buffer) + 4);
-        const std::int32_t elements = count_arg < 1 ? fallback : count_arg;
+        const std::int32_t elements = gfx_effective_upload_count(fallback, count_arg);
         const std::size_t bytes = stride > 0 && elements > 0
             ? static_cast<std::size_t>(stride) * static_cast<std::size_t>(elements) : 0;
         if (mapping != nullptr)
@@ -1783,7 +1854,7 @@ void finish_update_index_buffer(Call &call, void *buffer, const void *data,
     MappedObject *mapping = find_mapping(buffer);
     if (mapping == nullptr) return;
     const std::int32_t fallback = *reinterpret_cast<const std::int32_t *>(buffer);
-    const std::int32_t elements = count_arg < 1 ? fallback : count_arg;
+    const std::int32_t elements = gfx_effective_upload_count(fallback, count_arg);
     if (elements <= 0 ||
         !compare_buffer_contents(call, GL_ELEMENT_ARRAY_BUFFER, buffer,
                                  mapping->shadow, 4, true, 0,
@@ -2141,7 +2212,8 @@ extern "C" void *eu4_gl_shadow_create_render_target_texture(void *handle, std::u
                                                std::uint32_t, std::uint32_t, std::uint32_t)>(
         original_for(SITE_CREATE_RENDER_TARGET_TEXTURE));
     return call_site(SITE_CREATE_RENDER_TARGET_TEXTURE, caller,
-        [&](Call &c) { return prepare_create_render_target(c, handle, samples); },
+        [&](Call &c) { return prepare_create_render_target(c, handle, width, height,
+                                                           format, depth_flag, samples); },
         [&](Call &c, void *r) { finish_create_render_target(c, r, handle, width, height,
                                                             format, depth_flag, samples); },
         original, handle, width, height, format, depth_flag, samples);
@@ -2692,55 +2764,118 @@ extern "C" int eu4_gl_shadow_reset(void *master) {
 }
 
 
-struct MissingBoundarySpec {
-    int argument = -1;
-    std::size_t bytes = 0;
-    const char *what = nullptr;
-};
-
-MissingBoundarySpec missing_boundary_spec(int site) {
-    switch (site) {
-        case SITE_MISSING_DESTROY_INDEX_BUFFER:
-            return {0, kIndexExtent, "missing-boundary index-buffer header is unreadable"};
-        case SITE_MISSING_GENERATE_MIPMAPS:
-            return {1, kTextureExtent, "missing-boundary texture header is unreadable"};
-        case SITE_MISSING_SET_SCISSOR:
-            return {1, 8, "missing-boundary scissor rectangle is unreadable"};
-        case SITE_MISSING_DRAW_INDEXED_INSTANCED:
-            return {0, sizeof(void *), "missing-boundary master handle is unreadable"};
-        case SITE_MISSING_DRAW_2D_LINES:
-            return {3, 4u * sizeof(float), "missing-boundary line color is unreadable"};
-        case SITE_MISSING_UPDATE_VERTEX_BUFFER_MULTIPLE:
-            return {1, kVertexExtent, "missing-boundary vertex-buffer header is unreadable"};
-        default:
-            return {};
+bool prepare_missing_boundary(Call &call, const char *evidence) {
+    if (evidence == nullptr || evidence[0] == '\0') return true;
+    const char *cursor = evidence;
+    int snapshot = 0;
+    while (*cursor != '\0') {
+        const char *end = std::strchr(cursor, ';');
+        const std::size_t length = end != nullptr
+            ? static_cast<std::size_t>(end - cursor) : std::strlen(cursor);
+        char token[128] = {};
+        if (length == 0 || length >= sizeof token) {
+            stop_shadow("missing_harness_input", call.site,
+                        "missing-boundary evidence descriptor is malformed");
+            return false;
+        }
+        std::memcpy(token, cursor, length);
+        if (std::strncmp(token, "header:", 7) == 0) {
+            int argument = -1;
+            long bytes = 0;
+            if (std::sscanf(token + 7, "%d:%ld", &argument, &bytes) != 2 ||
+                argument < 0 || argument >= 6 || bytes <= 0 ||
+                static_cast<std::uint64_t>(bytes) > kBoundaryInputLimit ||
+                call.argument_types[argument] !=
+                    static_cast<std::uint8_t>(ArgumentType::Pointer)) {
+                stop_shadow("missing_harness_input", call.site,
+                            "missing-boundary evidence descriptor is malformed");
+                return false;
+            }
+            void *data = reinterpret_cast<void *>(
+                static_cast<std::uintptr_t>(call.args[argument]));
+            if (data == nullptr || !eu4_live_range_readable(
+                    data, static_cast<std::size_t>(bytes))) {
+                stop_shadow("missing_harness_input", call.site,
+                            "missing-boundary input is unreadable");
+                return false;
+            }
+            snapshot_bytes(call, snapshot++, data, static_cast<std::size_t>(bytes));
+        } else if (std::strncmp(token, "counted:", 8) == 0) {
+            int argument = -1, count_argument = -1;
+            long stride = 0;
+            if (std::sscanf(token + 8, "%d:%d:%ld", &argument,
+                            &count_argument, &stride) != 3 ||
+                argument < 0 || argument >= 6 ||
+                count_argument < 0 || count_argument >= 6 || stride <= 0 ||
+                call.argument_types[argument] !=
+                    static_cast<std::uint8_t>(ArgumentType::Pointer) ||
+                call.argument_types[count_argument] !=
+                    static_cast<std::uint8_t>(ArgumentType::Signed)) {
+                stop_shadow("missing_harness_input", call.site,
+                            "missing-boundary evidence descriptor is malformed");
+                return false;
+            }
+            const std::int64_t count = static_cast<std::int64_t>(
+                call.args[count_argument]);
+            if (count <= 0) {
+                if (end == nullptr) break;
+                cursor = end + 1;
+                continue;
+            }
+            const std::uint64_t bytes = static_cast<std::uint64_t>(count) *
+                                        static_cast<std::uint64_t>(stride);
+            void *data = reinterpret_cast<void *>(
+                static_cast<std::uintptr_t>(call.args[argument]));
+            if (bytes > kBoundaryInputLimit || data == nullptr ||
+                !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))) {
+                stop_shadow("missing_harness_input", call.site,
+                            "missing-boundary input is unreadable");
+                return false;
+            }
+            snapshot_bytes(call, snapshot++, data, static_cast<std::size_t>(bytes));
+        } else if (std::strncmp(token, "witness:", 8) != 0) {
+            stop_shadow("missing_harness_input", call.site,
+                        "missing-boundary evidence descriptor is malformed");
+            return false;
+        }
+        if (end == nullptr) break;
+        cursor = end + 1;
     }
+    return true;
 }
 
 template <typename... Args>
-bool prepare_missing_boundary(Call &call, int site, Args... args) {
-    const MissingBoundarySpec spec = missing_boundary_spec(site);
-    return snapshot_missing_input(call, spec.argument, spec.bytes, spec.what, args...);
-}
+void shadow_ignore_arguments(Args&&...) {}
 
 #define EU4_GL_SHADOW_EXPAND(...) __VA_ARGS__
-#define EU4_GL_SHADOW_MISSING_STUB(sel, id, entry, hook, sym, pro, fn, params, args) \
+#define EU4_GL_SHADOW_MISSING_STUB(sel, id, entry, hook, sym, pro, fn, params, args, evidence) \
+extern "C" Eu4ShadowOutcome eu4_gl_shadow_body_##sel params { \
+    shadow_ignore_arguments(EU4_GL_SHADOW_EXPAND args); \
+    return EU4_SHADOW_OUTCOME_UNIMPLEMENTED; \
+} \
 extern "C" void fn params { \
     uint64_t caller = caller_rva(__builtin_return_address(0)); \
     auto original = reinterpret_cast<void (*) params>(original_for(SITE_##id)); \
     call_site(SITE_##id, caller, \
-        [&](Call &c) { return prepare_missing_boundary(c, SITE_##id, EU4_GL_SHADOW_EXPAND args); }, \
-        [&](Call &c) { finish_missing_boundary(c, #sym); }, \
+        [&](Call &c) { return prepare_missing_boundary(c, evidence); }, \
+        [&](Call &c) { \
+            const Eu4ShadowOutcome outcome = \
+                eu4_gl_shadow_body_##sel(EU4_GL_SHADOW_EXPAND args); \
+            if (outcome == EU4_SHADOW_OUTCOME_UNIMPLEMENTED) \
+                finish_missing_boundary(c, sym); \
+            else if (!c.outcome_reported) \
+                report_outcome(c, outcome); \
+        }, \
         original, EU4_GL_SHADOW_EXPAND args); \
 }
 EU4_GL_SHADOW_MISSING_SITES(EU4_GL_SHADOW_MISSING_STUB)
 #undef EU4_GL_SHADOW_MISSING_STUB
 #undef EU4_GL_SHADOW_EXPAND
 
-#define EU4_GL_SHADOW_UNCERTAIN_STUB(sel, id, entry, hook, sym, pre, fn, params, args) \
+#define EU4_GL_SHADOW_UNCERTAIN_STUB(sel, id, entry, hook, sym, pre, fn, params, args, evidence) \
 extern "C" void fn params { \
     uint64_t caller = caller_rva(__builtin_return_address(0)); \
-    uncertain_boundary(SITE_##id, caller, "uncertain shadow dependency " #sym); \
+    uncertain_boundary(SITE_##id, caller, "uncertain shadow dependency " sym); \
 }
 EU4_GL_SHADOW_UNCERTAIN_SITES(EU4_GL_SHADOW_UNCERTAIN_STUB)
 #undef EU4_GL_SHADOW_UNCERTAIN_STUB

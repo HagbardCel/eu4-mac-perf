@@ -186,6 +186,7 @@ def gl_live_registration_inventory() -> dict[str, dict]:
                 "entry": int(fields[2], 16), "hook": int(fields[3], 16),
                 "symbol": quoted(fields[4]), "wrapper": fields[6], "kind": kind,
                 "arguments": argument_types(fields[7]),
+                "evidence": quoted(fields[9]) if len(fields) > 9 and fields[9] else "",
             }
     return {"live": live, "boundaries": boundaries}
 

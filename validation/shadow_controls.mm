@@ -261,7 +261,7 @@ void test_reset_shadow(void) {
         site.hook_rva = hook;                                                               \
         g_sites.push_back(site);                                                            \
     }
-#define EU4_GL_TEST_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args) \
+#define EU4_GL_TEST_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
     {                                                                           \
         Site site;                                                              \
         site.selector = #sel;                                                   \

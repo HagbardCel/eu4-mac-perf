@@ -237,47 +237,51 @@ static constexpr std::uint8_t kSetScissorRectanglePrologue[8] = {
 #define EU4_GL_SHADOW_MISSING_SITES(X)                                                         \
     X(missing_destroy_index_buffer, MISSING_DESTROY_INDEX_BUFFER, 0x15ec1e6, 0x15ec1eb,         \
       "_GfxDestroyIndexBuffer", kDestroyIndexBufferPrologue,                                   \
-      eu4_gl_shadow_missing_destroy_index_buffer, (void *header), (header))                    \
+      eu4_gl_shadow_missing_destroy_index_buffer, (void *header), (header), "header:0:8")      \
     X(missing_generate_mipmaps, MISSING_GENERATE_MIPMAPS, 0x15ec6fd, 0x15ec702,                \
       "_GfxGenerateMipMaps", kGenerateMipMapsPrologue,                                         \
-      eu4_gl_shadow_missing_generate_mipmaps, (void *master, void *header), (master, header))  \
+      eu4_gl_shadow_missing_generate_mipmaps, (void *master, void *header),                     \
+      (master, header), "header:1:68")                                                         \
     X(missing_set_scissor, MISSING_SET_SCISSOR, 0x15ed0aa, 0x15ed0aa,                          \
       "_GfxSetScissorRectangle", kSetScissorRectanglePrologue,                                 \
       eu4_gl_shadow_missing_set_scissor, (void *master, const void *rectangle),                \
-      (master, rectangle))                                                                     \
+      (master, rectangle), "header:1:8")                                                       \
     X(missing_draw_indexed_instanced, MISSING_DRAW_INDEXED_INSTANCED, 0x15eac9c, 0x15eac9c,    \
       "_GfxDrawIndexedInstanced", kPrologue6, eu4_gl_shadow_missing_draw_indexed_instanced,    \
       (void **handle, std::int32_t count_arg, std::int32_t instance_count),                    \
-      (handle, count_arg, instance_count))                                                     \
+      (handle, count_arg, instance_count), "header:0:8")                                       \
     X(missing_draw_2d_lines, MISSING_DRAW_2D_LINES, 0x15ead87, 0x15ead87,                      \
       "_GfxDraw2dLines", kPrologue6, eu4_gl_shadow_missing_draw_2d_lines,                      \
       (void **handle, std::int32_t count, const float *vertices, const float *color,           \
-       float width), (handle, count, vertices, color, width))                                  \
+       float width), (handle, count, vertices, color, width),                                  \
+      "header:3:16;counted:2:1:8;witness:glEnd")                                               \
     X(missing_update_vertex_buffer_multiple, MISSING_UPDATE_VERTEX_BUFFER_MULTIPLE, 0x15ebe5f, \
       0x15ebe5f, "_GfxUpdateVertexBufferMultiple", kPrologue6,                                 \
       eu4_gl_shadow_missing_update_vertex_buffer_multiple,                                     \
       (void **handle, void *buffer, void *const *data, const std::int32_t *counts,             \
-       std::int32_t range_count), (handle, buffer, data, counts, range_count))
+       std::int32_t range_count), (handle, buffer, data, counts, range_count),                 \
+      "header:1:12")                                                                           \
 
 #define EU4_GL_SHADOW_UNCERTAIN_SITES(X)                                                       \
     X(uncertain_update_texture_rectangle, UNCERTAIN_UPDATE_TEXTURE_RECTANGLE, 0x15ec72f,        \
       0x15ec72f, "_GfxUpdateTextureRectangle", kPrologue6,                                     \
-      eu4_gl_shadow_uncertain_update_texture_rectangle, (void), ())                            \
+      eu4_gl_shadow_uncertain_update_texture_rectangle, (void), (), "")                        \
     X(uncertain_write_screenshot, UNCERTAIN_WRITE_SCREENSHOT, 0x15ed1b5, 0x15ed1b5,            \
-      "_GfxWriteScreenshot", kPrologue6, eu4_gl_shadow_uncertain_write_screenshot, (void), ()) \
+      "_GfxWriteScreenshot", kPrologue6, eu4_gl_shadow_uncertain_write_screenshot,            \
+      (void), (), "")                                                                          \
     X(uncertain_write_texture_as_tga, UNCERTAIN_WRITE_TEXTURE_AS_TGA, 0x15ed272, 0x15ed27b,     \
       "_GfxWriteTextureAsTGA", kPrologue6, eu4_gl_shadow_uncertain_write_texture_as_tga,       \
-      (void), ())                                                                              \
+      (void), (), "")                                                                          \
     X(uncertain_get_texture_buffer, UNCERTAIN_GET_TEXTURE_BUFFER, 0x15ed31d, 0x15ed322,         \
       "_GfxGetTextureBuffer", kPrologue6, eu4_gl_shadow_uncertain_get_texture_buffer,          \
-      (void), ())
+      (void), (), "")
 
 #define EU4_GL_SHADOW_BOUNDARY_SITES(X)                                                        \
     EU4_GL_SHADOW_MISSING_SITES(X)                                                             \
     EU4_GL_SHADOW_UNCERTAIN_SITES(X)
 
 #define EU4_GL_LIVE_SITE_COUNT_ROW(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) +1
-#define EU4_GL_BOUNDARY_SITE_COUNT_ROW(sel, id, entry, hook, sym, pro, wrapper, params, args) +1
+#define EU4_GL_BOUNDARY_SITE_COUNT_ROW(sel, id, entry, hook, sym, pro, wrapper, params, args, evidence) +1
 inline constexpr int kEu4GlShadowSiteCount =
     0 EU4_GL_LIVE_SITES(EU4_GL_LIVE_SITE_COUNT_ROW)
       EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_BOUNDARY_SITE_COUNT_ROW);

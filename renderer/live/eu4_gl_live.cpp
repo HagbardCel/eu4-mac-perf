@@ -899,7 +899,7 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw(
     const auto *bytes = static_cast<const std::uint8_t *>(master);
     auto *writable = static_cast<std::uint8_t *>(master);
     const std::int32_t effective_count =
-        count_arg < 1 ? load_i32(master, kGfxDrawCountOffset) : count_arg;
+        eu4::re::gfx::gfx_effective_upload_count(load_i32(master, kGfxDrawCountOffset), count_arg);
     if (bytes[kDirtyOffset] != 0) {
         if (load_u32(shader, kGfxDrawShaderMagic1Offset) == 0 ||
             load_u32(shader, kGfxDrawShaderMagic2Offset) == 0) {
@@ -939,7 +939,7 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw_indexed(
     const auto *bytes = static_cast<const std::uint8_t *>(master);
     auto *writable = static_cast<std::uint8_t *>(master);
     const std::int32_t effective_count =
-        count_arg < 1 ? load_i32(master, kGfxDrawIndexCountOffset) : count_arg;
+        eu4::re::gfx::gfx_effective_upload_count(load_i32(master, kGfxDrawIndexCountOffset), count_arg);
     if (bytes[kDirtyOffset] != 0) {
         if (load_u32(shader, kGfxDrawShaderMagic1Offset) == 0 ||
             load_u32(shader, kGfxDrawShaderMagic2Offset) == 0) {
@@ -1034,7 +1034,7 @@ eu4_gl_live_update_vertex_buffer(void **handle, const void *buffer,
     if (name == 0) return;
     const std::int32_t stride = load_i32(buffer, 0);
     const std::int32_t fallback_count = load_i32(buffer, 4);
-    const std::int32_t elements = count_arg < 1 ? fallback_count : count_arg;
+    const std::int32_t elements = eu4::re::gfx::gfx_effective_upload_count(fallback_count, count_arg);
     if (stride <= 0 || elements <= 0) {
         eu4_gl_live_refuse_domain("update_vertex_buffer", "the vertex buffer upload extent is outside the admitted domain");
     }
@@ -1099,7 +1099,7 @@ eu4_gl_live_update_index_buffer(void *handle, const void *buffer,
     const std::uint32_t name = load_u32(buffer, 4);
     if (name == 0) return;
     const std::int32_t fallback_count = load_i32(buffer, 0);
-    const std::int32_t elements = count_arg < 1 ? fallback_count : count_arg;
+    const std::int32_t elements = eu4::re::gfx::gfx_effective_upload_count(fallback_count, count_arg);
     if (elements <= 0) {
         eu4_gl_live_refuse_domain("update_index_buffer", "the index buffer upload extent is outside the admitted domain");
     }
@@ -1802,7 +1802,7 @@ static const char eu4_gl_live_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME)
 
 #define EU4_GL_SHADOW_SITE_NAME(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
     #sel " " #sfn " " #entry " " #hook " " sym "\n"
-#define EU4_GL_SHADOW_BOUNDARY_NAME(sel, id, entry, hook, sym, pro, sfn, params, args) \
+#define EU4_GL_SHADOW_BOUNDARY_NAME(sel, id, entry, hook, sym, pro, sfn, params, args, evidence) \
     #sel " " #sfn " " #entry " " #hook " " sym "\n"
 __attribute__((used, section("__TEXT,__eu4_gl_shadow")))
 static const char eu4_gl_shadow_site_index[] =
@@ -1833,7 +1833,7 @@ int eu4_gl_live_shadow_describe(int index, const char **selector,
         }
         EU4_GL_LIVE_SITES(EU4_GL_DESCRIBE)
 #undef EU4_GL_DESCRIBE
-#define EU4_GL_DESCRIBE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args) \
+#define EU4_GL_DESCRIBE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
         if (i++ == index) { \
             if (selector) *selector = #sel; \
             if (prefix) *prefix = pre; \
@@ -1856,7 +1856,7 @@ bool eu4_gl_live_shadow_prefixes_supported(void) {
 #define EU4_GL_CHECK_SHADOW_PREFIX(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
     do { ++count; ok = ok && eu4_patch_shadow_prefix_supported(spro, sizeof spro); } while (0);
     EU4_GL_LIVE_SITES(EU4_GL_CHECK_SHADOW_PREFIX)
-#define EU4_GL_CHECK_BOUNDARY_PREFIX(sel, id, entry, hook, sym, pre, sfn, params, args) \
+#define EU4_GL_CHECK_BOUNDARY_PREFIX(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
     do { ++count; ok = ok && eu4_patch_shadow_prefix_supported(pre, sizeof pre); } while (0);
     EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_CHECK_BOUNDARY_PREFIX)
 #undef EU4_GL_CHECK_BOUNDARY_PREFIX
@@ -1876,7 +1876,7 @@ __attribute__((visibility("default"))) char eu4_gl_live_shadow_installed[8192];
     extern "C" ret sfn params;
 EU4_GL_LIVE_SITES(EU4_GL_DECLARE_SITE)
 #undef EU4_GL_DECLARE_SITE
-#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args) \
+#define EU4_GL_DECLARE_BOUNDARY(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
     extern "C" void sfn params;
 EU4_GL_SHADOW_BOUNDARY_SITES(EU4_GL_DECLARE_BOUNDARY)
 #undef EU4_GL_DECLARE_BOUNDARY
@@ -1929,7 +1929,7 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     {#sel, entry, hook, sym, static_cast<uint8_t>(sizeof pro), \
      static_cast<uint8_t>(sizeof spro), pro, spro, \
      reinterpret_cast<void (*)(void)>(fn), reinterpret_cast<void (*)(void)>(sfn), #sfn},
-#define EU4_GL_BOUNDARY_ROW(sel, id, entry, hook, sym, pre, sfn, params, args) \
+#define EU4_GL_BOUNDARY_ROW(sel, id, entry, hook, sym, pre, sfn, params, args, evidence) \
     {#sel, entry, hook, sym, 0, static_cast<uint8_t>(sizeof pre), nullptr, pre, \
      nullptr, reinterpret_cast<void (*)(void)>(sfn), #sfn},
     static const GlLiveRegistration registrations[] = {

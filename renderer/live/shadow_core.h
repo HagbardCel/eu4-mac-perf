@@ -92,6 +92,8 @@ struct Call {
     std::vector<uint8_t> original_master_before;
     uint32_t missing_fields = 0;
     uint32_t required_fields = 0;
+    const char *contract = nullptr;
+    std::string contract_evidence;
 };
 
 struct Site {
@@ -408,30 +410,6 @@ bool run_reconstructed(Call &call, const char *kind, Body body, bool graphics = 
     return ok;
 }
 
-template <typename... Args>
-bool snapshot_missing_input(Call &call, int target, std::size_t bytes,
-                            const char *what, Args... args) {
-    if (target < 0) return true;
-    int index = 0;
-    bool ok = true;
-    auto visit = [&](auto value) {
-        if (index++ != target || !ok) return;
-        if constexpr (std::is_pointer_v<decltype(value)>) {
-            if (value == nullptr) {
-                stop_shadow("missing_harness_input", call.site, what);
-                ok = false;
-                return;
-            }
-            ok = snapshot_boundary_input(call, 0, value, bytes, what);
-        } else {
-            stop_shadow("missing_harness_input", call.site, what);
-            ok = false;
-        }
-    };
-    (visit(args), ...);
-    if (target >= index) ok = false;
-    return ok;
-}
 
 }  // namespace eu4::shadow
 

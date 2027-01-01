@@ -3810,6 +3810,29 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertEqual(result["scientific"], cold["scientific"])
 
 
+def finalize_shadow_retained(observation: dict) -> None:
+    """Set self-consistent retained bytes for a synthetic shadow observation."""
+    payload = sum(row.get("bytes", 0) for row in observation.get("artifacts", [])
+                  if isinstance(row, dict))
+    retained = payload
+    shadow = observation.get("gl_shadow")
+    if not isinstance(shadow, dict):
+        return
+    limits = shadow.get("limits")
+    if not isinstance(limits, dict):
+        return
+    for _ in range(12):
+        observation["retained_bytes"] = retained
+        limits["retained_bytes"] = retained
+        encoded = (json.dumps(observation) + "\n").encode("utf-8")
+        total = payload + len(encoded)
+        if total == retained:
+            return
+        retained = total
+    observation["retained_bytes"] = retained
+    limits["retained_bytes"] = retained
+
+
 class ShadowCaptureTests(unittest.TestCase):
     def fixture(self):
         library = support.build("x86_64") / "libeu4-gl-live.dylib"
@@ -3875,11 +3898,16 @@ class ShadowCaptureTests(unittest.TestCase):
         return list(compiled).index(selector)
 
     def invocation(self, compiled, selector, outcome="dispatched", *,
-                   parent=0, thread=1, caller="0x1234", comparison=None):
+                   parent=0, thread=1, caller="0x1234", comparison=None,
+                   delegated=False):
         record = {
             "site": self.site_id(compiled, selector), "parent": parent,
             "thread": thread, "caller_rva": caller, "outcome": outcome,
+            "disposition": "delegated" if delegated else "independent",
         }
+        if delegated:
+            record["parent_owned"] = True
+            record["delegated"] = True
         if comparison is not None:
             record["comparison"] = comparison
         return record
@@ -4092,8 +4120,17 @@ class ShadowCaptureTests(unittest.TestCase):
                 "retained_bytes": sum(row["bytes"] for row in artifacts_list),
                 "gl_installation": installed_text, "gl_shadow": report,
             }
+            shadow = observation.get("gl_shadow")
+            initial_limits = (shadow.get("limits", {}).get("retained_bytes")
+                              if isinstance(shadow, dict) else None)
+            initial_top = observation.get("retained_bytes")
             if mutate:
                 mutate(observation)
+            finalize = True
+            if isinstance(shadow, dict) and isinstance(shadow.get("limits"), dict):
+                if shadow["limits"].get("retained_bytes") != initial_limits or \
+                        observation.get("retained_bytes") != initial_top:
+                    finalize = False
             seen["raw"] = raw
             seen["effective"] = effective
             return self._write_gl_observation(
@@ -4101,14 +4138,14 @@ class ShadowCaptureTests(unittest.TestCase):
                 candidate=candidate,
                 loaded_paths=[effective["observer"]["path"],
                               effective["library"]["path"]],
-                mutate_receipt=mutate_receipt)
+                mutate_receipt=mutate_receipt, finalize_shadow=finalize)
         with self.patched(fixture, runner):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         return result, seen
 
     def _write_gl_observation(self, fixture, launch, raw, *, observation,
                               candidate=None, loaded_paths=None, pid=51515,
-                              mutate_receipt=None):
+                              mutate_receipt=None, finalize_shadow=True):
         effective = capture.load_request(raw)
         digest = sha256_file(raw / "request.json")
         process = dict(architecture="x86_64", macos_build="test",
@@ -4119,6 +4156,8 @@ class ShadowCaptureTests(unittest.TestCase):
             process.update(candidate_loaded=True,
                            candidate_library_sha256=sha256_file(candidate))
         observation.update(pid=pid, request_sha256=digest, process=process)
+        if finalize_shadow:
+            finalize_shadow_retained(observation)
         report = raw / "observation.json"
         report.write_text(json.dumps(observation) + "\n", encoding="utf-8")
         receipt = acquisition_receipt(
@@ -4223,7 +4262,13 @@ class ShadowCaptureTests(unittest.TestCase):
 
         def mutate_observation(mutate):
             observation = json.loads(json.dumps(base))
+            limits = observation["gl_shadow"]["limits"]
+            before_limits = limits.get("retained_bytes")
+            before_top = observation.get("retained_bytes")
             mutate(observation)
+            if limits.get("retained_bytes") == before_limits and \
+                    observation.get("retained_bytes") == before_top:
+                finalize_shadow_retained(observation)
             (raw / "observation.json").write_text(
                 json.dumps(observation) + "\n", encoding="utf-8")
             return capture.verify(raw)
@@ -4277,7 +4322,13 @@ class ShadowCaptureTests(unittest.TestCase):
 
         def mutate_clean(mutate):
             observation = json.loads(json.dumps(clean_base))
+            limits = observation["gl_shadow"]["limits"]
+            before_limits = limits.get("retained_bytes")
+            before_top = observation.get("retained_bytes")
             mutate(observation)
+            if limits.get("retained_bytes") == before_limits and \
+                    observation.get("retained_bytes") == before_top:
+                finalize_shadow_retained(observation)
             (raw / "observation.json").write_text(
                 json.dumps(observation) + "\n", encoding="utf-8")
             return capture.verify(raw)
@@ -4308,8 +4359,9 @@ class ShadowCaptureTests(unittest.TestCase):
 
         fixture = self.fixture()
         report, pixels = self.report(fixture)
-        report["limits"]["retained_bytes"] = 8
-        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        result, _ = self.acquire(
+            fixture, report=report, pixels=pixels,
+            mutate=lambda obs: obs["gl_shadow"]["limits"].update(retained_bytes=8))
         self.assertFalse(result["ok"], result)
         self.assertIn("retained bytes", " ".join(all_problems(result)))
 
@@ -4412,8 +4464,7 @@ class ShadowCaptureTests(unittest.TestCase):
                       " ".join(all_problems(result)))
 
         def trailing_nested(item):
-            item["invocations"].append(self.invocation(
-                compiled, "shader", "nested", parent=2))
+            item["invocations"].append(self.invocation(compiled, "shader"))
             item["frame"]["presentation_invocation"] = 4
 
         result = acquire_report(trailing_nested)
@@ -4439,8 +4490,9 @@ class ShadowCaptureTests(unittest.TestCase):
             pixel = self.pixels()
             invocations = [
                 self.invocation(compiled, "shader"),
-                self.invocation(compiled, "shader"),
-                self.invocation(compiled, "shader", "nested", parent=2),
+                self.invocation(compiled, "begin_scene"),
+                self.invocation(compiled, "set_blend_state", "nested", parent=2,
+                                delegated=True),
                 self.invocation(compiled, "create_shader", "dispatch_failed"),
             ]
             post = [self.post_record(compiled, "present")]
@@ -4471,6 +4523,7 @@ class ShadowCaptureTests(unittest.TestCase):
         valid_nested, nested_pixels = nested_parent_report(lambda _item: None)
         result, _ = self.acquire(fixture, report=valid_nested, pixels=nested_pixels)
         self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["sites"]["set_blend_state"]["delegated"], 1)
 
         other_thread, pixels = nested_parent_report(
             lambda item: item["invocations"][2].update(thread=2))
@@ -4478,8 +4531,18 @@ class ShadowCaptureTests(unittest.TestCase):
         self.assertFalse(result["ok"], result)
         self.assertIn("active same-thread parent", " ".join(all_problems(result)))
 
+        undelegated, pixels = nested_parent_report(
+            lambda item: item["invocations"][2].update(
+                disposition="independent", parent_owned=False, delegated=False))
+        result, _ = self.acquire(fixture, report=undelegated, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("not explicitly parent-owned", " ".join(all_problems(result)))
+
         completed_parent, pixels = nested_parent_report(
-            lambda item: item["invocations"][2].update(parent=1))
+            lambda item: (
+                item["invocations"][0].update(site=self.site_id(compiled, "begin_scene")),
+                item["invocations"][1].update(site=self.site_id(compiled, "shader")),
+                item["invocations"][2].update(parent=1)))
         result, _ = self.acquire(fixture, report=completed_parent, pixels=pixels)
         self.assertFalse(result["ok"], result)
         self.assertIn("parent is not the active call", " ".join(all_problems(result)))
@@ -4487,7 +4550,8 @@ class ShadowCaptureTests(unittest.TestCase):
         def unsupported_submission(observation):
             observation["submissions"].append({
                 "sequence": 0, "kind": "glEnd", "caller_rva": "0x12edafb",
-                "context": "0x3000", "forwarded": True,
+                "context": "0x3000", "forwarded": True, "thread": 1,
+                "invocation": 0,
                 "startup_unobserved": "immediate_mode_unrepresented",
                 "startup_path": "sdl_gl_splash",
             })
@@ -4498,31 +4562,35 @@ class ShadowCaptureTests(unittest.TestCase):
         def arbitrary_startup(observation):
             observation["submissions"].append({
                 "sequence": 0, "kind": "glEnd", "caller_rva": "0xdeadbeef",
-                "context": "0x3000", "forwarded": True,
+                "context": "0x3000", "forwarded": True, "thread": 1,
+                "invocation": 0,
                 "startup_unobserved": "immediate_mode_unrepresented",
                 "startup_path": "sdl_gl_splash",
             })
 
         result = acquire_report(mutate_observation=arbitrary_startup)
         self.assertFalse(result["ok"], result)
-        self.assertIn("unclassified startup O work", " ".join(all_problems(result)))
+        self.assertIn("no documented startup path", " ".join(all_problems(result)))
 
         def same_context_startup(observation):
             observation["submissions"].append({
                 "sequence": 0, "kind": "glEnd", "caller_rva": "0x12edafb",
-                "context": "0x2000", "forwarded": True,
+                "context": "0x2000", "forwarded": True, "thread": 1,
+                "invocation": 0,
                 "startup_unobserved": "immediate_mode_unrepresented",
                 "startup_path": "sdl_gl_splash",
             })
 
         result = acquire_report(mutate_observation=same_context_startup)
         self.assertFalse(result["ok"], result)
-        self.assertIn("unclassified startup O work", " ".join(all_problems(result)))
+        self.assertIn("startup effect is bound to the engine context",
+                      " ".join(all_problems(result)))
 
         def consequential_unsupported(observation):
             observation["submissions"].append({
                 "sequence": 0, "kind": "glDrawArrays", "caller_rva": "0x1234",
-                "context": "0x3000", "forwarded": True, "unsupported": "raw_draw",
+                "context": "0x2000", "forwarded": True, "thread": 1,
+                "invocation": 1, "unsupported": "raw_draw",
             })
 
         result = acquire_report(mutate_observation=consequential_unsupported)
@@ -4654,7 +4722,13 @@ class ShadowCaptureTests(unittest.TestCase):
             return report, pixels
 
         line_args = "0x1,0x5,0x2,0x3,0x3fc00000,0x0"
-        line_input = f"1:{sha256_bytes(b'x')}"
+        line_input = f"16:{sha256_bytes(bytes(16))},40:{sha256_bytes(bytes(40))}"
+        line_witness = {
+            "boundary_invocation": 2, "caller_rva": "0x1234",
+            "context": "0x2000", "expected_missing_boundary": "missing_draw_2d_lines",
+            "forwarded": True, "invocation": 2, "kind": "glEnd",
+            "sequence": 0, "thread": 1,
+        }
 
         def acquire_boundary(report, pixels, *, witness=None):
             def observation(observation):
@@ -4666,8 +4740,23 @@ class ShadowCaptureTests(unittest.TestCase):
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
             args=line_args, inputs=line_input)
-        result, _ = acquire_boundary(report, pixels)
+        result, _ = acquire_boundary(report, pixels, witness=line_witness)
         self.assertTrue(result["ok"], result)
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its glEnd effect witness", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=f"1:{sha256_bytes(b'x')}")
+        result, _ = acquire_boundary(report, pixels, witness=line_witness)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
 
         report, pixels = boundary_report(
             "missing_draw_2d_lines", arg_types="ptr,signed,ptr,ptr,unsigned,none",
@@ -4739,11 +4828,13 @@ class ShadowCaptureTests(unittest.TestCase):
 
         report, pixels = boundary_report(
             "missing_destroy_index_buffer", arg_types="ptr,none,none,none,none,none",
-            args="0x1,0x0,0x0,0x0,0x0,0x0", inputs=line_input)
+            args="0x1,0x0,0x0,0x0,0x0,0x0",
+            inputs=f"8:{sha256_bytes(bytes(8))}")
         witness = {
             "boundary_invocation": 2, "caller_rva": "0x1234",
             "context": "0x2000", "expected_missing_boundary": "missing_destroy_index_buffer",
-            "forwarded": True, "kind": "glEnd", "sequence": 0, "thread": 1,
+            "forwarded": True, "invocation": 2, "kind": "glEnd",
+            "sequence": 0, "thread": 1,
         }
         result, _ = acquire_boundary(report, pixels, witness=witness)
         self.assertTrue(result["ok"], result)
@@ -4752,6 +4843,213 @@ class ShadowCaptureTests(unittest.TestCase):
             report, pixels, witness={**witness, "boundary_invocation": 1})
         self.assertFalse(result["ok"], result)
         self.assertIn("lacks its issue binding", " ".join(all_problems(result)))
+
+    def test_shadow_verified_coverage_and_owned_effects(self):
+        fixture = self.fixture()
+        report = self.clean_report(fixture)
+        owned = {"sequence": 0, "kind": "glDrawArrays", "thread": 1,
+                 "context": "0x2000", "invocation": 1, "forwarded": True}
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["submissions"].append(owned))
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["presentations"],
+                         {"observed": 2, "compared": 2, "matched": 2,
+                          "mismatched": 0, "missing": 0,
+                          "observed_invocations": [1, 2]})
+        self.assertEqual(result["shadow"]["sites"]["present"]["reached"], 2)
+        self.assertEqual(result["shadow"]["sites"]["present"]["dispatched"], 2)
+
+        unowned = dict(owned, invocation=0)
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["submissions"].append(unowned))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("unowned pre-issue O effect", " ".join(all_problems(result)))
+
+        lifecycle = {"before_submission": 0, "order": 0, "kind": "buffer",
+                     "name": 1, "action": "storage", "thread": 1,
+                     "context": "0x2000", "invocation": 0, "resolved": True}
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["lifecycle"].append(lifecycle))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("unowned pre-issue O effect", " ".join(all_problems(result)))
+
+    def test_shadow_truncated_receipt_is_retained(self):
+        fixture = self.fixture()
+        report = self.clean_report(fixture)
+
+        def truncate(observation):
+            observation["status"] = "incomplete"
+            observation["reason"] = "byte_limit"
+            observation["gl_shadow"]["outcome"] = "incomplete"
+            observation["gl_shadow"]["receipt_truncated"] = True
+
+        result, _ = self.acquire(fixture, report=report, pixels=None,
+                                 mutate=truncate)
+        self.assertFalse(result["ok"], result)
+        self.assertTrue(result["operational"]["ok"], result)
+        self.assertIn("shadow receipt was truncated by its byte limit",
+                      " ".join(all_problems(result)))
+
+    def test_shadow_appkit_independent_startup_context(self):
+        fixture = self.fixture()
+        report = self.clean_report(fixture)
+
+        def appkit(image):
+            return {"before_submission": 0, "order": 0, "kind": "texture",
+                    "name": 1, "action": "delete", "thread": 1,
+                    "context": "0x3000", "invocation": 0, "resolved": False,
+                    "startup_path": "appkit_independent_context",
+                    "startup_image": image}
+
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["lifecycle"].append(
+                appkit("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit")))
+        self.assertTrue(result["ok"], result)
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["lifecycle"].append(
+                appkit("/Library/NotAppKit/Image")))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no documented startup path", " ".join(all_problems(result)))
+
+    def test_shadow_clear_effect_divergence_stops_overwritten_work(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+
+        def effect(role, context, color, order):
+            return {
+                "role": role, "kind": "clear", "invocation": 1, "thread": 1,
+                "context": context, "order": order, "occurrence": 0,
+                "operation": {"kind": "clear", "mask": 0x4000, "color": color,
+                              "depth": 1.0, "stencil": 0,
+                              "state": {"scissor": False}},
+                "target": {"width": 1, "height": 1, "format": 0x8058,
+                           "samples": 1, "default_drawable": True},
+            }
+
+        def effects(different):
+            def mutate(observation):
+                shadow = observation["gl_shadow"]
+                shadow["invocations"][0] = self.invocation(compiled, "clear")
+                shadow["effects"] = [
+                    effect("O", "0x2000", [0, 0, 0, 1], 0),
+                    effect("G", "0x3000", [1, 0, 0, 1] if different else [0, 0, 0, 1], 1),
+                ]
+            return mutate
+
+        report, pixels = self.report(fixture)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                 mutate=effects(False))
+        self.assertTrue(result["ok"], result)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                 mutate=effects(True))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("clear or transfer operation differs between O and G",
+                      " ".join(all_problems(result)))
+
+    def test_shadow_render_target_contract_evidence(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        base, pixels = self.report(fixture)
+        args = "0x1,0x4,0x4,0x1908,0x1,0x1"
+        arg_types = "ptr,unsigned,unsigned,unsigned,unsigned,unsigned"
+        input_bytes = b"".join(value.to_bytes(4, "little")
+                               for value in (4, 4, 0x1908, 1, 1))
+        inputs = f"20:{sha256_bytes(input_bytes)}"
+        good = (f"args={args};arg_types={arg_types};inputs={inputs};"
+                "contract=create_render_target_texture;"
+                "expected=render-target header: field=width original=4;"
+                "actual=candidate=5")
+
+        def with_detail(detail):
+            def mutate(observation):
+                shadow = observation["gl_shadow"]
+                shadow["invocations"][1] = self.invocation(
+                    compiled, "create_render_target_texture", "dispatch_failed")
+                shadow["issue"].update(
+                    selector="create_render_target_texture",
+                    entry_rva=f"0x{compiled['create_render_target_texture']['entry']:x}",
+                    detail=detail)
+            return mutate
+
+        result, _ = self.acquire(fixture, report=base, pixels=pixels,
+                                 mutate=with_detail(good))
+        self.assertTrue(result["ok"], result)
+        for detail, message in (
+                (good.replace(inputs, f"1:{sha256_bytes(b'x')}"),
+                 "lacks its named input snapshot"),
+                (good.replace("candidate=5", "candidate=4"),
+                 "identical placeholder effects"),
+                (good.replace("render-target header: field=width original=4", "original"),
+                 "does not use its contract projection")):
+            result, _ = self.acquire(fixture, report=base, pixels=pixels,
+                                     mutate=with_detail(detail))
+            self.assertFalse(result["ok"], result)
+            self.assertIn(message, " ".join(all_problems(result)))
+
+    def test_shadow_upload_contract_evidence(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        base, pixels = self.report(fixture)
+        inputs = (f"80:{sha256_bytes(bytes(80))},12:{sha256_bytes(bytes(12))},"
+                  f"408:{sha256_bytes(bytes(408))}")
+        detail = ("args=0x1,0x2,0x3,0x5,0x0,0x0;"
+                  "arg_types=ptr,ptr,ptr,signed,unsigned,signed;"
+                  f"inputs={inputs};contract=update_vertex_buffer;"
+                  "byte_count=80;effective_count=5;stride=16;"
+                  "expected=uploaded vertex buffer contents differ at byte 0;"
+                  "actual=candidate byte 0x01")
+
+        def mutate(observation):
+            shadow = observation["gl_shadow"]
+            shadow["invocations"][1] = self.invocation(
+                compiled, "update_vertex_buffer", "dispatch_failed")
+            shadow["issue"].update(
+                selector="update_vertex_buffer",
+                entry_rva=f"0x{compiled['update_vertex_buffer']['entry']:x}",
+                detail=detail)
+
+        result, _ = self.acquire(fixture, report=base, pixels=pixels, mutate=mutate)
+        self.assertTrue(result["ok"], result)
+
+        def mutate_short(observation):
+            mutate(observation)
+            observation["gl_shadow"]["issue"]["detail"] = detail.replace(
+                f"80:{sha256_bytes(bytes(80))}", f"1:{sha256_bytes(b'x')}")
+
+        result, _ = self.acquire(fixture, report=base, pixels=pixels,
+                                 mutate=mutate_short)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its named input snapshot", " ".join(all_problems(result)))
+
+    def test_shadow_request_byte_and_session_bounds(self):
+        fixture = self.fixture()
+        small = SimpleNamespace(**vars(fixture))
+        small.request_dir = fixture.scratch / "shadow-small"
+        capture.prepare(small.request_dir, executable=fixture.exe,
+                        library=fixture.candidate, gl_shadow=True,
+                        duration_ms=1000, max_bytes=4)
+        report, pixels = self.report(small)
+        report["limits"]["max_bytes"] = 4
+        result, _ = self.acquire(small, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("exceed the requested byte limit", " ".join(all_problems(result)))
+
+        timed = SimpleNamespace(**vars(fixture))
+        timed.request_dir = fixture.scratch / "shadow-timed"
+        capture.prepare(timed.request_dir, executable=fixture.exe,
+                        library=fixture.candidate, gl_shadow=True,
+                        duration_ms=5000)
+        operator = {**fixture.operator, "deadline": time.time() + 16,
+                    "limit": 120}
+        with self.patched(timed, runner=lambda *a, **k: self.fail("launched")):
+            result = capture._acquire(timed.request_dir, operator)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("remaining session budget", " ".join(all_problems(result)))
 
     def test_shadow_request_native_identity_receipt(self):
         fixture = self.fixture()
