@@ -2,7 +2,7 @@
 
 [Roadmap](live-shadow-replay-loop.md) · [Verified scenario](boundary-scenario-replay.md)
 · [Return to live execution](live-shadow-outer-loop.md)
-· [Approval required](../../AGENTS.md#8-growth-approval)
+· [Approval required](../../AGENTS.md#4-budget-and-approval)
 
 **Deliverable.** Give the agent the genuine failure reproduced in Phase 1.
 Have it repair the actual candidate, demonstrate agreement against O, pass
