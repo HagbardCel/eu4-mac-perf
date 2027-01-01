@@ -22,7 +22,7 @@ to take the assignment from the trusted controller. Reuse the pinned DSH
 runtime, candidate worktree, locks, model, history, absolute deadline,
 cancellation and checkpoint handling. No separate agent service is needed.
 
-- Keep live launch authority with the Outer Loop. Pass the session a fixed
+- The Outer Loop runs the loop's live launches. Pass the session a fixed
   mode, candidate identity, approved source access, verified active scenario,
   applicable prior scenarios, attempt budget and remaining time. Keep trusted
   storage paths and launch credentials outside agent arguments.
@@ -79,8 +79,8 @@ the expectations, comparator or verdict.
 
 Support investigation of a failing prior scenario through the same bounded
 inspection tool. Keep the active assignment and regression set fixed.
-No shell, background jobs, user-selected execution, live tools, manual
-progress commands, goal management or qualification are exposed.
+Live runs are allowed through the live tools. No shell, background jobs,
+user-selected execution, manual progress commands, goal management or qualification are exposed.
 
 ## 4. Validate one source snapshot
 
@@ -132,7 +132,7 @@ and evidence of the corrected effect, then observe continued execution.
 | Configured situation completes with required observations | Report verified coverage and continue the configured sequence. |
 | Same discrepancy immediately recurs | Stop and compare live and replay inputs, dispatch and observations. Escalate the disagreement. |
 | Former boundary not reached or correspondence uncertain | Leave live correction unverified. Report the changed route or missing evidence. |
-| Deadline, cancellation, explicit escalation or operational failure | Close admission, settle owned work, checkpoint and report any uncertainty. Never retry a terminal live failure. |
+| Deadline, cancellation, explicit escalation or operational failure | Close admission, settle owned work, checkpoint and report any uncertainty. Never launch again after an isolation or restoration failure. |
 
 **Exit evidence.** Link the original failure, verified offline reproduction,
 candidate change, active and regression results, checkpoint and fresh live

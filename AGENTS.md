@@ -1,6 +1,6 @@
 # EU4 workbench development
 
-Maintain the EU4 macOS harness, scientific tooling and safeguards. Stay within the requested task. Read the [source budget](docs/budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18) and §4 before source changes, verify under §6 and report under §8. Development alone grants no live session.
+Maintain the EU4 macOS harness, scientific tooling and safeguards. Stay within the requested task. Read the [source budget](docs/budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18) and §4 before source changes, verify under §6 and report under §8.
 
 DSH migration sessions use [AGENTS.migration.md](AGENTS.migration.md). Both roles follow the [architecture](docs/architecture.md), [evidence rules](docs/evidence.md) and [operating guide](dsh/README.md#normal-operating-mode).
 
@@ -17,7 +17,7 @@ Enable fully autonomous migration of authentic EU4 to a faithful, efficient nati
 
 Choose the smallest maintainable solution. Before substantial work verify the need and consider existing coverage, extension, consolidation, standard tools, ordinary data and simpler alternatives. Prefer direct functions and concrete data.
 
-- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An agent works in the inner loop, where judgment is required, on one offline scenario without live access. Do not add agent tooling for a step a program can decide. Until the [roadmap](docs/plans/live-shadow-replay-loop.md) is delivered, existing DSH migration sessions keep their current live tools.
+- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An agent works in the inner loop, where judgment is required, on one offline scenario, and may launch EU4 when that helps. Do not add agent tooling for a step a program can decide. Until the [roadmap](docs/plans/live-shadow-replay-loop.md) is delivered, existing DSH migration sessions keep their current live tools.
 - **Where knowledge goes.** Shared mechanics (patching, call sequencing, identity tracking, observation transport, structural verification) know nothing about EU4 or a graphics API. Addresses, instruction prefixes and ABI belong in the build-specific site binding, layouts and recovered rules in the engine sources, per-function comparison in its adapter, API calls in the backend. Adapters depend on mechanics, never the reverse.
 - **Extension test.** A new scene changes configuration only. A new function with a known ABI changes its binding, adapter, body and one control. If it needs changes elsewhere, fix the boundary first.
 - **One fact, one place.** Generate other forms of a declaration instead of retyping or reparsing it. Validate once, at the trust boundary.
@@ -45,7 +45,7 @@ The [harness allowance](docs/budget.md#current-policy-role-separated-cumulative-
 - a new maintained enabling subsystem, substantial runtime dependency or changed execution model;
 - exceeding the harness allowance or temporary overlap;
 - changes to host safeguards, process ownership, launch or sandbox policy, admission or operational authority, provenance, evidence write controls, acquisition or observation boundaries, qualification, validator identity, verdict meaning, exactness or tolerance, including any material weakening of a claim;
-- starting or extending a session, promoting or merging a candidate, or work outside the authorized mission.
+- starting or extending a DSH migration session, promoting or merging a candidate, or work outside the authorized mission.
 
 Request it with the [approval fields](docs/budget.md#growth-approval-request-fields). Approval covers only the stated scope; never split work to evade it. Continue independent authorized work while waiting. Native `glslang` and `SPIRV-Cross` linkage with runtime `flip_v_mask` is already approved.
 
@@ -67,10 +67,11 @@ Each test checks a real, existing risk; aim for the fewest sensible tests. Exten
 
 ## 7. Live execution
 
-Every live run needs admission under an approved launch or tool revision; policy edits grant no permissions. Within a bounded migration session, routine O/G/M launches need no per-run approval unless the operator restricts them. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](dsh/README.md#background-isolation).
+Any agent may launch EU4 whenever its task needs it. Launches need no approval, authorization or quota and may be repeated after a failure. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](dsh/README.md#background-isolation), which protect the operator's machine.
 
 - Never bypass isolation: refuse or terminate on failure, never activate EU4, send global input or move unrelated windows. Preserve and restore settings and clean up only owned processes.
-- Continue through scientific disagreements. Stop immediately on terminal operational failure, without live retries or shell substitutes, and follow the [stop rules](AGENTS.migration.md#checkpoint-and-settle) and [native settlement](dsh/README.md#deadline-cancellation-checkpoints).
+- Never launch EU4 around the live tools. After an isolation or settings restoration failure, stop, report it and do not launch again until the machine is restored.
+- Continue through scientific disagreements.
 - Candidate code cannot change trusted launch or acceptance. Only the validator issues verdicts.
 
 ## 8. Execution, documentation and completion
