@@ -2226,7 +2226,6 @@ bool shadow_prepare_update_vertex_buffer_multiple(Call &call, void **handle, voi
         !snapshot_boundary_input(call, 1, data, ranges * sizeof *data,
                                  "vertex range pointers are unreadable"))
         return false;
-    std::size_t total = 0;
     for (std::size_t i = 0; i < ranges; ++i) {
         const std::size_t bytes = static_cast<std::size_t>(vertex_upload(buffer, counts[i]).bytes);
         if (data[i] == nullptr || !eu4_live_range_readable(data[i], bytes)) {
@@ -2235,7 +2234,6 @@ bool shadow_prepare_update_vertex_buffer_multiple(Call &call, void **handle, voi
         }
         const auto *first = static_cast<const uint8_t *>(data[i]);
         call.snapshot[2].insert(call.snapshot[2].end(), first, first + bytes);
-        total += bytes;
         call.object_array[0].push_back(reinterpret_cast<void *>(bytes));
     }
     // Turn the recorded lengths into pointers into the completed snapshot.
