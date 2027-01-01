@@ -2,7 +2,7 @@
 
 ## Current policy: role-separated cumulative source budget (2026-12-18)
 
-This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS.md#7-source-budget). Use it before changing the harness, scientific tools or reusable workbench. Autonomous migration follows [§7](../AGENTS.md#7-source-budget) directly. The architectural aspiration is 29,500 maintained LOC.
+This section holds the binding harness rules for [AGENTS.md §4](../AGENTS.md#4-budget-and-approval). Use it before changing the harness, scientific tools or reusable workbench. Autonomous migration follows [§4](../AGENTS.md#4-budget-and-approval) directly. The architectural aspiration is 29,500 maintained LOC.
 
 **Cumulative accounting.** At `bd719b90`, B0 = 54,390 maintained LOC including tests. Exclude ordinary documentation. Use the existing [Git census](#reproducing-the-census). Report gross additions, removals and net by responsibility from the previous checkpoint and cumulatively from B0.
 
@@ -47,7 +47,11 @@ approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
-**Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+**Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#4-budget-and-approval) for protected changes and exceptions.
+
+### Growth approval request fields
+
+Before the work begins, record the immediate need, existing owners, reuse and consolidation options, external tools considered, the simplest alternative and its omissions, estimated added/removed/net scientific, enabling and test LOC, retired implementations and the verification plan. Report actuals and deviations afterward.
 
 ### Growth approval request fields
 
@@ -2680,7 +2684,7 @@ while retaining the independent controls.
 
 The example's harness-only correction passes `H_t ≤ 54,390 + 58 = 54,448` even though total census is above the former total ceiling. A migration deletion does not free harness capacity.
 
-The [migration rules](../AGENTS.md#7-source-budget) apply independently of the historical measurements below. Preserve approvals and measurements at their recorded revisions. A census correction grants no additional capacity.
+The [migration rules](../AGENTS.md#4-budget-and-approval) apply independently of the historical measurements below. Preserve approvals and measurements at their recorded revisions. A census correction grants no additional capacity.
 
 ### Historical allowance records (harness-development budget; not migration gates)
 

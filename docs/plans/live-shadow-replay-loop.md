@@ -2,7 +2,7 @@
 
 **Target design only.** This roadmap grants no implementation, budget,
 live-session, validator or cutover approval. The [current operating rules](../../AGENTS.md)
-remain in force. Each phase requires prior [§8 approval](../../AGENTS.md#8-growth-approval).
+remain in force. Each phase requires prior [§4 approval](../../AGENTS.md#4-budget-and-approval).
 
 Start with the complete existing G implementation on the actual EU4 route.
 **One genuine issue connects the first three phases.** Observe it during live
@@ -171,7 +171,7 @@ Before each implementation, refresh the audit against the candidate and
 trusted revisions, document expected additions, removals, overlap and
 retirement conditions, and obtain the applicable approvals. Report actuals
 afterward. No plan spends prospective cleanup savings. Use the existing
-[verification policy](../../AGENTS.md#11-test-philosophy) for touched owners.
+[verification policy](../../AGENTS.md#6-testing) for touched owners.
 Verify with the live work itself and relevant controls. Reserve broader
 exercise and optimization for Phase 3.
 

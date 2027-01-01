@@ -21,7 +21,7 @@ GL and diagnostic artifacts may retain OpenGL dependencies. Removing temporary
 dependencies follows demonstrated need and does not gate unrelated work.
 
 The permanent mission and its execution-driven loop are in
-[AGENTS.md](../AGENTS.md#1-objective). For each replaced function or coherent
+[AGENTS.md](../AGENTS.md#1-mission-and-authority). For each replaced function or coherent
 replaced portion of a mixed function, the ordinary chronological workflow is
 **O → G → M**: identify the relevant boundary from authentic M execution,
 recover original semantics, decide retention or replacement, establish faithful
@@ -74,7 +74,7 @@ The detailed positive evidence and disagreement consequences are in
 
 ### Original-function research method
 
-Use retained Ghidra pseudocode as the default interface for understanding original EU4 functions: resolve the function's identity and retrieve its pseudocode through `eu4_research`, inspect relevant callers and callees, and establish control flow, state mutations, dependencies and consequential OpenGL effects before deciding retention or replacement. Resolve material decompiler warnings and ambiguous operations with targeted disassembly of the pinned executable, and reserve direct disassembly for concrete uncertainties — ABI and calling conventions, register-level behavior, patch prefixes and trampolines, ambiguous branches or indirect calls, exact widths and offsets, lookup tables and constants, and static/runtime discrepancies. Emulation is a controlled supplementary experiment. Pseudocode is static evidence, not runtime authority; authentic execution remains the final authority. The binding operating instructions are in [AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy).
+Use retained Ghidra pseudocode as the default interface for understanding original EU4 functions: resolve the function's identity and retrieve its pseudocode through `eu4_research`, inspect relevant callers and callees, and establish control flow, state mutations, dependencies and consequential OpenGL effects before deciding retention or replacement. Resolve material decompiler warnings and ambiguous operations with targeted disassembly of the pinned executable, and reserve direct disassembly for concrete uncertainties — ABI and calling conventions, register-level behavior, patch prefixes and trampolines, ambiguous branches or indirect calls, exact widths and offsets, lookup tables and constants, and static/runtime discrepancies. Emulation is a controlled supplementary experiment. Pseudocode is static evidence, not runtime authority; authentic execution remains the final authority. The binding operating instructions are in [AGENTS.md](../AGENTS.md#7-live-execution).
 
 Authentic observations of the running original executable remain the primary
 authority. Offline replay, emulation and static analysis support investigation
@@ -583,7 +583,7 @@ worktree, linear Git history, dossiers and external evidence references survive
 session boundaries and independent harness changes. Follow the
 [between-window procedure](../dsh/README.md#between-windows) for reconciliation.
 Every authorized session pursues the same permanent objective
-defined in [AGENTS.md](../AGENTS.md#1-objective) within its bounded envelope;
+defined in [AGENTS.md](../AGENTS.md#1-mission-and-authority) within its bounded envelope;
 the agent determines scientific scope dynamically, and session expiry is an
 operational interruption rather than scientific completion. DSH owns model
 interaction, the continuous autonomous migration loop, goal
@@ -600,7 +600,7 @@ genuine mission-wide blocker or actual mission completion ends work normally;
 report operational interruptions separately. Routine live execution is an
 agent-selected scientific operation subject to the existing technical
 admission and operational constraints
-([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)). `dsh/` owns only
+([AGENTS.md](../AGENTS.md#7-live-execution)). `dsh/` owns only
 the bounded session and the scientific tool definitions; those definitions map
 arguments to the existing Python CLIs instead of reimplementing them. Scientific
 operations remain usable without DSH. The integration is not a second agent
@@ -633,7 +633,7 @@ Model-supplied filesystem paths are always relative to the bound candidate.
 **Target design only.** The current [reconstruction procedure](#reconstruction-methodology)
 and [native agent integration](#native-agent-integration) remain in force.
 The [phased roadmap](plans/live-shadow-replay-loop.md) requires separate
-[operator approvals](../AGENTS.md#8-growth-approval) for implementation and
+[operator approvals](../AGENTS.md#4-budget-and-approval) for implementation and
 cutover.
 
 #### Complete G before resuming Metal migration
@@ -666,6 +666,12 @@ G, review the affected completion evidence and refresh dependent comparisons
 before resuming. Each session has one fixed mode.
 
 #### Live discovery and offline correction
+
+The outer loop is a deterministic program in the trusted checkout. It owns
+builds, live launches, comparison, retries and stopping, and needs no agent
+runtime. DSH runs only the inner loop, offline, against one verified scenario,
+without live bindings. Until that cutover, [native agent integration](#native-agent-integration)
+describes the current migration sessions.
 
 The [Outer Loop](plans/live-shadow-outer-loop.md) starts at authentic EU4
 initialization with the entire registered G implementation enabled. The

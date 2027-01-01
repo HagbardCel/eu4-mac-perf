@@ -1,12 +1,12 @@
 # Next-Stage Architecture and Implementation Plans
 
-**Status:** Reconciled technical plans ready for roadmap merge (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, U01–U15, and final consistency closure V01–V07); merging accepts the architectural roadmap only and is not an implementation authorization, budget approval, live-session authorization, or validator-revision approval. **A0 (2026-12-09):** the [handover](autonomous-reconstruction-handover.md) established the initial infrastructure and is now a historical record; the permanent mission, autonomy and standing live-execution authorization are owned by [AGENTS.md](../../AGENTS.md#12-agent-integration-and-autonomy). The E.3b/E.3c/E.4/Phase F documents remain the functional and scientific milestones they describe, with unchanged acceptance requirements.
+**Status:** Reconciled technical plans ready for roadmap merge (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, U01–U15, and final consistency closure V01–V07); merging accepts the architectural roadmap only and is not an implementation authorization, budget approval, live-session authorization, or validator-revision approval. **A0 (2026-12-09):** the [handover](autonomous-reconstruction-handover.md) established the initial infrastructure and is now a historical record; the permanent mission, autonomy and standing live-execution authorization are owned by [AGENTS.md](../../AGENTS.md#7-live-execution). The E.3b/E.3c/E.4/Phase F documents remain the functional and scientific milestones they describe, with unchanged acceptance requirements.
 **Base revision:** `origin/redevelopment` at `eeafd46e` (PR `#353` E.3b merge). The prior base was `dd523c37` (PR `#340` acquisition merge, `9c64b577`; prior PR `#339` consolidation base `e1970860`).
 **Maintained census at base:** `46,624` LOC (E.3b approved implementation `46,584` plus `40` recorded verification-only lines whose acknowledgment remains outstanding; [docs/budget.md](../budget.md#a0-baseline-and-reuse--retirement-audit); historical architectural complexity target remains `29,500` LOC as complexity visibility alongside operator-approved scientific expansion exceptions).
 
 ## Governing Policies (By Reference)
 
-Permanent ownership boundaries, simplicity/zero-debt rules, independent qualification, standing session-level live-execution authorization, and `AGENTS.md` §8 growth-approval rules live in [AGENTS.md](../../AGENTS.md), [docs/architecture.md](../architecture.md), [docs/evidence.md](../evidence.md), and [docs/budget.md](../budget.md).
+Permanent ownership boundaries, simplicity/zero-debt rules, independent qualification, standing session-level live-execution authorization, and `AGENTS.md` §4 growth-approval rules live in [AGENTS.md](../../AGENTS.md), [docs/architecture.md](../architecture.md), [docs/evidence.md](../evidence.md), and [docs/budget.md](../budget.md).
 
 ### Function-Header Completeness Standard (Agreed R34 Standard)
 
@@ -20,7 +20,7 @@ Every load-bearing function or capability in these plans is classified into one 
 
 This graph records the **functional milestone dependencies**, not the current
 development order. Authentic execution determines the next task
-([AGENTS.md](../../AGENTS.md#1-objective)); the bootstrap history is in
+([AGENTS.md](../../AGENTS.md#1-mission-and-authority)); the bootstrap history is in
 [the handover](autonomous-reconstruction-handover.md#historical-bootstrap-permanent-model-and-gaps).
 
 Discovery tracks block **only** the specific milestone that consumes their results. E.2, E.3, and E.4 form a demand-driven integration loop rather than rigid capability buckets.
@@ -63,7 +63,7 @@ demand-driven gaps: **A2b+A3b** rendering-related infrastructure and **A5**
 shader-dependent preparation; these are not sequential phases. Individual
 capabilities inside a recorded envelope are autonomous; trusted infrastructure,
 budget, session extension and promotion require approval
-([AGENTS.md](../../AGENTS.md#authorization-envelope)). The plan owns the
+([AGENTS.md](../../AGENTS.md#7-live-execution)). The plan owns the
 dependency description and historical budget; this index does not repeat them.
 
 ## Stage Plan Documents
@@ -78,7 +78,7 @@ dependency description and historical budget; this index does not repeat them.
 | **Step 2** | [stage-step2-measurement-driven-metal-optimization.md](stage-step2-measurement-driven-metal-optimization.md) | Measurement-driven Loop B optimization with split provenance (`verdict: "pass"` + all cases `"exact"`), receipt-derived A/A calibration, explicit tail-regression policy, GPU span vs. sum distinction, and conditional instrumentation. |
 | **A0–A5** | [autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md) | Historical handover record, bootstrap sequence, confirmed autonomy blockers and outstanding A2b/A3b/A5 infrastructure gaps. |
 | **Review** | [review-reconciliation-pr341.md](review-reconciliation-pr341.md) | Complete reconciliation tables for Reviews 1–5 (`R01–R34`, `S01–S27`, `T01–T18`, `U01–U15`, `V01–V07`) and verified aggregate LOC arithmetic. |
-| **Target design** | [G-first live shadow and replay](live-shadow-replay-loop.md) | Five phases from live discovery through refinement and cleanup. Complete and review G before resuming Metal migration. Each phase requires separate §8 approval. |
+| **Target design** | [G-first live shadow and replay](live-shadow-replay-loop.md) | Five phases from live discovery through refinement and cleanup. Complete and review G before resuming Metal migration. Each phase requires separate §4 approval. |
 | **Phase 0** | [Live Outer Loop](live-shadow-outer-loop.md) | Bring the complete current G implementation into authentic EU4 execution and retain the first genuine discrepancy. |
 | **Phase 1** | [Boundary capture and replay](boundary-scenario-replay.md) | Reproduce that failure offline with the same candidate functions and immutable original observations. |
 | **Phase 2** | [Autonomous Inner Loop](autonomous-inner-loop.md) | Correct the failure, check regressions and resume live execution automatically. |

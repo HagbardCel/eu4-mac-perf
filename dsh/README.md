@@ -190,6 +190,22 @@ credentials remain native DSH responsibilities; `EU4_DSH_PROVIDER` and
 Start a fresh session in the selected workspace and submit a native `/goal`.
 Model rounds are DSH rounds; nothing in this directory drives continuation.
 
+## Background isolation
+
+Every live acquisition uses the operator-bound executable, libraries, scope,
+durations, remaining deadline and admitted output. [tools/live_session.py](../tools/live_session.py)
+owns the shared host-wide installation lease, the legacy lease path, offline-window
+markers, BetterDisplay isolation and windowed settings restoration.
+
+- Keep the physical display primary. Use the qualified `EU4 Test` display at
+  1920×1200, HiDPI off, with a 1728×1117 window and 27 px margin. Keep the whole
+  window there and enable the focus guard explicitly, including historical plans.
+- Refuse or terminate if isolation fails. Never activate EU4, fall back to the
+  foreground, send global input or move unrelated windows.
+- Preserve and restore settings and clean up only owned processes. Retain actual
+  placement, foreground activation, ownership, cleanup and restoration
+  observations. Library presence and display availability prove no isolation.
+
 ## Normal operating mode
 
 Continuous autonomous migration is the intended normal development model. The
@@ -225,7 +241,7 @@ interruptions distinct from scientific results.
 
 Start at the [current orientation](../docs/status.md#migration-orientation)
 and check the active branch and binary identities. Use the
-[reconstruction procedure](../AGENTS.md#mandatory-reconstruction-and-differential-procedure).
+[reconstruction procedure](../AGENTS.md#1-mission-and-authority).
 After establishing G dispatch, **run and evaluate O/G before porting or
 reusing M**. Resolve missing evidence or discrepancies. If a concrete
 question requires earlier exploratory M, record why, label the experiment
@@ -309,7 +325,7 @@ game and leaves persistent audio preferences alone.
 
 These are technical session-provisioning requirements, not individual experiment
 approvals. Routine live executions and candidate iterations are authorized within
-the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).
+the session envelope ([AGENTS.md](../AGENTS.md#7-live-execution)).
 
 A launch failure after the instructions are printed leaves no established
 session. A late submission receives only the remaining time. Expiry permanently
@@ -1432,7 +1448,7 @@ quotas to meet them.
 - Live original and candidate acquisitions run only within an
   operator-authorized bounded session. Within that session, routine live
   execution is pre-authorized by the standing mission
-  ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)); the candidate
+  ([AGENTS.md](../AGENTS.md#7-live-execution)); the candidate
   snapshot and retained closure give a reproducible per-run identity and
   cooperative containment, and do not prove that the artifact was built from a
   recorded commit. Profiling, agent delegation and automatic promotion remain
