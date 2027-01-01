@@ -15,12 +15,10 @@ and [evidence rules](evidence.md); the plan is
   the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
 - The six adapters have no real body yet; each has native controls with
   substitute bodies.
-- The first loop run on 2027-01-01 (acquisition `dsh-gl-f5eotpnu`) reached
-  `_GfxDraw2dLines` at invocation 48,049 after 72 presentations, but the
-  verifier rejected it because lifecycle rows of folded frames were retained.
-  That is fixed and the retained rows verify offline after the same folding; no
-  accepted authentic run exists for the current source. The last accepted one is
-  `986e510a` (acquisition `dsh-gl-7h4lxl19`).
+- Accepted authentic run on 2027-01-01 at `813f88b5` through the loop
+  (acquisition `dsh-gl-dshxsry0`): 72 of 72 presentations matched, 35 entries
+  reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
+  invocation 48,049. Process reaped and display settings restored.
 - The loop stops at the first discrepancy. Offline replay and the inner loop are
   not built.
 
