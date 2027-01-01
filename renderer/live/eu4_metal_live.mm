@@ -3062,7 +3062,7 @@ void eu4_metal_live_update_vertex_buffer(void *handle, void *buffer,
     }
     const int32_t stride = load_i32_at(buffer, kGfxVertexBufferStrideOffset);
     const int32_t fallback_count = load_i32_at(buffer, kGfxVertexBufferCountOffset);
-    const int32_t elements = count_arg < 1 ? fallback_count : count_arg;
+    const int32_t elements = eu4::re::gfx::gfx_effective_upload_count(fallback_count, count_arg);
     if (stride <= 0 || elements <= 0) {
         stop_ex(StopKind::Boundary, rva, "_GfxUpdateVertexBuffer",
                 "the vertex-buffer upload extent is outside the admitted domain", ra);
@@ -3144,7 +3144,7 @@ void eu4_metal_live_update_index_buffer(void *handle, const void *buffer,
                 "the index buffer is not a registered Metal resource", ra);
     }
     const int32_t fallback_count = load_i32_at(buffer, 0);
-    const int32_t elements = count_arg < 1 ? fallback_count : count_arg;
+    const int32_t elements = eu4::re::gfx::gfx_effective_upload_count(fallback_count, count_arg);
     if (elements <= 0) {
         stop_ex(StopKind::Boundary, rva, "_GfxUpdateIndexBuffer",
                 "the index-buffer upload extent is outside the admitted domain", ra);

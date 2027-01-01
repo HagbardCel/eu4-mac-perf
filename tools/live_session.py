@@ -550,6 +550,23 @@ def _read_settings(path: Path) -> tuple[bytes, list[str], dict[str, tuple[int, i
     return original, lines, fields
 
 
+def capture_binding(*, deadline: float, limit: float, workspace: Path, files: dict,
+                    mode: str, game_arguments: list,
+                    continue_save: Path | None) -> dict:
+    """The operator binding of one launch: every bound file is pinned by digest."""
+    arguments = list(game_arguments)
+    if continue_save is not None and "--continuelastsave" not in arguments:
+        arguments.append("--continuelastsave")
+    arguments = original_process.launch_arguments(arguments)
+    return {"deadline": deadline, "limit": limit, "workspace": str(workspace),
+            "files": {key: [str(path), sha256_file(path)] for key, path in files.items()},
+            "mode": mode,
+            **({"gameArguments": arguments} if arguments else {}),
+            **({"continueSave": {"path": str(continue_save),
+                                 "sha256": sha256_file(continue_save)}}
+               if continue_save is not None else {})}
+
+
 def require_settings(path: Path | str | None = None) -> Path:
     """The configured executable's user-data settings prerequisite."""
     path = Path(path) if path is not None else original_process.DEFAULT_SETTINGS

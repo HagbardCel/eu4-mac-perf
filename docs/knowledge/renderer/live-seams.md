@@ -49,13 +49,166 @@ Use exact symbol matches to open the function that owns the current effect. For 
   4. Update the expected guard/replacement counts in `validation/live_host.mm` (`site_table_guards_and_hardening`) and rebuild both architectures.
 
 ### `renderer/live/eu4_gl_live.cpp`
-- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (25 registered `site` entries covering init/state/buffer/shader/texture/render-target/clear/draw/present/resolve, including `set_index_buffer`, `draw_indexed`, `update_texture`, `update_index_buffer`, `destroy_shader`, `set_rasterizer_state`, `clear`, `create_render_target_texture`, `set_render_target`, `resolve`).
-- Add one `{ "<site>", kRva, "_Gfx...", len, kPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_live_<name>) }` row to `registrations[]` in `eu4_gl_live_install`.
+- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (36 registered `site` entries covering init/state/buffer/shader/sampler/texture/render-target/clear/draw/present/resolve, including `add_vertex_shader`, `add_pixel_shader`, `destroy_vertex_buffer`, `on_reset_master_context`, `reset`, `shutdown`, `set_viewport`, `create_vertex_buffer`, `create_shader`, and `create_sampler`).
+- Add the one source row to `EU4_GL_LIVE_SITES`; its live and shadow wrappers, entry/hook RVAs, and both embedded selector indexes are derived from that row.
 - Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`. Use `site: "all"` for cumulative dispatch, and cite the trace for each exercised site claimed.
 
+### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_shadow_sites.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
+
+- **Mode and launch.** `mode: "gl-shadow"` requests the complete registered
+  G-site selection derived from `renderer/live/gl_live_sites.h`. `tools/shadow_loop.py` binds the launch and
+  refuses a candidate whose harness sources differ from its own checkout (the
+  adapters compile from the candidate, so this protects only when the two are
+  separate directories; G bodies and engine rules stay editable). The guard
+  does not cover `eu4_gl_live.cpp`, which also installs and reports the hooks, so
+  Phase 0 runs a pinned, reviewed build. A frame is folded only if the reader
+  would accept its discarded rows; otherwise every row stays and the run is
+  incomplete; the launcher sets
+  `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`. DSH has no shadow route. The request, candidate snapshot,
+  selection limits (`duration_ms`, `max_bytes`) and launch receipt retain the
+  mode, inventory, candidate identity and observer identity.
+- **Patch transaction.** `Eu4LiveSite` kind `shadow` installs an entry detour
+  and retains a relocated-original trampoline (`eu4_patch_original`). The
+  supported prefixes are complete, explicitly decoded position-independent
+  instruction sequences; operand bytes are never interpreted as branch
+  opcodes. Leads with a verified null guard hook after the guard so the
+  relocated prefix has no relative branch. The patcher rejects branch, call,
+  RIP-relative or unsupported/incomplete prefixes before any write, allocates
+  the trampoline RX, verifies both mappings and rolls back all slots on
+  failure.
+- **Dispatch and attribution.** Each shadow wrapper records the caller,
+  thread, invocation, parent nesting, full-width typed arguments (IEEE float
+  bits are preserved and tagged, not converted to integers), consumed input
+  digests and return value, runs the original body once through the
+  trampoline, then executes the reconstructed body in an independent legacy
+  CGL context using the shared invisible native drawable. One outcome per
+  invocation through the first issue is retained in an ordered bounded
+  sequence (65,536 entries per unfolded frame) keyed by site ID tied to the committed hook table,
+  parent, thread, caller, disposition and optional per-present comparison
+  result. Records carry their invocation ID. After a clean matched presentation, the
+  frame's other records and GL rows are folded into per-site counters
+  (`compacted`), and the verifier requires the ID gaps to equal them.
+  Post-issue O coverage is a separate compact record. The reader derives
+  selector totals and presentation counts from that sequence, and every
+  dispatched present before a credited issue must carry one matching O/G
+  comparison with zero missing observations. A missing producer or callable
+  stub never manufactures a failed G dispatch; every top-level invocation
+  before the first issue must have completed successfully while nested
+  invocations are tied to an active same-thread parent and disposition. One
+  checked context-switch helper restores the original context on every
+  return; restoration or original-master isolation failure publishes evidence
+  and terminates the process rather than returning to O under compromised
+  state. Reconstructed refusal/error paths throw `Eu4GlLiveFailure` through
+  the shared `gl_live_runtime.h` transport.
+- **State and resources.** The shadow owns an explicitly initialized master:
+  the backend-independent initial fields and default state objects come from
+  the shared `gfx_state` rules, its initial state snapshots and capability
+  flags are observed from G's own context (using the original initial-state
+  conversion entries), and only documented engine initialization inputs are
+  imported from O. After initialization, only external inputs owned by
+  unshadowed setters (primitive token, constant-buffer lengths and dirty byte,
+  wireframe byte, constant-buffer slot bindings) are imported; G's produced
+  shader, target, fallback, state and vertex bindings are never copied or
+  rebound from O, and are compared by mapped identity. Destroyed bindings are
+  removed at their destruction events; released object tombstones and stale
+  master-binding records preserve the O/G pointer pair across comparison
+  without confusing address reuse for a new binding, and a new setter
+  transition replaces them. Default blend/depth/raster states created by the
+  unshadowed initialization path are produced through the shared
+  backend-independent `gfx_state` rules and mapped to the coincident O default
+  objects; a genuinely absent producer remains a `missing_producer`
+  discrepancy. State-header layouts and padding exclusions live once in
+  `renderer/engine/gfx_state_contract.h`, consumed by native evaluators and
+  parsed by the Python live contracts. The shadow owns independent state,
+  shader (attribute storage owned and freed exactly once by the shader
+  lifecycle), texture, render-target, vertex/index-buffer, constant-buffer and
+  sampler objects, G-side GL names, index-buffer count/cache and the shared
+  invisible native drawable as its default framebuffer, created with an
+  independent share group and never ordered onscreen. O and G use the same
+  class of default framebuffer; the private drawable's flush is excluded from
+  O's presentation stream. Drawable samples are normalized zero-to-one for
+  single-sample witnesses and the drawable is re-observed on extent changes and
+  presentations. Shared constant-buffer aliases are allocated to the maximum
+  required extent across all slots before any slot is rebound. Allocations are
+  matched by address through creation, destruction and recycled-address
+  replacement. Vertex/index buffers, uploaded textures (including compressed
+  formats 1–6 read through the engine's GLEW compressed-readback entry) and
+  resolve destinations are read back through the existing GL readback owners
+  (the shared MSAA resolve and state-preservation helper in
+  `renderer/gl/readback.h`) and compared O/G before later mutation;
+  allocation-only and partial updates compare only defined storage. Completed
+  presentations pair one observing O frame with the active engine-present
+  invocation, actual context, thread and drawable; unrelated flushes are
+  excluded from comparison accounting and ambiguous correspondence produces an
+  incomplete result. The first issue stops further G work while O continues to
+  the next completed presentation.
+- **Entries without a body.** The table in `gl_live_sites.h` owns 36 live
+  rows, six optional rows and four uncertain rows. An optional row has its
+  shadow adapter and becomes live when the candidate exports
+  `eu4_gl_live_<selector>`. Until then shadow snapshots the row's typed input
+  spans, runs O once and reports `missing_implementation`, and `gl-live` leaves
+  the original in place. Each optional adapter has native controls with a
+  faithful and a wrong substitute body. A destroy must delete the GL name and a
+  scissor must match the original's box. Multiple vertex upload follows the
+  original: nothing without a GL name, otherwise consecutive ranges of signed
+  `stride * counts[i]` bytes from offset zero with no fallback count. Uncertain
+  rows stop as `unsupported_dependency`:
+  `_GfxUpdateTextureRectangle`, `_GfxWriteScreenshot`,
+  `_GfxWriteTextureAsTGA` and `_GfxGetTextureBuffer`.
+  `_GfxInitializeRenderTargetTexture` and `_GfxResolveTexture` are internal
+  callees of shadowed parent bodies and are not separate sites.
+- **Observation report.** `observation.json["gl_shadow"]` records the committed
+  hook coverage, the site-ID invocation records through the first issue with per-present
+  comparison results, counters for folded frames
+  (selector totals and presentation counts are derived by the reader), separate
+  compact post-issue O coverage, engine context, earliest issue (kind, selector,
+  entry, invocation, parent, thread, caller, reason, six full-width arguments
+  with types, consumed input digests and expected/actual effect), bounded
+  elapsed/retained limits with exact retained-byte accounting, optional retained
+  O frame (plus the paired G frame on a frame discrepancy) carrying
+  `presentation_invocation`, and outcome (`discrepancy`, `clean_coverage` or
+  `incomplete`). The ordinary capture observer records bounded O submission
+  summaries while excluding shadow-context GL calls, admits only pinned SDL
+  splash/probe startup work with independent caller/context evidence, and accepts immediate-mode GL inside any owned call, where the resource and
+  frame comparisons judge the result. Python derives the expected registration inventory from the authoritative C++
+  rows, independently compares the admitted binary's live/shadow indexes against
+  it, and enforces the full typed ABI and named input extents for each missing-implementation report.
+- **Authentic Phase 0 result (2026-12-31, clean `36b69bd6`).** Acquisition
+  `dsh-gl-yaemdv4_` re-ran the pinned executable from initialization with the
+  pinned save after the review correction passes. All 46 hooks installed;
+  35 selectors were reached across 48,049 invocations (195 nested, 47,853
+  reconstructed dispatches, one callable missing boundary and no dispatch
+  failures, preparation failures or missing producers). The shared invisible
+  native drawable matched the first 72 engine presentations exactly (73
+  observed, 72 compared and matched, zero mismatched or missing). The first
+  attributable discrepancy is `missing_implementation` for the established
+  callable boundary `_GfxDraw2dLines` at invocation 48049
+  (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O continued
+  to presentation 48571 and retained its 1728×1117 issue frame
+  (`frame-0-pre.bgra`, SHA-256 `790b415c6093abb34dc4f300d492147aaf46fd7b553023350bce3525558196e4`);
+  no candidate frame exists because the boundary is unimplemented. The
+  verifier accepts the acquisition as outcome `discrepancy`; the compact
+  observation is 9,320,386 bytes. The earlier `dsh-gl-hj9ln_5m` acquisition
+  from `25164097` remains retained but is superseded by the review-correction
+  fixes; the earlier `dsh-gl-afnza30_` frame divergence was an offscreen-FBO
+  drawable artifact and is superseded; intermediate diagnostics before clean
+  revision `36b69bd6` are not accepted.
+- **Controls.** Python mode/request/admission/verification controls live in
+  `tests/test_capture.py::ShadowCaptureTests`; native trampoline, all 46-prefix
+  installation, default-state production, constant-buffer aliases, recycled
+  lifecycle, single-sample presentation, missing-boundary attribution and
+  terminal isolation/restoration controls live in
+  `validation/live_host.mm::control_patch_transaction` and
+  `control_shadow_execution_controls` (including the shared native-drawable
+  single-sample/MSAA/two-presentation/G-only-change comparison, typed
+  fractional-width and upload-range evidence, and a missed G binding
+  transition). `tools.candidate.gl_shadow_hooks` validates the committed hook
+  record against the compiled `__TEXT,__eu4_gl_shadow` index, while
+  `verify_snapshot` derives the expected inventory from the authoritative C++
+  rows and independently checks each live wrapper and harness boundary.
 ## 4. Live Differential Contract (`validation/function_compare.py`)
 
-- Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (25 registered `LIVE_CONTRACTS` entries).
+- Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (34 registered `LIVE_CONTRACTS` entries).
 - Add `compare_<name>(reference, candidate)` calling `_normalized_live_pair(reference, candidate, FUNC, ENTRY, native_<name>)`.
 - Register `ENTRY: compare_<name>` in `LIVE_CONTRACTS`. Keep GL↔GL byte-exact; whenever cross-Metal comparison normalizes backend-local resource IDs or known struct padding, report the exact excluded byte offsets in `_disposition(..., excluded)` rather than `()`.
 - `_normalized_live_pair` automatically supports explicit `reference_invocation` / `candidate_invocation` pairing (for post-init calls shifted because M replaces `_GfxInit`) while still enforcing identical `caller_rva`, `executable_sha256`, identity, and provenance.

@@ -117,21 +117,6 @@ static bool extension_supported(const char *extensions, const char *token) {
     return false;
 }
 
-/* One transaction-level finalization: consume every outstanding observation-
- * induced error. The first failure wins; a successful phase fails if any error
- * remains. Context-change failures return before this is reached. */
-static Eu4Status drain_errors(Eu4Status status, char *reason,
-                              size_t reason_size) {
-    GLenum first = GL_NO_ERROR;
-    for (GLenum error = glGetError(); error != GL_NO_ERROR;
-         error = glGetError()) {
-        if (first == GL_NO_ERROR) first = error;
-    }
-    if (first == GL_NO_ERROR || status != EU4_OK) return status;
-    return execution(reason, reason_size, "observation_gl_error 0x%x",
-                     (unsigned)first);
-}
-
 static GLint query_int(GLenum name) {
     GLint value = 0;
     glGetIntegerv(name, &value);
@@ -195,62 +180,16 @@ static Eu4Status read_attachment_image(Eu4GlObservation *observation,
                                        GLenum read_buf, int width, int height,
                                        int samples, uint8_t **image_out,
                                        char *reason, size_t reason_size) {
+    (void)fbo_target;
     size_t bytes = (size_t)width * (size_t)height * 4u;
     if (bytes == 0 || bytes > EU4_GL_MAX_IMAGE_BYTES) {
         return unsupported(reason, reason_size, "attachment_extent_unsupported");
     }
     uint8_t *image = take(observation, bytes);
     if (image == NULL) return execution(reason, reason_size, "out_of_memory");
-    GLint prev_read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
-    GLint prev_draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
-    GLint prev_read_buf = query_int(GL_READ_BUFFER);
-    GLint prev_draw_buf = query_int(GL_DRAW_BUFFER0);
-    GLuint resolve_fbo = 0, resolve_rb = 0;
-    bool resolved = false;
-    GLint prev_rb = 0;
-    bool prev_scissor = false, prev_srgb = false;
-    if (fbo_name != 0 && samples > 1) {
-        prev_rb = query_int(GL_RENDERBUFFER_BINDING);
-        prev_scissor = query_enabled(GL_SCISSOR_TEST);
-        prev_srgb = query_enabled(GL_FRAMEBUFFER_SRGB);
-        glGenFramebuffers(1, &resolve_fbo);
-        glGenRenderbuffers(1, &resolve_rb);
-        glBindRenderbuffer(GL_RENDERBUFFER, resolve_rb);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo);
-        glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                  GL_RENDERBUFFER, resolve_rb);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
-        glReadBuffer(read_buf);
-        glDrawBuffer(GL_COLOR_ATTACHMENT0);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_FRAMEBUFFER_SRGB);
-        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo);
-        resolved = true;
-    } else if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
-    }
-    GLint selected_read_buf = query_int(GL_READ_BUFFER);
-    glReadBuffer(resolved ? GL_COLOR_ATTACHMENT0 : read_buf);
-    GLenum readback = read_bound_color(width, height, image);
-    if (resolved) {
-        if (prev_scissor) glEnable(GL_SCISSOR_TEST);
-        if (prev_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw_fbo);
-        glReadBuffer((GLenum)prev_read_buf);
-        glDrawBuffer((GLenum)prev_draw_buf);
-        glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)prev_rb);
-        glDeleteRenderbuffers(1, &resolve_rb);
-        glDeleteFramebuffers(1, &resolve_fbo);
-    } else {
-        glReadBuffer((GLenum)selected_read_buf);
-        if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
-        }
-    }
+    GLenum readback = eu4_gl_read_framebuffer_color(
+        (GLuint)fbo_name, read_buf, width, height, fbo_name != 0 ? samples : 1,
+        GL_RGBA8, image);
     if (readback != GL_NO_ERROR) {
         return execution(reason, reason_size, "readback_failed");
     }
@@ -1033,64 +972,8 @@ static Eu4Status sampler_params(Eu4GlObservation *observation, uint32_t unit,
     return status;
 }
 
-/* One native level descriptor. Extent calculation remains owned by
- * eu4_gfx_texture_extent; this helper only gathers the native fields a safe
- * readback needs, so ordinary levels and cube faces share one validation. */
-typedef struct {
-    GLint width;
-    GLint height;
-    GLint format;
-    uint32_t row_bytes;
-    uint64_t payload;
-} NativeLevelDescriptor;
-
-static Eu4Status query_native_level(GLenum target, GLint level, uint32_t unit,
-                                    NativeLevelDescriptor *descriptor,
-                                    char *reason, size_t reason_size) {
-    descriptor->width = descriptor->height = descriptor->format = 0;
-    descriptor->row_bytes = 0;
-    descriptor->payload = 0;
-    glGetTexLevelParameteriv(target, level, GL_TEXTURE_WIDTH,
-                             &descriptor->width);
-    glGetTexLevelParameteriv(target, level, GL_TEXTURE_HEIGHT,
-                             &descriptor->height);
-    glGetTexLevelParameteriv(target, level, GL_TEXTURE_INTERNAL_FORMAT,
-                             &descriptor->format);
-    Eu4Status query_status = drain_errors(EU4_OK, reason, reason_size);
-    if (query_status != EU4_OK) return query_status;
-    if (descriptor->width <= 0 || descriptor->height <= 0) {
-        return EU4_OK; /* an unallocated level; the caller decides */
-    }
-    if (descriptor->width > EU4_GL_MAX_EXTENT ||
-        descriptor->height > EU4_GL_MAX_EXTENT) {
-        return unsupported(reason, reason_size, "attachment_extent_unsupported");
-    }
-    if (!eu4_gfx_texture_extent((uint32_t)descriptor->format,
-                                (uint32_t)descriptor->width,
-                                (uint32_t)descriptor->height,
-                                &descriptor->row_bytes, &descriptor->payload) ||
-        descriptor->payload == 0 ||
-        descriptor->payload > EU4_GL_MAX_IMAGE_BYTES) {
-        return unsupported(reason, reason_size, "unsupported_texture_format %u",
-                           unit);
-    }
-    if (eu4_gfx_compressed_format((uint32_t)descriptor->format)) {
-        GLint compressed_size = 0;
-        glGetTexLevelParameteriv(target, level, GL_TEXTURE_COMPRESSED_IMAGE_SIZE,
-                                 &compressed_size);
-        Eu4Status compressed_status = drain_errors(EU4_OK, reason, reason_size);
-        if (compressed_status != EU4_OK) return compressed_status;
-        if (compressed_size <= 0 ||
-            (uint64_t)compressed_size != descriptor->payload) {
-            return unsupported(reason, reason_size,
-                               "compressed_texture_extent_mismatch %u", unit);
-        }
-    }
-    return EU4_OK;
-}
-
-static bool same_native_extent(const NativeLevelDescriptor *a,
-                               const NativeLevelDescriptor *b) {
+static bool same_native_extent(const Eu4GlTextureLevel *a,
+                               const Eu4GlTextureLevel *b) {
     return a->width == b->width && a->height == b->height &&
            a->format == b->format && a->payload == b->payload;
 }
@@ -1108,7 +991,7 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     const bool cube = target == GL_TEXTURE_CUBE_MAP;
     GLint max_size = 0;
     glGetIntegerv(cube ? 0x851Cu : GL_MAX_TEXTURE_SIZE, &max_size);
-    Eu4Status limit_status = drain_errors(EU4_OK, reason, reason_size);
+    Eu4Status limit_status = eu4_gl_readback_drain(EU4_OK, reason, reason_size);
     if (limit_status != EU4_OK) return limit_status;
     if (max_size <= 0) {
         return unsupported(reason, reason_size,
@@ -1144,44 +1027,36 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
         observation, (size_t)(last_level + 1) * sizeof(Eu4TextureLevel));
     if (levels == NULL) return execution(reason, reason_size, "out_of_memory");
     size_t allocated = 0;
-    PackState pack;
-    begin_tight_pack(&pack);
     const uint32_t face_count = cube ? 6u : 1u;
     for (GLint level = 0; level <= last_level; level++) {
-        NativeLevelDescriptor faces[6] = {{0}};
+        Eu4GlTextureLevel faces[6] = {{0}};
         uint32_t present = 0;
         for (uint32_t face = 0; face < face_count; face++) {
             GLenum face_target = cube
                 ? (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face)
                 : GL_TEXTURE_2D;
-            Eu4Status status = query_native_level(
-                face_target, level, unit, &faces[face], reason, reason_size);
-            if (status != EU4_OK) {
-                end_tight_pack(&pack);
-                return status;
-            }
+            Eu4Status status = eu4_gl_query_texture_level(
+                face_target, level, &faces[face], reason, reason_size);
+            if (status != EU4_OK) return status;
             if (faces[face].width > 0) present++;
         }
         if (present == 0) continue;
         if (present != face_count) {
-            end_tight_pack(&pack);
             return unsupported(reason, reason_size,
                                "cube_face_incomplete %u", unit);
         }
-        const NativeLevelDescriptor first = faces[0];
+        const Eu4GlTextureLevel first = faces[0];
         if (cube && first.width != first.height) {
-            end_tight_pack(&pack);
             return unsupported(reason, reason_size,
                                "cube_texture_level_not_square %u", unit);
         }
         for (uint32_t face = 1; face < face_count; face++) {
             if (!same_native_extent(&faces[face], &first)) {
-                end_tight_pack(&pack);
                 return unsupported(reason, reason_size,
                                    "cube_face_extent_mismatch %u", unit);
             }
         }
-        const bool compressed = eu4_gfx_compressed_format((uint32_t)first.format);
+        const bool compressed = first.compressed;
         Eu4TextureLevel level_record = {
             .level = (int32_t)level,
             .width = (uint32_t)first.width,
@@ -1198,26 +1073,12 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
                 ? (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face)
                 : GL_TEXTURE_2D;
             uint8_t *pixels = take(observation, (size_t)faces[face].payload);
-            if (pixels == NULL) {
-                end_tight_pack(&pack);
+            if (pixels == NULL)
                 return execution(reason, reason_size, "out_of_memory");
-            }
-            if (compressed) {
-                glGetCompressedTexImage(read_target, level, pixels);
-            } else if (faces[face].format == GL_LUMINANCE8) {
-                glGetTexImage(read_target, level, GL_LUMINANCE,
-                              GL_UNSIGNED_BYTE, pixels);
-            } else {
-                glGetTexImage(read_target, level, GL_RGBA,
-                              faces[face].format == 0x881Au ? 0x140Bu
-                                                            : GL_UNSIGNED_BYTE,
-                              pixels);
-            }
-            Eu4Status read_status = drain_errors(EU4_OK, reason, reason_size);
-            if (read_status != EU4_OK) {
-                end_tight_pack(&pack);
-                return read_status;
-            }
+            Eu4Status read_status = eu4_gl_read_texture_level(
+                read_target, level, &faces[face], pixels,
+                glGetCompressedTexImage, reason, reason_size);
+            if (read_status != EU4_OK) return read_status;
             if (face_count == 1) {
                 level_record.data = (Eu4Bytes){pixels, (size_t)faces[face].payload};
             } else {
@@ -1227,7 +1088,6 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
         }
         levels[allocated++] = level_record;
     }
-    end_tight_pack(&pack);
     if (allocated == 0) {
         return unsupported(reason, reason_size, "unsupported_texture_format %u", unit);
     }
@@ -1518,7 +1378,7 @@ static Eu4Status begin_phase(Eu4GlObservation *observation, int phase,
  * publish the phase only when it succeeded. */
 static Eu4Status finish_phase(Eu4Status status, Eu4GlObservation *observation,
                               int phase, char *reason, size_t reason_size) {
-    Eu4Status final = drain_errors(status, reason, reason_size);
+    Eu4Status final = eu4_gl_readback_drain(status, reason, reason_size);
     if (final == EU4_OK) {
         observation->state_present[phase] = true;
         observation->continuity_present[phase] = true;
@@ -2129,7 +1989,7 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
     } else {
         status = collect_continuity(observation, 1, reason, reason_size);
     }
-    Eu4Status final = drain_errors(status, reason, reason_size);
+    Eu4Status final = eu4_gl_readback_drain(status, reason, reason_size);
     if (final == EU4_OK) observation->continuity_present[1] = true;
     return final;
 }

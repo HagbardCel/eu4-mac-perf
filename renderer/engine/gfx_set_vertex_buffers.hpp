@@ -31,6 +31,13 @@ inline constexpr std::size_t kGfxShaderAttributeLocationOffset = 0x0c;
            static_cast<std::uint64_t>(first_slot) + count <= kGfxVertexSlotCount;
 }
 
+// One semantic owner for the engine's non-positive-count fallback rule. Draw
+// and upload consumers use it instead of restating the count comparison.
+[[nodiscard]] constexpr std::int32_t gfx_effective_upload_count(
+    std::int32_t fallback_count, std::int32_t count_arg) noexcept {
+    return count_arg < 1 ? fallback_count : count_arg;
+}
+
 // Store each admitted binding, refresh slot 0's count/selected stride, then set the dirty
 // byte. A null buffer stores nothing but still advances the slot; optional arrays index by
 // input position. Refuses bad inputs before writing.

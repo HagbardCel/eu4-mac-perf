@@ -45,6 +45,10 @@ FORCE_WIREFRAME_OFFSET = 0x194
 FORCE_WIREFRAME_SIZE = 0x1A0
 HOST_TIMEOUT = 60
 
+# The live shadow observes the full 0x198-byte engine master. The offline
+# update-vertex-buffer contract deliberately observes only its 0x178-byte prefix.
+LIVE_SHADOW_MASTER_SIZE = 0x198
+
 # The function-host input line order and encoding. This is the one serializer;
 # the frozen corpus and a live-derived observation share it.
 PROTOCOLS = {
@@ -490,17 +494,55 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
 # to `tools.trace.admit_acquisition`; this module owns observation access,
 # semantic correspondence and effect comparison only.
 
-STATE_DESCRIPTOR_OFFSET = 0x24
+def _load_state_contract() -> dict[str, int | tuple[int, ...]]:
+    """Read the authoritative native state layout and padding exclusions."""
+    path = Path(__file__).resolve().parents[1] / "renderer/engine/gfx_state_contract.h"
+    values: dict[str, int | tuple[int, ...]] = {}
+    for line in path.read_text().splitlines():
+        match = re.match(r"#define\s+(EU4_GFX_[A-Z0-9_]+)\s+(.+?)\s*$", line)
+        if not match:
+            continue
+        tokens = [token.strip() for token in match.group(2).split(",")]
+        parsed = tuple(int(token, 0) for token in tokens)
+        values[match.group(1)] = parsed[0] if len(parsed) == 1 else parsed
+    required = {
+        "EU4_GFX_STATE_DESCRIPTOR_OFFSET", "EU4_GFX_BLEND_STATE_SIZE",
+        "EU4_GFX_BLEND_DESCRIPTOR_SIZE", "EU4_GFX_BLEND_STATE_UNWRITTEN",
+        "EU4_GFX_DEPTH_STATE_SIZE", "EU4_GFX_DEPTH_DESCRIPTOR_SIZE",
+        "EU4_GFX_DEPTH_STATE_UNWRITTEN", "EU4_GFX_RASTER_STATE_SIZE",
+        "EU4_GFX_RASTER_DESCRIPTOR_SIZE", "EU4_GFX_RASTER_STATE_DESCRIPTOR_OFFSET",
+        "EU4_GFX_RASTER_STATE_UNWRITTEN",
+    }
+    if not required <= values.keys():
+        raise RuntimeError("the shared gfx_state_contract.h is incomplete")
+    return values
+
+
+STATE_CONTRACT = _load_state_contract()
+STATE_DESCRIPTOR_OFFSET = int(STATE_CONTRACT["EU4_GFX_STATE_DESCRIPTOR_OFFSET"])
 DEPTH_STATE_FUNCTION = "_GfxCreateDepthStencilState"
 DEPTH_STATE_ENTRY = "0x15e9d61"
-DEPTH_STATE_SIZE = 0x4C
-DEPTH_DESCRIPTOR_SIZE = 0x28
-DEPTH_STATE_UNWRITTEN = (0x02, 0x03, 0x09, 0x0A, 0x0B)
+DEPTH_STATE_SIZE = int(STATE_CONTRACT["EU4_GFX_DEPTH_STATE_SIZE"])
+DEPTH_DESCRIPTOR_SIZE = int(STATE_CONTRACT["EU4_GFX_DEPTH_DESCRIPTOR_SIZE"])
+DEPTH_STATE_UNWRITTEN = tuple(STATE_CONTRACT["EU4_GFX_DEPTH_STATE_UNWRITTEN"])
 BLEND_STATE_FUNCTION = "_GfxCreateBlendState"
 BLEND_STATE_ENTRY = "0x15e9d11"
-BLEND_STATE_SIZE = 0x48
-BLEND_DESCRIPTOR_SIZE = 0x24
-BLEND_STATE_UNWRITTEN = (0x03,)
+BLEND_STATE_SIZE = int(STATE_CONTRACT["EU4_GFX_BLEND_STATE_SIZE"])
+BLEND_DESCRIPTOR_SIZE = int(STATE_CONTRACT["EU4_GFX_BLEND_DESCRIPTOR_SIZE"])
+BLEND_STATE_UNWRITTEN = tuple(STATE_CONTRACT["EU4_GFX_BLEND_STATE_UNWRITTEN"])
+RASTER_STATE_FUNCTION = "_GfxCreateRasterizerState"
+RASTER_STATE_ENTRY = "0x15e9db2"
+RASTER_STATE_SIZE = int(STATE_CONTRACT["EU4_GFX_RASTER_STATE_SIZE"])
+RASTER_DESCRIPTOR_SIZE = int(STATE_CONTRACT["EU4_GFX_RASTER_DESCRIPTOR_SIZE"])
+RASTER_STATE_DESCRIPTOR_OFFSET = int(STATE_CONTRACT["EU4_GFX_RASTER_STATE_DESCRIPTOR_OFFSET"])
+RASTER_STATE_UNWRITTEN = tuple(STATE_CONTRACT["EU4_GFX_RASTER_STATE_UNWRITTEN"])
+CREATE_SAMPLER_FUNCTION = "_GfxCreateSampler"
+CREATE_SAMPLER_ENTRY = "0x15ecf12"
+CREATE_SAMPLER_SIZE = 0x2C
+CREATE_SAMPLER_DESCRIPTOR_SIZE = 0x28
+CREATE_SAMPLER_MASTER_SIZE = 0xB0
+CREATE_SAMPLER_MASTER_ANISOTROPY_OFFSET = 0xA8
+CREATE_SAMPLER_EFFECTS = ("sampler-create-abi",)
 
 
 @dataclass(frozen=True)
@@ -613,6 +655,50 @@ def field_findings(original: dict, replacement: dict,
                    fields: tuple[str, ...]) -> list[str]:
     return [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
             for field in fields if original[field] != replacement[field]]
+
+
+LIVE_GL_MODES = ("gl", "gl-live")
+
+
+def live_gl_mode(mode: object) -> bool:
+    """Whether a record comes from the GL or reconstructed-GL renderer."""
+    return mode in LIVE_GL_MODES
+
+
+def both_live_gl(original: dict, replacement: dict) -> bool:
+    """Whether both sides expose the GL engine's backend-local identities."""
+    return live_gl_mode(original.get("mode")) and live_gl_mode(replacement.get("mode"))
+
+
+def header_exit_findings(findings: list[str], original: dict, replacement: dict, *,
+                         identity_offsets: tuple[int, ...],
+                         excluded: tuple[int, ...],
+                         identity_label: str) -> tuple[int, ...]:
+    """Compare exit headers, projecting explicit backend-local identity words.
+
+    Returns the byte offsets excluded from the comparison. Live GL pairs compare
+    actual identities; Metal pairs project only the declared identity words.
+    """
+    if both_live_gl(original, replacement):
+        if original["header_exit"] != replacement["header_exit"]:
+            findings.append(
+                f"header_exit differs ({original['header_exit']!r} vs "
+                f"{replacement['header_exit']!r})")
+        return ()
+    if "metal-live" in (original["mode"], replacement["mode"]):
+        left = project_identity_words(
+            bytes.fromhex(original["header_exit"]), identity_offsets)
+        right = project_identity_words(
+            bytes.fromhex(replacement["header_exit"]), identity_offsets)
+        if left != right:
+            findings.append(
+                f"header_exit differs outside the {identity_label}")
+        return excluded
+    if original["header_exit"] != replacement["header_exit"]:
+        findings.append(
+            f"header_exit differs ({original['header_exit']!r} vs "
+            f"{replacement['header_exit']!r})")
+    return ()
 
 
 @dataclass(frozen=True)
@@ -809,8 +895,18 @@ def native_create_state(invocation: Invocation, *, descriptor_size: int,
 
 def evaluate_create_state(original: dict, replacement: dict, *,
                           descriptor_offset: int, object_size: int,
-                          unwritten: tuple[int, ...], label: str) -> dict:
-    if original["descriptor"] != replacement["descriptor"]:
+                          unwritten: tuple[int, ...], label: str,
+                          effects: tuple[str, ...] = ()) -> dict:
+    descriptor_size = len(replacement["descriptor"])
+    descriptor_unwritten = {
+        offset - descriptor_offset for offset in unwritten
+        if descriptor_offset <= offset < descriptor_offset + descriptor_size
+    }
+    def effective_descriptor(payload: bytes) -> bytes:
+        return bytes(value for offset, value in enumerate(payload)
+                     if offset not in descriptor_unwritten)
+    if effective_descriptor(original["descriptor"]) != \
+            effective_descriptor(replacement["descriptor"]):
         return _disposition(["the effective descriptors differ"], "incomparable")
     if not original["preserved"]:
         return _disposition([f"the original modified the caller's {label} descriptor"],
@@ -832,7 +928,10 @@ def evaluate_create_state(original: dict, replacement: dict, *,
         return _disposition(
             ["both executions created no object; no effect was admitted"], "incomplete")
     findings = []
-    if replacement["object"][descriptor_offset:] != replacement["descriptor"]:
+    descriptor_end = descriptor_offset + descriptor_size
+    if effective_descriptor(
+            replacement["object"][descriptor_offset:descriptor_end]) != \
+            effective_descriptor(replacement["descriptor"]):
         findings.append("the reconstructed object did not copy the admitted descriptor")
     findings += [
         f"the consequential object byte {offset:#x} differs "
@@ -840,7 +939,97 @@ def evaluate_create_state(original: dict, replacement: dict, *,
         for offset in range(object_size)
         if offset not in unwritten
         and original["object"][offset] != replacement["object"][offset]]
-    return _comparison_result(findings, excluded=unwritten)
+    return _comparison_result(findings, excluded=unwritten, effects=effects)
+
+
+# --- Sampler creation --------------------------------------------------------
+
+def native_create_sampler(invocation: Invocation) -> dict:
+    """Normalize one admitted `_GfxCreateSampler` invocation at the recovered ABI."""
+    master_arg = invocation.reg(
+        "rdi", nonzero=True,
+        description="the RDI master pointer was not observed")
+    descriptor_arg = invocation.reg(
+        "rsi", nonzero=True,
+        description="the RSI sampler descriptor was not observed")
+    master = invocation.region_pair("master", size=CREATE_SAMPLER_MASTER_SIZE)
+    descriptor = invocation.region_pair(
+        "description", size=CREATE_SAMPLER_DESCRIPTOR_SIZE)
+    require_address(master.entry_address, master_arg,
+                    "the master region identity is not the RDI argument")
+    require_same_address(master, "the master region identity changed")
+    require_address(descriptor.entry_address, descriptor_arg,
+                    "the descriptor region identity is not the RSI argument")
+    require_same_address(descriptor, "the descriptor region identity changed")
+    returned = invocation.reg(
+        "rax", phase="exit",
+        description="the declared ABI registers were not observed")
+    object_address, effect = None, None
+    if returned != 0:
+        object_address, effect = invocation.region(
+            "object", phase="exit", size=CREATE_SAMPLER_SIZE)
+        require_address(object_address, returned,
+                        "the observed sampler object is not the returned pointer")
+    return {
+        "descriptor": descriptor.pre.hex(),
+        "descriptor_preserved": descriptor.same_bytes,
+        "master_outside_preserved": master.same_bytes,
+        "max_anisotropy": u32(
+            master.pre, CREATE_SAMPLER_MASTER_ANISOTROPY_OFFSET),
+        "returned": returned != 0,
+        "aliased": returned != 0 and returned in (descriptor_arg, master_arg),
+        "overlaps": returned != 0 and (
+            _overlaps(object_address, CREATE_SAMPLER_SIZE,
+                      descriptor.entry_address,
+                      CREATE_SAMPLER_DESCRIPTOR_SIZE) or
+            _overlaps(object_address, CREATE_SAMPLER_SIZE,
+                      master.entry_address, CREATE_SAMPLER_MASTER_SIZE)),
+        "object": effect.hex() if effect is not None else None,
+    }
+
+
+def evaluate_create_sampler(original: dict, replacement: dict) -> dict:
+    if (original["descriptor"] != replacement["descriptor"] or
+            original["max_anisotropy"] != replacement["max_anisotropy"]):
+        return _disposition(
+            ["the effective sampler descriptors or master anisotropy differ"],
+            "incomparable")
+    if not original["descriptor_preserved"]:
+        return _disposition(
+            ["the original modified the caller's sampler descriptor"],
+            "unsupported")
+    if not original["master_outside_preserved"]:
+        return _disposition(
+            ["the original modified unexpected master bytes"], "unsupported")
+    if original["aliased"] or original["overlaps"]:
+        return _disposition(
+            ["the original returned object aliases its input"], "unsupported")
+    findings = []
+    if not replacement["descriptor_preserved"]:
+        findings.append(
+            "the reconstructed function modified the caller's sampler descriptor")
+    if not replacement["master_outside_preserved"]:
+        findings.append(
+            "the reconstructed function modified unexpected master bytes")
+    if replacement["aliased"] or replacement["overlaps"]:
+        findings.append("the reconstructed return aliases an input region")
+    if original["returned"] != replacement["returned"]:
+        findings.append(
+            f"the return status differs (object={original['returned']} vs "
+            f"{replacement['returned']})")
+    elif not replacement["returned"]:
+        return _disposition(
+            ["both executions created no object; no effect was admitted"],
+            "incomplete")
+    elif original["object"] is not None and replacement["object"] is not None:
+        before = bytes.fromhex(original["object"])
+        after = bytes.fromhex(replacement["object"])
+        findings += [
+            f"the consequential sampler byte {offset:#x} differs "
+            f"({before[offset]:#04x} vs {after[offset]:#04x})"
+            for offset in range(CREATE_SAMPLER_SIZE)
+            if before[offset] != after[offset]]
+    return _comparison_result(findings, effects=CREATE_SAMPLER_EFFECTS)
 
 
 # --- State snapshot setters --------------------------------------------------
@@ -1106,6 +1295,72 @@ def evaluate_set_rasterizer_state(original: dict, replacement: dict) -> dict:
     return _comparison_result(findings, excluded=SET_RASTERIZER_STATE_PADDING)
 
 
+SET_VIEWPORT_FUNCTION = "_GfxSetViewPort"
+SET_VIEWPORT_ENTRY = "0x15ea4f8"
+SET_VIEWPORT_MASTER_SIZE = 0x198
+SET_VIEWPORT_INPUT_SIZE = 0x18
+SET_VIEWPORT_MASTER_OFFSET = 0xAC
+VIEWPORT_EFFECTS = ("viewport-state",)
+SET_VIEWPORT_COMPARE = (
+    "input_rectangle", "input_preserved", "master_outside_preserved",
+    "master_entry_rectangle", "master_exit_rectangle", "master_store_exact",
+    "x", "y", "width", "height")
+
+
+def native_set_viewport(invocation: Invocation) -> dict:
+    """Normalize one admitted `_GfxSetViewPort` master rectangle transition."""
+    master_arg = invocation.reg(
+        "rdi", nonzero=True,
+        description="the RDI master pointer was not observed")
+    viewport_arg = invocation.reg(
+        "rsi", nonzero=True,
+        description="the RSI viewport rectangle was not observed")
+    master = invocation.region_pair("master", size=SET_VIEWPORT_MASTER_SIZE)
+    viewport = invocation.region_pair("viewport", size=SET_VIEWPORT_INPUT_SIZE)
+    require_address(master.entry_address, master_arg,
+                    "the master region identity is not the RDI argument")
+    require_same_address(master, "the master region identity changed")
+    require_address(viewport.entry_address, viewport_arg,
+                    "the viewport region identity is not the RSI argument")
+    require_same_address(viewport, "the viewport region identity changed")
+    start = SET_VIEWPORT_MASTER_OFFSET
+    stop = start + SET_VIEWPORT_INPUT_SIZE
+    unexpected = unexpected_changes(
+        master.pre, master.post, ((start, SET_VIEWPORT_INPUT_SIZE),))
+    return {
+        "input_rectangle": viewport.pre.hex(),
+        "input_preserved": viewport.same_bytes,
+        "master_outside_preserved": not unexpected,
+        "unexpected_master_changes": list(unexpected),
+        "master_entry_rectangle": master.pre[start:stop].hex(),
+        "master_exit_rectangle": master.post[start:stop].hex(),
+        "master_store_exact": master.post[start:stop] == viewport.pre,
+        "x": i32(master.post, 0xBC),
+        "y": i32(master.post, 0xC0),
+        "width": i32(master.post, 0xB0),
+        "height": i32(master.post, 0xAC),
+    }
+
+
+def evaluate_set_viewport(original: dict, replacement: dict) -> dict:
+    if original["input_rectangle"] != replacement["input_rectangle"]:
+        return _disposition(["the effective viewport rectangles differ"],
+                            "incomparable")
+    findings = []
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["input_preserved"]:
+            findings.append(f"the {label} observation changed the caller rectangle")
+        if not state["master_outside_preserved"]:
+            findings.append(
+                f"the {label} observation changed unexpected master offsets "
+                f"{[hex(offset) for offset in state['unexpected_master_changes']]}")
+        if not state["master_store_exact"]:
+            findings.append(
+                f"the {label} observation did not store the rectangle into the master")
+    findings = field_findings(original, replacement, SET_VIEWPORT_COMPARE) + findings
+    return _comparison_result(findings, effects=VIEWPORT_EFFECTS)
+
+
 # --- Resource binding and selection -----------------------------------------
 
 SETTER_FUNCTION = "_GfxSetVertexBuffers"
@@ -1186,7 +1441,7 @@ def evaluate_set_vertex_buffers(original: dict, replacement: dict) -> dict:
             return _disposition(
                 [f"the {label} observation is outside the admitted single-buffer "
                  "slot-0 domain"], "unsupported", ())
-        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+        if live_gl_mode(state["mode"]) and not state["header_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
                 "unsupported", ())
@@ -1440,8 +1695,7 @@ def native_set_index_buffer(invocation: Invocation) -> dict:
 
 
 def evaluate_set_index_buffer(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     findings = field_findings(original, replacement, SET_INDEX_BUFFER_COMPARE)
     excluded = () if both_gl else (0x04, 0x05, 0x06, 0x07)
     if both_gl and original["buffer_identity"] != replacement["buffer_identity"]:
@@ -1649,6 +1903,89 @@ def evaluate_draw(original: dict, replacement: dict, *, fields: tuple[str, ...],
 
 # --- Buffer creation and uploads ---------------------------------------------
 
+CREATE_VERTEX_BUFFER_FUNCTION = "_GfxCreateVertexBuffer"
+CREATE_VERTEX_BUFFER_ENTRY = "0x15ebcb3"
+CREATE_VERTEX_BUFFER_HEADER_SIZE = 12
+CREATE_VERTEX_BUFFER_EFFECTS = ("vertex-create-header",)
+CREATE_VERTEX_BUFFER_COMPARE = (
+    "first_argument_nonzero", "data_pointer_nonzero", "argument_size",
+    "argument_stride", "usage", "header_stride", "header_count",
+    "header_identity_nonzero", "returned_header_nonzero",
+    "header_stride_matches_argument", "header_count_matches_argument")
+
+
+def native_create_vertex_buffer(invocation: Invocation) -> dict:
+    """Normalize one admitted `_GfxCreateVertexBuffer` header transition."""
+    for name in ("rdi", "rsi", "rdx", "rcx", "r8"):
+        invocation.reg(name)
+    returned = invocation.reg(
+        "rax", phase="exit", nonzero=True,
+        description="the returned header register was not observed")
+    header_address, header_exit = invocation.region(
+        "header", phase="exit", size=CREATE_VERTEX_BUFFER_HEADER_SIZE)
+    require_address(
+        header_address, returned,
+        "the exit header identity is not the returned RAX argument")
+    argument_size = invocation.reg("rdx") & 0xFFFFFFFF
+    argument_stride = invocation.reg("rcx") & 0xFFFFFFFF
+    usage = invocation.reg("r8") & 0xFFFFFFFF
+    header_stride = u32(header_exit, 0)
+    header_count = u32(header_exit, 4)
+    header_identity = u32(header_exit, 8)
+    return {
+        "first_argument_nonzero": invocation.reg("rdi") != 0,
+        "data_pointer_nonzero": invocation.reg("rsi") != 0,
+        "argument_size": argument_size,
+        "argument_stride": argument_stride,
+        "usage": usage,
+        "header_stride": header_stride,
+        "header_count": header_count,
+        "header_identity": header_identity,
+        "header_identity_nonzero": header_identity != 0,
+        "header_exit": header_exit.hex(),
+        "returned_header_nonzero": True,
+        "header_stride_matches_argument": header_stride == argument_stride,
+        "header_count_matches_argument": header_count == argument_size,
+    }
+
+
+def evaluate_create_vertex_buffer(original: dict, replacement: dict) -> dict:
+    both_gl = both_live_gl(original, replacement)
+    for label, state in (("original", original),
+                         ("reconstructed", replacement)):
+        if live_gl_mode(state["mode"]) and not state["header_identity_nonzero"]:
+            return _disposition(
+                [f"the {label} observation has no allocated GL buffer identity"],
+                "unsupported", ())
+        invalid = []
+        if not state["returned_header_nonzero"]:
+            invalid.append(f"the {label} observation returned no header")
+        if not state["header_stride_matches_argument"]:
+            invalid.append(
+                f"the {label} observation wrote a stride that differs from ECX")
+        if not state["header_count_matches_argument"]:
+            invalid.append(
+                f"the {label} observation wrote a count that differs from EDX")
+        if invalid:
+            if label == "original":
+                return _disposition(invalid, "unsupported", ())
+            return _comparison_result(
+                invalid, effects=CREATE_VERTEX_BUFFER_EFFECTS)
+    fields = tuple(field for field in CREATE_VERTEX_BUFFER_COMPARE
+                   if both_gl or field != "header_identity_nonzero")
+    findings = field_findings(original, replacement, fields)
+    if both_gl and original["header_identity"] != replacement["header_identity"]:
+        findings.append(
+            "header_identity differs "
+            f"({original['header_identity']!r} vs "
+            f"{replacement['header_identity']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(8,),
+        excluded=(0x08, 0x09, 0x0A, 0x0B), identity_label="backend buffer identity")
+    return _comparison_result(findings, excluded=excluded,
+                              effects=CREATE_VERTEX_BUFFER_EFFECTS)
+
+
 CREATE_INDEX_BUFFER_FUNCTION = "_GfxCreateIndexBuffer"
 CREATE_INDEX_BUFFER_ENTRY = "0x15ec154"
 CREATE_INDEX_BUFFER_HEADER_SIZE = 8
@@ -1687,10 +2024,9 @@ def native_create_index_buffer(invocation: Invocation) -> dict:
 
 
 def evaluate_create_index_buffer(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+        if live_gl_mode(state["mode"]) and not state["header_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
                 "unsupported", ())
@@ -1704,28 +2040,14 @@ def evaluate_create_index_buffer(original: dict, replacement: dict) -> dict:
     fields = tuple(field for field in CREATE_INDEX_BUFFER_COMPARE
                    if both_gl or field != "header_identity_nonzero")
     findings = field_findings(original, replacement, fields)
-    excluded = ()
-    if both_gl:
-        if original["header_identity"] != replacement["header_identity"]:
-            findings.append(
-                "header_identity differs "
-                f"({original['header_identity']!r} vs "
-                f"{replacement['header_identity']!r})")
-        if original["header_exit"] != replacement["header_exit"]:
-            findings.append(
-                f"header_exit differs ({original['header_exit']!r} vs "
-                f"{replacement['header_exit']!r})")
-    elif "metal-live" in (original["mode"], replacement["mode"]):
-        excluded = (0x04, 0x05, 0x06, 0x07)
-        left = project_identity_words(bytes.fromhex(original["header_exit"]), (4,))
-        right = project_identity_words(bytes.fromhex(replacement["header_exit"]), (4,))
-        if left != right:
-            findings.append(
-                "header_exit differs outside the backend buffer identity")
-    elif original["header_exit"] != replacement["header_exit"]:
+    if both_gl and original["header_identity"] != replacement["header_identity"]:
         findings.append(
-            f"header_exit differs ({original['header_exit']!r} vs "
-            f"{replacement['header_exit']!r})")
+            "header_identity differs "
+            f"({original['header_identity']!r} vs "
+            f"{replacement['header_identity']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(4,),
+        excluded=(0x04, 0x05, 0x06, 0x07), identity_label="backend buffer identity")
     return _comparison_result(findings, excluded=excluded)
 
 
@@ -1744,56 +2066,6 @@ UPDATE_VERTEX_BUFFER_COMPARE = (
     "data_pointer_nonzero", "shader_entry_nonzero", "shader_exit_nonzero",
     "shader_preserved", "dirty_entry", "dirty_exit", "handle_preserved",
     "master_preserved", "buffer_preserved", "inputs_preserved")
-
-
-DESTROY_VERTEX_BUFFER_FUNCTION = "_GfxDestroyVertexBuffer"
-DESTROY_VERTEX_BUFFER_EFFECTS = ("vertex-buffer-release",)
-
-
-def native_destroy_vertex_buffer(invocation: Invocation) -> dict:
-    witness = invocation.observation.get("vertex_buffer_lifetime")
-    if not isinstance(witness, dict):
-        raise ObservationError("direct vertex-buffer lifetime observations are missing")
-    header = _payload(witness, "header")
-    if len(header) != 12:
-        raise ObservationError("the vertex buffer header has the wrong extent")
-    header_arg = invocation.reg("rdi", nonzero=True)
-    require_address(integer(witness.get("header_address")), header_arg,
-                    "the vertex buffer header identity is not RDI")
-    frees = witness.get("free_returns")
-    if not isinstance(frees, list) or len(frees) > 2:
-        raise ObservationError("the matching allocator free could not be observed")
-    for event in frees:
-        if (not isinstance(event, dict) or integer(event.get("header")) != header_arg
-                or integer(event.get("thread")) != invocation.observation.get("thread_id")
-                or not integer(event.get("pc"))
-                or not 0 < integer(event.get("rsp")) <= integer(invocation.observation.get("exit_rsp"))):
-            raise ObservationError("the allocator return does not match the header and invocation")
-    before, after = witness.get("before"), witness.get("after")
-    if (type(before) is not int or type(after) is not int
-            or not 1 < before < 2**64 or not 1 < after < 2**64
-            or before >> 1 != after >> 1):
-        raise ObservationError("backend slot liveness was not observed on both sides in one context")
-    return {"header": header, "frees": len(frees), "was_live": bool(before & 1),
-            "still_live": bool(after & 1)}
-
-
-def evaluate_destroy_vertex_buffer(original: dict, replacement: dict) -> dict:
-    findings = []
-    for label, state in (("reference", original), ("candidate", replacement)):
-        if not state["was_live"]:
-            return _disposition([f"the {label} buffer was not live at entry"], "incomparable")
-        if state["frees"] != 1:
-            findings.append(f"the {label} did not complete exactly one free of the input header")
-        if state["still_live"]:
-            findings.append(f"the {label} backend buffer remained live")
-        if findings and state["mode"] == "gl":
-            return _disposition(findings, "unsupported")
-    excluded = (8, 9, 10, 11)
-    if consequential_bytes(original["header"], excluded) != consequential_bytes(
-            replacement["header"], excluded):
-        findings.append("the entry vertex buffer headers differ")
-    return _comparison_result(findings, excluded=excluded, effects=DESTROY_VERTEX_BUFFER_EFFECTS)
 
 
 def native_update_vertex_buffer(invocation: Invocation) -> dict:
@@ -1856,7 +2128,7 @@ def native_update_vertex_buffer(invocation: Invocation) -> dict:
 
 def evaluate_update_vertex_buffer(original: dict, replacement: dict) -> dict:
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if (state["mode"] in ("gl", "gl-live") and
+        if (live_gl_mode(state["mode"]) and
                 not state["header_name_nonzero"]):
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
@@ -1925,7 +2197,7 @@ def native_update_index_buffer(invocation: Invocation) -> dict:
 
 def evaluate_update_index_buffer(original: dict, replacement: dict) -> dict:
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if (state["mode"] in ("gl", "gl-live") and
+        if (live_gl_mode(state["mode"]) and
                 not state["buffer_identity_nonzero"]):
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
@@ -2028,8 +2300,7 @@ def native_link_shader(invocation: Invocation) -> dict:
 
 
 def evaluate_link_shader(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     location_fields = ("uniform_locations", "texture_locations",
                        "vertex_sampler_location")
     compared = tuple(field for field in LINK_SHADER_COMPARE
@@ -2050,6 +2321,201 @@ def evaluate_link_shader(original: dict, replacement: dict) -> dict:
             findings.append(
                 f"the {label} observation has attributes with no base pointer")
     return _comparison_result(findings)
+
+
+ADD_VERTEX_SHADER_FUNCTION = "_GfxAddVertexShader"
+ADD_VERTEX_SHADER_ENTRY = "0x15eafae"
+ADD_VERTEX_SHADER_HEADER_SIZE = 12
+ADD_VERTEX_SHADER_SLOT = 4
+ADD_VERTEX_SHADER_EFFECTS = ("vertex-shader-stage",)
+ADD_PIXEL_SHADER_FUNCTION = "_GfxAddPixelShader"
+ADD_PIXEL_SHADER_ENTRY = "0x15eb425"
+ADD_PIXEL_SHADER_HEADER_SIZE = 12
+ADD_PIXEL_SHADER_SLOT = 8
+ADD_PIXEL_SHADER_EFFECTS = ("pixel-shader-stage",)
+
+
+def native_add_shader_stage(invocation: Invocation, *, slot: int,
+                            other: int) -> dict:
+    """Normalize one admitted shader-stage addition at the recovered ABI."""
+    header_arg = invocation.reg("rsi")
+    source_arg = invocation.reg("rdx")
+    returned = invocation.reg("rax", phase="exit")
+    header = invocation.region_pair("header", size=ADD_VERTEX_SHADER_HEADER_SIZE)
+    require_address(header.entry_address, header_arg,
+                    "the shader header identity is not the RSI argument")
+    require_same_address(header, "the shader header identity changed")
+    entry, leaving = header.pre, header.post
+    outside = bytes(entry[:slot] + entry[slot + 4:])
+    outside_exit = bytes(leaving[:slot] + leaving[slot + 4:])
+    returned_byte = returned & 0xFF
+    return {
+        "source_pointer_nonzero": source_arg != 0,
+        "header_initial": entry.hex(),
+        "program_entry": u32(entry, 0),
+        "program_exit": u32(leaving, 0),
+        "program_preserved": entry[0:4] == leaving[0:4],
+        "stage_entry": u32(entry, slot),
+        "stage_exit": u32(leaving, slot),
+        "stage_set_nonzero": u32(leaving, slot) != 0,
+        "other_slot_entry": u32(entry, other),
+        "other_slot_exit": u32(leaving, other),
+        "other_slot_preserved": entry[other:other + 4] ==
+                                leaving[other:other + 4],
+        "outside_slot_preserved": outside == outside_exit,
+        "returned_byte": returned_byte,
+        "returned_true": returned_byte == 1,
+        "header_exit": leaving.hex(),
+        "returned_nonzero": returned != 0,
+    }
+
+
+def evaluate_add_shader_stage(original: dict, replacement: dict, *, slot: int,
+                              other: int, effects: tuple[str, ...],
+                              metal_excluded: tuple[int, ...],
+                              metal_compare: bool,
+                              initial_always: bool) -> dict:
+    """Compare one shader-stage addition, sharing slot and alias semantics."""
+    both_gl = both_live_gl(original, replacement)
+    if initial_always or both_gl:
+        for field in ("program_entry", "stage_entry", "other_slot_entry"):
+            if original[field] != replacement[field]:
+                return _disposition(
+                    [f"the initial shader {field} differs"], "incomparable", ())
+    for label, state in (("original", original),
+                         ("reconstructed", replacement)):
+        if not state["program_preserved"]:
+            message = f"the {label} observation changed the program identity"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result([message], effects=effects)
+        if not state["other_slot_preserved"]:
+            message = f"the {label} observation changed the other stage slot"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result([message], effects=effects)
+        if not state["outside_slot_preserved"]:
+            message = f"the {label} observation changed unrelated header bytes"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result([message], effects=effects)
+        if not state["source_pointer_nonzero"]:
+            return _disposition(
+                [f"the {label} observation has no source pointer"],
+                "unsupported", ())
+    if not original["returned_true"] or not original["stage_set_nonzero"]:
+        return _disposition(
+            ["the original observation did not add a shader stage"],
+            "unsupported", ())
+    findings = field_findings(
+        original, replacement,
+        ("returned_true",) + (("stage_set_nonzero",) if both_gl else ()))
+    excluded = ()
+    if both_gl:
+        if original["stage_exit"] != replacement["stage_exit"]:
+            findings.append(
+                "stage_exit differs "
+                f"({original['stage_exit']!r} vs {replacement['stage_exit']!r})")
+        if original["header_exit"] != replacement["header_exit"]:
+            findings.append(
+                f"header_exit differs ({original['header_exit']!r} vs "
+                f"{replacement['header_exit']!r})")
+    elif "metal-live" in (original["mode"], replacement["mode"]):
+        if metal_compare:
+            excluded = header_exit_findings(
+                findings, original, replacement, identity_offsets=(slot,),
+                excluded=metal_excluded, identity_label="backend stage identity")
+        else:
+            excluded = metal_excluded
+    return _comparison_result(findings, excluded=excluded, effects=effects)
+
+
+def native_add_vertex_shader(invocation: Invocation) -> dict:
+    return native_add_shader_stage(invocation, slot=ADD_VERTEX_SHADER_SLOT,
+                                   other=8)
+
+
+def evaluate_add_vertex_shader(original: dict, replacement: dict) -> dict:
+    return evaluate_add_shader_stage(
+        original, replacement, slot=ADD_VERTEX_SHADER_SLOT, other=8,
+        effects=ADD_VERTEX_SHADER_EFFECTS, metal_excluded=(4, 5, 6, 7),
+        metal_compare=True, initial_always=True)
+
+
+def native_add_pixel_shader(invocation: Invocation) -> dict:
+    return native_add_shader_stage(invocation, slot=ADD_PIXEL_SHADER_SLOT,
+                                   other=4)
+
+
+def evaluate_add_pixel_shader(original: dict, replacement: dict) -> dict:
+    return evaluate_add_shader_stage(
+        original, replacement, slot=ADD_PIXEL_SHADER_SLOT, other=4,
+        effects=ADD_PIXEL_SHADER_EFFECTS,
+        metal_excluded=tuple(range(ADD_PIXEL_SHADER_HEADER_SIZE)),
+        metal_compare=False, initial_always=False)
+
+
+CREATE_SHADER_FUNCTION = "_GfxCreateShader"
+CREATE_SHADER_ENTRY = "0x15eae97"
+CREATE_SHADER_HEADER_SIZE = 0x0C
+CREATE_SHADER_EFFECTS = ("shader-create-header",)
+CREATE_SHADER_COMPARE = (
+    "first_argument_nonzero", "program_identity_nonzero", "stage_flags",
+    "stage_flags_zero")
+
+
+def native_create_shader(invocation: Invocation) -> dict:
+    """Normalize one admitted `_GfxCreateShader` initial header transition."""
+    first_argument = invocation.reg("rdi")
+    returned = invocation.reg(
+        "rax", phase="exit", nonzero=True,
+        description="the returned shader header register was not observed")
+    object_address, object_exit = invocation.region(
+        "object", phase="exit", size=CREATE_SHADER_HEADER_SIZE)
+    require_address(
+        object_address, returned,
+        "the exit shader header identity is not the returned RAX argument")
+    program = u32(object_exit, 0)
+    flags = object_exit[4:12]
+    return {
+        "first_argument_nonzero": first_argument != 0,
+        "program_identity": program,
+        "program_identity_nonzero": program != 0,
+        "stage_flags": flags.hex(),
+        "stage_flags_zero": flags == bytes(8),
+        "header_exit": object_exit.hex(),
+        "returned_nonzero": True,
+    }
+
+
+def evaluate_create_shader(original: dict, replacement: dict) -> dict:
+    both_gl = both_live_gl(original, replacement)
+    for label, state in (("original", original),
+                         ("reconstructed", replacement)):
+        if live_gl_mode(state["mode"]) and not state["program_identity_nonzero"]:
+            return _disposition(
+                [f"the {label} observation has no allocated GL program identity"],
+                "unsupported", ())
+        if not state["stage_flags_zero"]:
+            message = f"the {label} observation did not clear the stage flags"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result(
+                [message], effects=CREATE_SHADER_EFFECTS)
+    fields = tuple(field for field in CREATE_SHADER_COMPARE
+                   if both_gl or field != "program_identity_nonzero")
+    findings = field_findings(original, replacement, fields)
+    if both_gl and original["program_identity"] != replacement["program_identity"]:
+        findings.append(
+            "program_identity differs "
+            f"({original['program_identity']!r} vs "
+            f"{replacement['program_identity']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(0,),
+        excluded=(0x00, 0x01, 0x02, 0x03),
+        identity_label="backend program identity")
+    return _comparison_result(findings, excluded=excluded,
+                              effects=CREATE_SHADER_EFFECTS)
 
 
 DESTROY_SHADER_FUNCTION = "_GfxDestroyShader"
@@ -2105,6 +2571,116 @@ def evaluate_destroy_shader(original: dict, replacement: dict) -> dict:
                 "divergent", ())
     findings = field_findings(original, replacement, DESTROY_SHADER_COMPARE)
     return _comparison_result(findings)
+
+
+DESTROY_VERTEX_BUFFER_FUNCTION = "_GfxDestroyVertexBuffer"
+DESTROY_VERTEX_BUFFER_EFFECTS = ("vertex-buffer-release",)
+
+
+def native_destroy_vertex_buffer(invocation: Invocation) -> dict:
+    witness = invocation.observation.get("vertex_buffer_lifetime")
+    if not isinstance(witness, dict):
+        raise ObservationError("direct vertex-buffer lifetime observations are missing")
+    header = _payload(witness, "header")
+    if len(header) != 12:
+        raise ObservationError("the vertex buffer header has the wrong extent")
+    header_arg = invocation.reg("rdi", nonzero=True)
+    require_address(integer(witness.get("header_address")), header_arg,
+                    "the vertex buffer header identity is not RDI")
+    frees = witness.get("free_returns")
+    if not isinstance(frees, list) or len(frees) > 2:
+        raise ObservationError("the matching allocator free could not be observed")
+    for event in frees:
+        if (not isinstance(event, dict) or integer(event.get("header")) != header_arg
+                or integer(event.get("thread")) != invocation.observation.get("thread_id")
+                or not integer(event.get("pc"))
+                or not 0 < integer(event.get("rsp")) <= integer(invocation.observation.get("exit_rsp"))):
+            raise ObservationError("the allocator return does not match the header and invocation")
+    before, after = witness.get("before"), witness.get("after")
+    if (type(before) is not int or type(after) is not int
+            or not 1 < before < 2**64 or not 1 < after < 2**64
+            or before >> 1 != after >> 1):
+        raise ObservationError("backend slot liveness was not observed on both sides in one context")
+    return {"header": header, "frees": len(frees), "was_live": bool(before & 1),
+            "still_live": bool(after & 1)}
+
+
+def evaluate_destroy_vertex_buffer(original: dict, replacement: dict) -> dict:
+    findings = []
+    for label, state in (("reference", original), ("candidate", replacement)):
+        if not state["was_live"]:
+            return _disposition([f"the {label} buffer was not live at entry"], "incomparable")
+        if state["frees"] != 1:
+            findings.append(f"the {label} did not complete exactly one free of the input header")
+        if state["still_live"]:
+            findings.append(f"the {label} backend buffer remained live")
+        if findings and state["mode"] == "gl":
+            return _disposition(findings, "unsupported")
+    excluded = (8, 9, 10, 11)
+    if consequential_bytes(original["header"], excluded) != consequential_bytes(
+            replacement["header"], excluded):
+        findings.append("the entry vertex buffer headers differ")
+    return _comparison_result(findings, excluded=excluded, effects=DESTROY_VERTEX_BUFFER_EFFECTS)
+
+
+ON_RESET_MASTER_CONTEXT_FUNCTION = "_GfxOnResetMasterContext"
+ON_RESET_MASTER_CONTEXT_ENTRY = "0x15ea49b"
+ON_RESET_MASTER_EXTENT = 0x198
+ON_RESET_MASTER_EFFECTS = ("master-context-reset",)
+
+
+def native_on_reset_master_context(invocation: Invocation) -> dict:
+    """Normalize one admitted `_GfxOnResetMasterContext` master transition."""
+    master_arg = invocation.reg("rdi", nonzero=True)
+    master = invocation.region_pair("master", size=ON_RESET_MASTER_EXTENT)
+    require_address(master.entry_address, master_arg,
+                    "the reset master identity is not RDI")
+    require_same_address(master, "the reset master identity changed")
+    entry, leaving = master.pre, master.post
+    slots = tuple(u64(entry, offset)
+                  for offset in (0x80, 0x88, 0x90))
+    slots_exit = tuple(u64(leaving, offset)
+                       for offset in (0x80, 0x88, 0x90))
+    other_entry = (entry[:0x0c] + entry[0x64:0x80] + entry[0x94:])
+    other_exit = (leaving[:0x0c] + leaving[0x64:0x80] + leaving[0x94:])
+    return {
+        "state_pointers_nonzero": all(slots),
+        "state_pointers_preserved": slots == slots_exit,
+        "other_master_preserved": other_entry == other_exit,
+        "blend_snapshot_entry": entry[0x0c:0x30].hex(),
+        "blend_snapshot": leaving[0x0c:0x30].hex(),
+        "depth_snapshot_entry": entry[0x30:0x54].hex(),
+        "depth_snapshot": leaving[0x30:0x54].hex(),
+        "raster_snapshot_entry": entry[0x54:0x64].hex(),
+        "raster_snapshot": leaving[0x54:0x64].hex(),
+    }
+
+
+def evaluate_on_reset_master_context(original: dict, replacement: dict) -> dict:
+    for label, state in (("original", original),
+                         ("reconstructed", replacement)):
+        if not state["state_pointers_nonzero"]:
+            message = f"the {label} default state slots are not all non-null"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result(
+                [message], effects=ON_RESET_MASTER_EFFECTS)
+        if not state["state_pointers_preserved"]:
+            message = f"the {label} observation changed a default state slot"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result(
+                [message], effects=ON_RESET_MASTER_EFFECTS)
+        if not state["other_master_preserved"]:
+            message = f"the {label} observation changed unrelated master bytes"
+            if label == "original":
+                return _disposition([message], "unsupported", ())
+            return _comparison_result(
+                [message], effects=ON_RESET_MASTER_EFFECTS)
+    findings = field_findings(
+        original, replacement,
+        ("blend_snapshot", "depth_snapshot", "raster_snapshot"))
+    return _comparison_result(findings, effects=ON_RESET_MASTER_EFFECTS)
 
 
 # --- Texture lifecycle -------------------------------------------------------
@@ -2230,20 +2806,10 @@ def evaluate_initialize_texture(original: dict, replacement: dict) -> dict:
         findings.append("header_entry differs "
                         f"({original['header_entry']!r} vs "
                         f"{replacement['header_entry']!r})")
-    excluded = ()
-    if "metal-live" in (original["mode"], replacement["mode"]):
-        # A Metal texture index is a backend-local identity, not a GL name.
-        # Keep the identity nonzero check above while comparing every other
-        # exit header byte across the GL/Metal boundary.
-        excluded = (0x04, 0x05, 0x06, 0x07)
-        left = project_identity_words(bytes.fromhex(original["header_exit"]), (4,))
-        right = project_identity_words(bytes.fromhex(replacement["header_exit"]), (4,))
-        if left != right:
-            findings.append("header_exit differs outside the backend texture "
-                            "identity")
-    elif original["header_exit"] != replacement["header_exit"]:
-        findings.append(f"header_exit differs ({original['header_exit']!r} vs "
-                        f"{replacement['header_exit']!r})")
+    excluded = header_exit_findings(
+        findings, original, replacement, identity_offsets=(4,),
+        excluded=(0x04, 0x05, 0x06, 0x07),
+        identity_label="backend texture identity")
     for label, state in (("original", original), ("reconstructed", replacement)):
         if not state["header_preserved"]:
             findings.append(
@@ -2301,8 +2867,7 @@ def native_update_texture(invocation: Invocation) -> dict:
 
 
 def evaluate_update_texture(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     excluded = () if both_gl else (0x04, 0x05, 0x06, 0x07)
     findings = field_findings(original, replacement, UPDATE_TEXTURE_COMPARE)
     if both_gl and original["texture_name"] != replacement["texture_name"]:
@@ -2368,10 +2933,9 @@ def native_clear_texture(invocation: Invocation) -> dict:
 
 
 def evaluate_clear_texture(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if state["mode"] in ("gl", "gl-live") and state["entry_identity"] == 0:
+        if live_gl_mode(state["mode"]) and state["entry_identity"] == 0:
             return _disposition(
                 [f"the {label} observation has no allocated GL texture name"],
                 "unsupported", ())
@@ -2411,7 +2975,8 @@ def evaluate_clear_texture(original: dict, replacement: dict) -> dict:
 CREATE_RENDER_TARGET_TEXTURE_FUNCTION = "_GfxCreateRenderTargetTexture"
 CREATE_RENDER_TARGET_TEXTURE_ENTRY = "0x15ecb7f"
 CREATE_RENDER_TARGET_TEXTURE_HEADER_SIZE = 0x44
-CREATE_RENDER_TARGET_TEXTURE_MASTER_SIZE = 0x198
+CREATE_RENDER_TARGET_TEXTURE_INPUT_SIZE = 20
+CREATE_RENDER_TARGET_TEXTURE_MASTER_SIZE = LIVE_SHADOW_MASTER_SIZE
 CREATE_RENDER_TARGET_TEXTURE_WRITTEN = (
     (0x04, 0x18),
     (0x28, 0x10),
@@ -2509,8 +3074,7 @@ def native_create_render_target_texture(invocation: Invocation) -> dict:
 
 def evaluate_create_render_target_texture(original: dict,
                                           replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     for label, state in (("original", original), ("reconstructed", replacement)):
         if not state["master_preserved"]:
             return _disposition(
@@ -2711,13 +3275,33 @@ def evaluate_clear(original: dict, replacement: dict) -> dict:
 RESOLVE_FUNCTION = "_GfxResolve"
 RESOLVE_ENTRY = "0x15ece13"
 RESOLVE_HEADER_SIZE = 0x30
+RESOLVE_MASTER_SIZE = 0x198
+RESOLVE_MASTER_CAPS10_OFFSET = 0x192
+RESOLVE_MASTER_DRAW_TARGET_OFFSET = 0x78
+RESOLVE_EFFECTS = (
+    "resolve-arguments",
+    "resolve-header-preservation",
+    "resolve-master-capability-and-source",
+)
 RESOLVE_COMPARE = (
     "handle_nonzero", "rsi_address_nonzero", "texture_name",
-    "width", "height", "header_preserved")
+    "texture_framebuffer_nonzero", "render_framebuffer_nonzero",
+    "depth_renderbuffer_present", "color_renderbuffer_present",
+    "framebuffer_flag", "depth_flag", "multisample_flag",
+    "master_observed", "master_preserved", "master_caps10",
+    "bound_target_null", "width", "height", "header_preserved")
 
 
 def native_resolve(invocation: Invocation) -> dict:
-    """Normalize one admitted `_GfxResolve` copy-to-texture transition."""
+    """Normalize one admitted `_GfxResolve` state and copy transition.
+
+    The texture-header contract covers the bind/copy arguments and header
+    preservation. The master observation covers the MSAA/blit capability byte
+    (caps[10] at +0x192), master preservation, and whether the bound draw target
+    is null (the default drawable source). Destination framebuffer/renderbuffer
+    identities are compared as presence and flags; raw GL/backend names are
+    run- or mode-local.
+    """
     invocation.reg("rdi")
     texture_arg = invocation.reg("rsi")
     header = invocation.region_pair("texture", size=RESOLVE_HEADER_SIZE)
@@ -2725,10 +3309,26 @@ def native_resolve(invocation: Invocation) -> dict:
             or not header.same_address):
         raise ObservationError(
             "the texture region identity is not the RSI argument")
+    master = invocation.region_pair("master", size=RESOLVE_MASTER_SIZE)
+    if master.entry_address == 0 or not master.same_address:
+        raise ObservationError(
+            "the master region identity changed between entry and exit")
+    bound_target = u64(master.pre, RESOLVE_MASTER_DRAW_TARGET_OFFSET)
     return {
         "handle_nonzero": invocation.reg("rdi") != 0,
         "rsi_address_nonzero": texture_arg != 0,
         "texture_name": u32(header.pre, 0x04),
+        "texture_framebuffer_nonzero": u32(header.pre, 0x08) != 0,
+        "render_framebuffer_nonzero": u32(header.pre, 0x0C) != 0,
+        "depth_renderbuffer_present": u32(header.pre, 0x10) != 0,
+        "color_renderbuffer_present": u32(header.pre, 0x14) != 0,
+        "framebuffer_flag": header.pre[0x19],
+        "depth_flag": header.pre[0x1A],
+        "multisample_flag": header.pre[0x1B],
+        "master_observed": True,
+        "master_preserved": master.same_bytes,
+        "master_caps10": master.pre[RESOLVE_MASTER_CAPS10_OFFSET],
+        "bound_target_null": bound_target == 0,
         "width": u32(header.pre, 0x28),
         "height": u32(header.pre, 0x2C),
         "header_preserved": header.same_bytes,
@@ -2736,12 +3336,10 @@ def native_resolve(invocation: Invocation) -> dict:
 
 
 def evaluate_resolve(original: dict, replacement: dict) -> dict:
-    both_gl = (original["mode"] in ("gl", "gl-live") and
-               replacement["mode"] in ("gl", "gl-live"))
+    both_gl = both_live_gl(original, replacement)
     findings = field_findings(
         original, replacement,
-        ("handle_nonzero", "rsi_address_nonzero", "width", "height",
-         "header_preserved"))
+        tuple(field for field in RESOLVE_COMPARE if field != "texture_name"))
     if both_gl and original["texture_name"] != replacement["texture_name"]:
         findings.append(
             f"texture_name differs ({original['texture_name']!r} vs "
@@ -2753,8 +3351,22 @@ def evaluate_resolve(original: dict, replacement: dict) -> dict:
             findings.append(f"the {label} observation has a null handle")
         if not state["header_preserved"]:
             findings.append(f"the {label} observation modified the texture header")
+        if not state["master_observed"]:
+            findings.append(f"the {label} observation did not observe the master")
+        if not state["master_preserved"]:
+            findings.append(f"the {label} observation modified the master")
+        if not state["bound_target_null"]:
+            findings.append(
+                f"the {label} observation has a bound render target instead of the default drawable source")
+        if state["master_caps10"] != 1:
+            findings.append(
+                f"the {label} observation has master caps[10]={state['master_caps10']} instead of 1")
+        if not (state["texture_framebuffer_nonzero"] and
+                state["render_framebuffer_nonzero"]):
+            findings.append(
+                f"the {label} observation has no render-target framebuffer identity")
     excluded = () if both_gl else (0x04, 0x05, 0x06, 0x07)
-    return _comparison_result(findings, excluded=excluded)
+    return _comparison_result(findings, excluded=excluded, effects=RESOLVE_EFFECTS)
 
 
 # --- Shared input diagnostics ------------------------------------------------
@@ -2817,23 +3429,36 @@ SAMPLER_BINDING_INPUT = InputField(
 # --- Contract registry -------------------------------------------------------
 
 LIVE_CONTRACTS = {
-    DESTROY_VERTEX_BUFFER_ENTRY: LiveContract(
-        DESTROY_VERTEX_BUFFER_FUNCTION, DESTROY_VERTEX_BUFFER_EFFECTS,
-        native_destroy_vertex_buffer, evaluate=evaluate_destroy_vertex_buffer),
     DEPTH_STATE_ENTRY: LiveContract(
         DEPTH_STATE_FUNCTION, ("depth-state-create-abi",),
         partial(native_create_state, descriptor_size=DEPTH_DESCRIPTOR_SIZE,
                 object_size=DEPTH_STATE_SIZE),
         evaluate=partial(evaluate_create_state, descriptor_offset=STATE_DESCRIPTOR_OFFSET,
                          object_size=DEPTH_STATE_SIZE,
-                         unwritten=DEPTH_STATE_UNWRITTEN, label="depth-state")),
+                         unwritten=DEPTH_STATE_UNWRITTEN, label="depth-state",
+                         effects=("depth-state-create-abi",))),
     BLEND_STATE_ENTRY: LiveContract(
         BLEND_STATE_FUNCTION, ("blend-state-create-abi",),
         partial(native_create_state, descriptor_size=BLEND_DESCRIPTOR_SIZE,
                 object_size=BLEND_STATE_SIZE),
         evaluate=partial(evaluate_create_state, descriptor_offset=STATE_DESCRIPTOR_OFFSET,
                          object_size=BLEND_STATE_SIZE,
-                         unwritten=BLEND_STATE_UNWRITTEN, label="blend-state")),
+                         unwritten=BLEND_STATE_UNWRITTEN, label="blend-state",
+                         effects=("blend-state-create-abi",))),
+    RASTER_STATE_ENTRY: LiveContract(
+        RASTER_STATE_FUNCTION, ("rasterizer-state-create-abi",),
+        partial(native_create_state, descriptor_size=RASTER_DESCRIPTOR_SIZE,
+                object_size=RASTER_STATE_SIZE),
+        evaluate=partial(evaluate_create_state,
+                         descriptor_offset=RASTER_STATE_DESCRIPTOR_OFFSET,
+                         object_size=RASTER_STATE_SIZE,
+                         unwritten=RASTER_STATE_UNWRITTEN,
+                         label="rasterizer-state",
+                         effects=("rasterizer-state-create-abi",))),
+    CREATE_SAMPLER_ENTRY: LiveContract(
+        CREATE_SAMPLER_FUNCTION, CREATE_SAMPLER_EFFECTS,
+        native_create_sampler,
+        evaluate=evaluate_create_sampler),
     SET_DEPTH_STATE_ENTRY: LiveContract(
         SET_DEPTH_STATE_FUNCTION, ("depth-state-transition",),
         native_set_depth_state,
@@ -2846,6 +3471,10 @@ LIVE_CONTRACTS = {
         SET_RASTERIZER_STATE_FUNCTION, ("rasterizer-snapshot",),
         native_set_rasterizer_state,
         evaluate=evaluate_set_rasterizer_state),
+    SET_VIEWPORT_ENTRY: LiveContract(
+        SET_VIEWPORT_FUNCTION, VIEWPORT_EFFECTS,
+        native_set_viewport,
+        evaluate=evaluate_set_viewport),
     SETTER_ENTRY: LiveContract(
         SETTER_FUNCTION, SETTER_EFFECTS, native_set_vertex_buffers,
         evaluate=evaluate_set_vertex_buffers,
@@ -2879,6 +3508,10 @@ LIVE_CONTRACTS = {
                 secondary_field="base_vertex"),
         evaluate=partial(evaluate_draw, fields=draw_fields("base_vertex"),
                          noun="indexed draw")),
+    CREATE_VERTEX_BUFFER_ENTRY: LiveContract(
+        CREATE_VERTEX_BUFFER_FUNCTION, CREATE_VERTEX_BUFFER_EFFECTS,
+        native_create_vertex_buffer,
+        evaluate=evaluate_create_vertex_buffer),
     CREATE_INDEX_BUFFER_ENTRY: LiveContract(
         CREATE_INDEX_BUFFER_FUNCTION, ("index-create-header",),
         native_create_index_buffer,
@@ -2895,10 +3528,30 @@ LIVE_CONTRACTS = {
         LINK_SHADER_FUNCTION, ("shader-link-cpu-transition",),
         native_link_shader,
         evaluate=evaluate_link_shader),
+    ADD_VERTEX_SHADER_ENTRY: LiveContract(
+        ADD_VERTEX_SHADER_FUNCTION, ADD_VERTEX_SHADER_EFFECTS,
+        native_add_vertex_shader,
+        evaluate=evaluate_add_vertex_shader),
+    ADD_PIXEL_SHADER_ENTRY: LiveContract(
+        ADD_PIXEL_SHADER_FUNCTION, ADD_PIXEL_SHADER_EFFECTS,
+        native_add_pixel_shader,
+        evaluate=evaluate_add_pixel_shader),
+    CREATE_SHADER_ENTRY: LiveContract(
+        CREATE_SHADER_FUNCTION, CREATE_SHADER_EFFECTS,
+        native_create_shader,
+        evaluate=evaluate_create_shader),
     DESTROY_SHADER_ENTRY: LiveContract(
         DESTROY_SHADER_FUNCTION, ("shader-destroy-header",),
         native_destroy_shader,
         evaluate=evaluate_destroy_shader),
+    DESTROY_VERTEX_BUFFER_ENTRY: LiveContract(
+        DESTROY_VERTEX_BUFFER_FUNCTION, DESTROY_VERTEX_BUFFER_EFFECTS,
+        native_destroy_vertex_buffer,
+        evaluate=evaluate_destroy_vertex_buffer),
+    ON_RESET_MASTER_CONTEXT_ENTRY: LiveContract(
+        ON_RESET_MASTER_CONTEXT_FUNCTION, ON_RESET_MASTER_EFFECTS,
+        native_on_reset_master_context,
+        evaluate=evaluate_on_reset_master_context),
     INITIALIZE_TEXTURE_ENTRY: LiveContract(
         INITIALIZE_TEXTURE_FUNCTION,
         ("texture-init-header", "texture-init-image-descriptors"),
@@ -2927,7 +3580,7 @@ LIVE_CONTRACTS = {
         evaluate=evaluate_clear,
         gpu_effect=("clear", "clear-target-pixels")),
     RESOLVE_ENTRY: LiveContract(
-        RESOLVE_FUNCTION, ("resolve-arguments", "resolve-header-preservation"),
+        RESOLVE_FUNCTION, RESOLVE_EFFECTS,
         native_resolve, evaluate=evaluate_resolve,
         gpu_effect=("destination", "resolve-destination-pixels")),
 }

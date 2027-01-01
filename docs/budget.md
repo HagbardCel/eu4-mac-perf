@@ -51,7 +51,374 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 ### Growth approval request fields
 
-Before the work begins, record the immediate need, existing owners, reuse and consolidation options, external tools considered, the simplest alternative and its omissions, estimated added/removed/net scientific, enabling and test LOC, retired implementations and the verification plan. Report actuals and deviations afterward.
+Before work requiring approval begins, document the immediate need, existing owners, reuse and consolidation options, external tools considered, simplest alternative and omissions, estimated added/removed/net scientific, enabling and test LOC, retired implementations and verification plan. Report actuals and deviations afterward. Never split work to evade cumulative rules. Approval covers only the specified scope. Continue independent authorized work while waiting.
+
+### Live shadow outer loop, Phase 0 candidate (2026-12-31, approval requested)
+
+Implements the Phase 0 harness in a new PR for the operator-requested
+[Live Shadow Outer Loop](plans/live-shadow-outer-loop.md): a `gl-shadow` direct
+acquisition mode, shadow entry transactions with callable original trampolines,
+observer-owned compiled-index coverage/issue/frame evidence, explicit
+time/size limits, candidate/launch/receipt admission, an
+independent-context reconstructed-GL shadow runtime with independent state and
+shared GL readback comparisons, and DSH routing to the new mode. The persistent
+candidate's complete **36-site** renderer inventory, its shared
+`gfx_create_sampler` engine rule, the corresponding `LIVE_CONTRACTS` and their
+controls/dossiers are carried forward from `b72d411`.
+
+The review corrections consolidate the registration/dispatch identities in
+`renderer/live/gl_live_sites.h`; produce default blend/depth/raster states
+through shared backend-independent `gfx_state` rules instead of copying O
+state; classify explicit external master inputs; bound shared constant-buffer
+aliases to their maximum extent; record full-width typed arguments and consumed
+inputs; separate preparation failures, missing producers, callable
+missing-boundary stubs and actual reconstructed dispatches; make isolation and
+context-restoration failures terminal operational stops; bind presentations to
+the active engine invocation, actual context, thread and drawable with one
+frame-carried presentation identity; reconcile six established-ABI missing
+boundaries and four ABI-uncertain fail-closed gates; extract the shared MSAA
+readback/state-preservation helper; share shader-stage and header-identity
+comparison rules in `validation/function_compare.py`; merge candidate symbol
+inspection; and make DSH shadow authorization explicit with
+`--live-gl-shadow`. The existing `gl-live` replacement semantics, O capture
+semantics, validator authority and evidence ownership are unchanged. Temporary
+overlap is zero. Retirement: the new shadow-only hooks and runtime remain until
+the live shadow/replay loop is cut over under Phase 4.
+
+The second review correction pass shares the invisible native GL drawable with
+G (independent share group, offscreen window never ordered onscreen, strict
+extent/encoding/depth/stencil/sample verification against O, default-framebuffer
+`GL_BACK` readback and mirrored private flush excluded from O's presentation
+stream); replaces the O master copy with an explicit initial master whose
+state snapshots and capabilities are observed in G, keeps produced bindings
+across calls and compares them by mapped identity, records destroyed-binding
+tombstones and stale-slot records across address reuse, and validates render
+state lifetimes; records one ordered outcome per invocation through the first
+issue with derived counters and separate post-issue O coverage; binds
+presentation verdicts and callable missing-boundary immediate work to the
+verified frame/issue evidence; preserves typed argument bits and upload-range
+evidence; reads compressed texture formats 1–6 through the engine GLEW entry;
+derives the Python registration inventory from the authoritative C++ rows;
+shares state layout/padding contracts; and adds the reproduced verifier
+negatives, incomplete present-readback diagnostic, fractional-width and missed
+G binding transition controls. The first accepting run from clean `7b6822ed`
+matched 72 consecutive engine presentations exactly before reaching the
+established missing boundary `_GfxDraw2dLines`; the final corrected run from
+`36b69bd6` reproduces it below.
+
+The third review correction pass extracts the observer's bound-level texture
+descriptor and checked compressed/uncompressed read into the shared
+`renderer/gl/readback.h` helper, verifies format, extent and driver-reported
+compressed size before allocation, restores pixel-pack state on every return
+and lets the shadow supply its resolved GLEW entry; deletes the shadow's local
+block-size calculation and unchecked reader; keeps one G drawable context for
+Phase 0, applies `GL_FRAMEBUFFER_SRGB` changes in place and stops incomplete
+before touching the context on extent or attachment-format changes; compacts
+the observer report to one contiguous invocation sequence with site IDs tied to
+the committed hook table, contiguous-index outcome updates and per-present
+comparison results, deleting the parallel invocation index, repeated per-call
+selector/entry/hook fields and native selector/presentation aggregates; and
+tightens the verifier to require the full consecutive prefix, active
+same-thread parents, one matching O/G comparison for every present before a
+credited issue, zero missing observations, failures only at the issue itself,
+and the full typed ABI and named input extents for every callable
+missing-boundary contract. The authentic `observation.json` fell from
+14,298,175 bytes to 9,320,386 bytes with the 4,259,046-byte shadow report
+containing 4,219,675 bytes of invocation records and 34,029 bytes of post-issue
+coverage.
+
+The fourth review correction pass restores `GL_READ_BUFFER` for the default
+framebuffer and compares admitted O/G texture level descriptors before payloads
+(format or extent divergence is a resource divergence; an unobservable
+descriptor is incomplete), derives shadow-boundary kind and ABI from the
+authoritative registration, requires the callable-missing disposition and the
+pinned `_GfxDraw2dLines` glEnd witness with full-width arguments and zero-valued
+unused slots, and enforces single-thread shadow ownership with serialized
+sequence admission and deadline settlement before publication. It deletes the
+per-thread default-FBO indirection, unused `g_started`/`g_shadow_samples`, the
+duplicate observation error drain, and the parallel Python argument-type table.
+The authentic `observation.json` remains 9,320,386 bytes.
+
+| Role / Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| **Transferred candidate work (prior measured, unchanged)** | **2,171** | **348** | **+1,823** |
+| **Incremental Phase 0 harness before this correction pass** | **7,287** | **203** | **+7,084** |
+| **Review correction pass** | **3,000** | **1,033** | **+1,967** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 1,166 | 448 | +718 |
+| — Acquisition, observer and adapter (`tools/capture*`, `tools/candidate.py`, `renderer/adapter_gl.mm`) | 778 | 375 | +403 |
+| — Shared native drawable helper (`renderer/gl/drawable.*`) | 311 | 0 | +311 |
+| — Engine master/state contracts (`renderer/engine/gfx_state*`, `gfx_init_metal.cpp`) | 144 | 62 | +82 |
+| — Harness controls (`tests/test_capture.py`) | 389 | 111 | +278 |
+| — Qualification and shared contracts (`validation/`) | 202 | 31 | +171 |
+| — Build (`CMakeLists.txt`) | 10 | 6 | +4 |
+| **Third review correction pass** | **1,190** | **829** | **+361** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 241 | 129 | +112 |
+| — Acquisition, observer and adapter (`tools/capture*`) | 457 | 531 | -74 |
+| — Shared GL readback helper (`renderer/gl/readback.h`) | 148 | 0 | +148 |
+| — Harness controls (`tests/test_capture.py`) | 206 | 169 | +37 |
+| — Qualification and native controls (`validation/live_host.mm`) | 138 | 0 | +138 |
+| **Fourth review correction pass** | **708** | **188** | **+520** |
+| — Live shadow runtime and transition integration (`renderer/live/`) | 228 | 71 | +157 |
+| — Acquisition, observer and adapter (`tools/capture*`, `tools/candidate.py`) | 331 | 102 | +229 |
+| — Shared GL readback helper (`renderer/gl/readback.h`) | 5 | 9 | -4 |
+| — Harness controls (`tests/`) | 63 | 4 | +59 |
+| — Qualification and native controls (`validation/live_host.mm`) | 77 | 0 | +77 |
+| — Build (`CMakeLists.txt`) | 4 | 2 | +2 |
+| **Total maintained source census (transferred + incremental)** | **14,356** | **2,601** | **+11,755** |
+
+The grouped census measures **88,456** maintained LOC at baseline `a2c543d7`
+and **100,211** at this candidate: **+11,755 net maintained LOC** (gross
++14,356/−2,601). Of that increase, **1,823 net LOC** is the persistent
+candidate's transferred renderer/qualification/test work listed above,
+reported separately so it is not presented as new harness design. The
+incremental Phase 0 harness is **+9,932 net harness LOC** (+12,185/−2,253):
++7,084 before the review correction passes, +1,967 in the second review
+correction pass, +361 in this third pass and +520 in this fourth pass. The plan
+estimate was 1,150–2,200 net harness LOC; the measured incremental harness
+exceeds the estimate maximum by 7,732. The review correction passes include
+edits to transferred files (`validation/function_compare.py` and
+`renderer/live/eu4_gl_live.cpp`) attributed to the harness correction rather
+than increasing the prior transfer figure; the total reconciles by
+attribution. No budget capacity is claimed by this section until approval is
+recorded. **Operator approval for the incremental harness increase is required
+before merge; no such approval has been granted in this session.** The
+consolidation removals reduced duplicate runtime/verification code, but the
+required native and Python negative controls and clean-route fixes increased
+the test footprint; the net increase is reported as measured, not compressed to
+fit an allowance.
+
+Verification (candidate worktree): both Release architectures build; the full
+Python suite passes 419 tests with 4 skipped; `eu4-live-host` passes 460 arm64
+/ 467 x86-64 native checks including the shared native-drawable equivalence
+control (single-sample and MSAA, two presentations, deliberate G-only change),
+the drawable lifecycle control (in-place sRGB toggle and resize refusal after
+creating a live G shader and texture without recreating the context), shared
+texture readback controls (compressed size mismatch, cubemap face identity,
+bound pixel-pack buffer state restoration, default read-buffer restoration with
+a distinct FBO bound, linear/sRGB descriptor divergence and actual compressed
+readback), actual shadow execution, foreign-owner refusal, deadline settlement
+without premature publication, default-state production, shared constant-buffer
+aliases, recycled index lifecycle, single-sample presentation, typed
+fractional-width and upload-range evidence, missed G binding transition,
+missing-boundary and missing-producer attribution, master self-pointer/reset
+isolation, terminal isolation/restoration failure exits and all 46 shadow
+prefixes; DSH plugin integration passes 35/35; `git diff --check` is clean. The
+final clean-revision operator-bound acquisition at `36b69bd6` (acquisition
+`/Users/fabian/eu4-science/research/dsh-gl-yaemdv4_/gl-shadow`) passed with
+`worktree_dirty: false` and `build_current: true`, all 46 hooks installed, 35
+selectors reached across 48,049 invocations (195 nested, 47,853 reconstructed
+dispatches, one unimplemented callable boundary, zero dispatch failures,
+preparation failures or missing producers), and 72 consecutive exact
+presentation matches out of 73 observed (zero mismatched or missing). The
+first attributable discrepancy is `missing_implementation` for the established
+callable boundary `_GfxDraw2dLines` at invocation 48049 (`caller_rva
+0x149d738`, `entry_rva 0x15ead87`, presentation 72), with O continuing to
+presentation 48571 and retaining its 1728×1117 issue frame
+(`790b415c6093abb34dc4f300d492147aaf46fd7b553023350bce3525558196e4`,
+7,720,704 bytes); the verifier accepts outcome `discrepancy`, the process was
+reaped and display settings and continuation were restored. The earlier
+`dsh-gl-hj9ln_5m` acquisition from `25164097` remains retained but is
+superseded by the review-correction fixes; the earlier `dsh-gl-afnza30_` frame
+divergence was an offscreen-FBO drawable artifact and is superseded;
+intermediate diagnostics before `36b69bd6` are not accepted. The historical
+acquisition `dsh-gl-09jv3dov` remains retained as historical diagnosis. The
+`36b69bd6` result predates the refactor and is superseded by the final clean
+review-correction acquisition at `986e510a` recorded below; it remains
+retained as historical evidence.
+
+### Charter and PR #396 refactor (2027-01-01)
+
+The [AGENTS.md](../AGENTS.md) charter rework is commit `d000d485` on
+`docs/agents-charter`; it condenses the charter to 86 lines, moves procedural
+detail into the charter branch and this
+budget, and leaves `AGENTS.migration.md` byte-identical. Documentation is
+outside the source census, so that commit has no harness LOC effect.
+
+The follow-on PR #396 refactor splits the backend-neutral shadow lifecycle and
+engine master contract into `renderer/live/shadow_core.{h,cpp}`, leaves the GL
+context/drawable/readback adapter in `renderer/live/eu4_gl_shadow.cpp`,
+generates missing/uncertain boundary stubs from the authoritative site rows,
+relocates native controls to `validation/shadow_controls.mm`, removes the
+capture-interposer deadline test block, makes the Python boundary verifier
+table-driven and fixes identifier/type parsing in `tools/candidate.py`. The
+measured change against `efb8c7ce` is:
+
+| Refactor scope | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow core, GL adapter, headers and deleted duplicate contract (`renderer/live/`) | 1,693 | 2,825 | −1,132 |
+| Native shadow controls relocated to `validation/` | 930 | 3 | +927 |
+| Python verifier and candidate argument parser (`tools/capture.py`, `tools/candidate.py`) | 42 | 76 | −34 |
+| Python shadow tests (`tests/test_capture.py`) | 102 | 42 | +60 |
+| Capture observer (`tools/capture/gl_interpose.mm`) | 48 | 60 | −12 |
+| Build wiring (`CMakeLists.txt`) | 4 | 2 | +2 |
+| **Total** | **2,819** | **3,008** | **−189** |
+
+The grouped census is **100,022** maintained LOC after the refactor, against
+**100,211** at `efb8c7ce` and **88,456** at `a2c543d7`. The PR #396 incremental
+harness is therefore **9,743 net harness LOC** (100,022 − 88,456 − 1,823
+transferred), down 189 from 9,932. The plan's estimated target was
+approximately 6,400–6,850 incremental harness LOC; the actual remains
+**2,893–3,343 above that target**. The refactor did not meet the planned
+−3,100 to −3,500 reduction: relocating the test suite moves lines rather than
+removing them, and the GL adapter still retains the per-site prepare/finish
+boundaries. The remainder is reported as measured rather than compressed.
+Operator approval for the incremental harness increase remains required before
+merge; this refactor supplies none.
+
+Verification after the refactor: both Release architectures build; the full
+Python suite passes 420 tests with 4 skipped; `eu4-live-host` passes 459 arm64
+/ 466 x86-64 native checks; DSH plugin integration passes 35/35; `git diff
+--check` is clean. The clean authentic `gl-shadow` result at `36b69bd6` is
+retained as pre-refactor evidence; the review corrections and final clean
+reacquisition are recorded below.
+
+### PR #396 review corrections (2027-01-01, approval required)
+
+The post-refactor review required one owning invocation, context, thread and
+order model for consequential O work; verified dispositions for nested calls;
+reusable first-issue and contract evidence; and exact byte accounting. This
+correction pass:
+
+- binds O submissions and lifecycle resource mutations to the active
+  invocation, engine context, thread and pre-issue order; admits the documented
+  independent startup paths (the pinned SDL renderer-create, GL
+  texture-create/update, SDL splash and graphics-settings probe ranges, plus
+  AppKit-owned independent contexts identified by caller image) and treats any
+  other unowned pre-issue effect as incomplete;
+- records parent-owned delegation routes, counts delegated calls separately,
+  and stops incomplete for undelegated or off-route nested calls; derives the
+  public presentation and site counts from the verified invocation sequence;
+- retains complete typed missing-boundary inputs, `_GfxDraw2dLines`
+  vertices/color/width and the glEnd witness; retains render-target and upload
+  contract projections validated against `validation/function_compare.py`; and
+  pairs each dispatched clear or transfer with its O/G witness. Each
+  established missing implementation remains a callable G body returning the
+  missing-implementation outcome;
+- accounts the serialized observation plus retained payloads against
+  `max_bytes`, reserves 64 KiB for an incomplete receipt, selects a bounded
+  truncated receipt when needed, applies the remaining-session budget to shadow
+  duration, and returns the verified `presentations`/`sites` counts;
+- consolidates the effective upload-count fallback in
+  `renderer/engine/gfx_set_vertex_buffers.hpp`, removes the unused generic
+  missing-input helper, and shares the startup/caller evidence validation.
+
+The correction pass is measured against `444baed8`:
+
+| Correction scope | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow runtime and transition integration (`renderer/live/`) | 211 | 86 | +125 |
+| Acquisition, observer and adapter (`tools/capture*`, `tools/candidate.py`) | 952 | 75 | +877 |
+| Engine upload-count owner (`renderer/engine/gfx_set_vertex_buffers.hpp`) | 7 | 0 | +7 |
+| Harness controls (`tests/test_capture.py`) | 318 | 20 | +298 |
+| Qualification native control (`validation/shadow_controls.mm`) | 1 | 1 | 0 |
+| **Total** | **1,489** | **182** | **+1,307** |
+
+The grouped census is **101,329** maintained LOC after this pass, against
+**100,022** at `444baed8`, **100,211** at `efb8c7ce` and **88,456** at
+`a2c543d7`. The PR #396 incremental harness is therefore **11,050 net harness
+LOC** (101,329 − 88,456 − 1,823 transferred), up **1,307** from 9,743 after the
+refactor. The plan target was approximately 6,400–6,850 incremental harness LOC;
+the actual remains **4,200–4,650 above** that target. The correction pass adds
+runtime evidence and negative controls rather than claiming new budget capacity.
+Operator approval for the incremental harness increase remains required before
+merge; no approval has been granted in this session.
+
+Verification: both Release architectures build; the full Python suite passes
+427 tests with 4 skipped; `eu4-live-host` passes 459 arm64 / 466 x86-64 native
+checks; DSH plugin integration passes 35/35; `git diff --check` is clean. The
+clean final acquisition at `986e510a`
+(`/Users/fabian/eu4-science/research/dsh-gl-7h4lxl19/gl-shadow`) has
+`worktree_dirty: false` and `build_current: true`, all 46 hooks installed, 35
+selectors reached across 48,049 invocations (195 parent-owned nested calls,
+47,853 reconstructed dispatches, one callable missing boundary, zero dispatch
+failures, preparation failures or missing producers), and 201 matched O/G
+clear/transfer pairs (199 clears and 2 transfers). The shared native drawable
+matched 72 consecutive engine presentations exactly out of 73 observed; the
+first issue is `missing_implementation` for `_GfxDraw2dLines` at invocation
+48049 (`caller_rva 0x149d738`, `entry_rva 0x15ead87`, presentation 72). O
+continued to the next completed post-issue presentation at invocation 48571 and
+retained its 1728×1117 O-only frame (`cca7fb0cbcb84c40ed5f3cdb85a3dbf379f0b0d1613ccf8d29db231e41a55922`,
+7,720,704 bytes); `observation.json` is 13,434,219 bytes and retained bytes are
+21,154,923, within the 256 MiB request limit. The process was reaped, display
+settings and continuation were restored, and the earlier `36b69bd6`
+acquisition and intermediate diagnostics remain retained but are superseded.
+
+### PR #396 consolidation audit (2027-01-01)
+
+The consolidation audit in
+[live-shadow-outer-loop.md](plans/live-shadow-outer-loop.md#consolidation-audit-for-pr-396)
+was applied against `d3865e3f` (101,329 maintained LOC; 11,050 incremental
+Phase 0 harness LOC). It generates the 36 live entry wrappers from the site
+rows, shares the prefix literals and one registration view, consolidates master
+and resource preparation/finish mechanics, moves EU4 master/state/shader and
+constant-buffer interpretation out of `shadow_core` into the GL adapter, and
+makes startup/delivery ownership, missing-boundary inputs, and contract
+projections typed and shared. The boundary move is accounted as a matched
+move, not as a saving.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow runtime and GL adapters (`renderer/live/`) | 1,203 | 1,808 | −605 |
+| Acquisition, observers and trusted readers (`tools/capture*`, `tools/candidate.py`) | 319 | 258 | +61 |
+| Qualification (`validation/function_compare.py`, `validation/shadow_controls.mm`) | 12 | 7 | +5 |
+| Harness controls (`tests/test_capture.py`) | 14 | 9 | +5 |
+| **Total** | **1,548** | **2,082** | **−534** |
+
+The grouped census is **100,795** maintained LOC, a net reduction of **534**
+from `d3865e3f`. The PR #396 incremental harness is therefore **10,516 net
+harness LOC** (100,795 − 88,456 − 1,823). This is **91 above** the plan's
+10,425 upper bound and **396 above** its 10,120 lower bound. The live
+runtime/adapters saved 605 net LOC; the acquisition, qualification and test
+changes required by typed boundary and registration evidence added 71 net LOC
+instead of the 210–325 savings estimated for that part of the audit. The
+shortfall is reported as measured; no formatting compression or removal of
+surviving controls was used to close it.
+
+Verification: both Release architectures build; `eu4-live-host` passes 459
+arm64 / 466 x86-64 native checks; the full Python suite passes 427 tests with
+4 skipped; DSH plugin integration passes 35/35; the `shadow_core` domain-purity
+grep returns no matches; and `git diff --check` is clean. No fresh authentic
+`gl-shadow` acquisition was run in this coding session, so `986e510a` remains
+historical evidence rather than acceptance of this revision. Final merge still
+requires an authentic reacquisition through the operator-bound live session and
+operator approval of the incremental harness budget.
+
+### Live-shadow rework (2027-01-01, operator-approved plan, ceiling not yet set)
+
+The approved scope: take the outer loop out of DSH, let an exported G body
+activate a site, fold clean frames and separate shadow transport from per-site
+rules. Measured with the census below against PR head `9295a32a`:
+
+| Responsibility | Net LOC |
+| --- | ---: |
+| Live runtime and adapters | +164 |
+| Acquisition (includes `tools/shadow_loop.py`) | +218 |
+| Qualification | +76 |
+| Shared | +17 |
+| Tests | +42 |
+| DSH | -10 |
+| **Total** | **+507** |
+
+The rework did not reduce the PR: the tree is 101,302 LOC, 12,846 above
+`redevelopment`. Not done: a generated site inventory replacing the C parser in
+`tools/candidate.py`, typed issue fields replacing the `k=v;` detail string and
+removal of ordering checks duplicated between observer and verifier.
+
+### Shadow adapter corrections and harness guard (2027-01-01, operator-approved plan)
+
+Approved on condition that observation trust and replay capture do not suffer.
+Corrects the optional adapters, adds their controls and refuses a candidate that
+changes the harness. Census: 101,339 (`95b03d4b`) to 101,624 (**+285**: live
++51, qualification +190, acquisition +23, tests +21). Proposed removals were
+dropped because each one removed a check or diagnostic; no reduction results.
+The ceiling was unapproved at this point; see the next entry.
+
+### PR #396 ceiling approval and folding check (2027-01-01, approved)
+
+The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This
+covers the Phase 0 growth recorded above, including the transferred renderer
+work. The folding check and its controls bring the census to **101,712** (+88:
+acquisition +51, qualification +37), **288 below** the ceiling.
 
 ### Pinned in-game route and DSH capture diagnosis (2026-12-29, approved)
 
@@ -2624,7 +2991,7 @@ groups = {
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
         or p.startswith("tools/capture") or p == "tools/candidate.py"
-        or p == "tools/replay.py",
+        or p in ("tools/replay.py", "tools/shadow_loop.py"),
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",

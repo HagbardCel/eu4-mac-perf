@@ -49,7 +49,7 @@ target_link_libraries(eu4-gl-capture PRIVATE "-framework OpenGL"
 # One execution path: the development hosts are the trusted hosts, linked with
 # the same observer and adapters the independent qualifier compiles.
 add_executable(eu4-gl-host validation/host.mm renderer/workload.mm
-  renderer/adapter_gl.mm $<TARGET_OBJECTS:eu4-gl-observed>
+  renderer/adapter_gl.mm renderer/gl/drawable.mm $<TARGET_OBJECTS:eu4-gl-observed>
   $<TARGET_OBJECTS:eu4-gl-observer>)
 target_compile_definitions(eu4-gl-host PRIVATE EU4_HOST_GL)
 add_executable(eu4-metal-host validation/host.mm renderer/workload.mm
@@ -72,7 +72,7 @@ add_executable(eu4-window-probe tools/window_probe.mm)
 target_link_libraries(eu4-window-probe PRIVATE "-framework AppKit" "-framework CoreGraphics" "-framework Foundation")
 
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
-  renderer/adapter_gl.mm renderer/adapter_metal.mm renderer/adapter_metal_common.mm renderer/gl/backend.c
+  renderer/adapter_gl.mm renderer/gl/drawable.mm renderer/adapter_metal.mm renderer/adapter_metal_common.mm renderer/gl/backend.c
   renderer/metal/backend.mm renderer/engine/gfx_set_constant_buffer.cpp
   renderer/engine/gfx_draw.cpp renderer/engine/gfx_set_vertex_buffers.cpp
   $<TARGET_OBJECTS:eu4-gl-observer>)
@@ -117,8 +117,12 @@ set_target_properties(eu4-metal-live PROPERTIES OSX_ARCHITECTURES x86_64)
 target_link_options(eu4-metal-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
 
-add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
-  renderer/live/eu4_gl_live.cpp)
+add_executable(eu4-live-host validation/live_host.mm validation/shadow_controls.mm ${EU4_LIVE_SOURCES}
+  renderer/live/eu4_gl_live.cpp renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
+  renderer/live/shadow_core.cpp
+  renderer/gl/drawable.mm
+  tools/capture/gl_observation.c tools/capture/gl_serialize.mm
+  tools/capture/gl_interpose.mm)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
 target_compile_options(eu4-live-host PRIVATE -fvisibility=hidden)
 target_link_options(eu4-live-host PRIVATE
@@ -150,18 +154,23 @@ set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
 # Live reconstructed OpenGL entries, the shared patcher and state helpers.
 add_library(eu4-gl-live SHARED
   renderer/live/eu4_gl_live.cpp
+  renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
+  renderer/live/shadow_core.cpp
   renderer/live/live_patch.cpp
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_set_depth_state.cpp
   renderer/engine/gfx_set_shader.cpp
   renderer/engine/gfx_set_textures.cpp
-  renderer/engine/gfx_set_vertex_buffers.cpp)
+  renderer/engine/gfx_set_vertex_buffers.cpp
+  renderer/gl/drawable.mm)
 set_target_properties(eu4-gl-live PROPERTIES OSX_ARCHITECTURES x86_64)
 target_include_directories(eu4-gl-live PRIVATE renderer tools)
-target_compile_options(eu4-gl-live PRIVATE -Wall -Wno-deprecated-declarations)
+target_compile_options(eu4-gl-live PRIVATE
+  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wall -Wno-deprecated-declarations)
 target_link_options(eu4-gl-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-gl-live.map)
-target_link_libraries(eu4-gl-live PRIVATE "-framework OpenGL")
+target_link_libraries(eu4-gl-live PRIVATE
+  "-framework AppKit" "-framework OpenGL" "-framework Foundation")
 
 foreach(target eu4-metal-live eu4-live-host)
   target_include_directories(${target} PRIVATE renderer tools)

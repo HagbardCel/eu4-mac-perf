@@ -283,7 +283,7 @@ def _classify_capture(directory: Path) -> tuple[str, Path, Path] | None:
     specs = (
         ("metal-capture", ("metal-live",),
          ("milestone-report.json", "metal-live-config.json", "request.json")),
-        ("gl-capture", ("acquisition", "gl-live"),
+        ("gl-capture", ("acquisition", "gl-live", "gl-shadow"),
          ("observation.json", "launch-receipt.json", "request.json")),
     )
     for kind, subs, markers in specs:
@@ -300,7 +300,7 @@ def _classify_capture(directory: Path) -> tuple[str, Path, Path] | None:
             mode = (doc or {}).get("mode")
         except (EvidenceError, OSError, ValueError, RecursionError):
             return None
-        if mode in ("metal-live", None, "gl", "gl-live"):
+        if mode in ("metal-live", None, "gl", "gl-live", "gl-shadow"):
             kind = "metal-capture" if mode == "metal-live" else "gl-capture"
             return kind, directory, directory
     if _has_entry(directory, "launch-receipt.json"):
@@ -315,7 +315,8 @@ def _capture_request(classified: tuple[str, Path, Path]) -> tuple[dict | None, s
     if req is None and root_dir != raw_dir:
         req = _optional_fields(root_dir / "submitted-request.json", root_dir, fields)
     default_mode = ("metal-live" if ekind == "metal-capture"
-                    else "gl-live" if raw_dir.name == "gl-live" else "gl")
+                    else "gl-live" if raw_dir.name == "gl-live"
+                    else "gl-shadow" if raw_dir.name == "gl-shadow" else "gl")
     return req, (req or {}).get("mode") or default_mode
 
 
@@ -369,6 +370,7 @@ _DISCOVERY_PREFIXES = {
     "gl-capture": ("dsh-gl-", "dsh-capture-"),
     "metal-live": ("dsh-metal-", "dsh-trace-"),
     "gl-live": ("dsh-gl-", "dsh-trace-"),
+    "gl-shadow": ("dsh-gl-", "dsh-trace-"),
     "gl": ("dsh-capture-", "dsh-trace-"),
 }
 
@@ -475,11 +477,13 @@ def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
               sha256_file(admitted_output_file(raw_dir / "launch-receipt.json", root_dir)))
     return {
         "input": str(directory), "sha256": digest,
-        "kind": "gl-capture", "mode": req.get("mode", "gl-live" if raw_dir.name == "gl-live" else "gl"),
+        "kind": "gl-capture", "mode": req.get("mode", "gl-live" if raw_dir.name == "gl-live"
+                                               else "gl-shadow" if raw_dir.name == "gl-shadow" else "gl"),
         "request": {k: req[k] for k in ("mode", "executable", "library", "site", "selection") if k in req},
         "admission": admission, "receipt": receipt,
         "observation": ({k: obs[k] for k in ("status", "reason", "submission_count", "frame_count",
-                                             "context", "process", "frames", "artifacts") if k in obs}
+                                             "gl_shadow", "context", "process", "frames", "artifacts")
+                         if k in obs}
                         if isinstance(obs, dict) else None),
         **({"workload": workload} if workload is not None else {}),
         "submissions": paged,
@@ -537,7 +541,7 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0,
     """Enumerate declared evidence metadata; filter via prefix/request before paging."""
     if kind is not None and kind not in ("trace", "gl-capture", "metal-capture"):
         raise ValueError(f"unsupported kind filter {kind!r}")
-    if mode is not None and mode not in ("gl", "gl-live", "metal-live"):
+    if mode is not None and mode not in ("gl", "gl-live", "gl-shadow", "metal-live"):
         raise ValueError(f"unsupported mode filter {mode!r}")
     norm_caller = None if caller_rva is None else _normalize_rva(caller_rva)
     if caller_rva is not None and norm_caller is None:

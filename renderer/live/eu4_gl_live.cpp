@@ -23,6 +23,8 @@
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "live/live_patch.h"
+#include "live/gl_shadow_sites.h"
+#include "live/gl_live_runtime.h"
 #include "live/readable_range.h"
 #include "process_identity.h"
 
@@ -46,8 +48,29 @@ eu4_gl_live_create_blend_state(void *handle, const void *description) {
     return eu4::re::gfx::gfx_create_blend_state(description);
 }
 
+extern "C" __attribute__((visibility("default"))) void *
+eu4_gl_live_create_rasterizer_state(void *handle, const void *description) {
+    (void)handle;
+    return eu4::re::gfx::gfx_create_rasterizer_state(description);
+}
+
+extern "C" __attribute__((visibility("default"))) void *
+eu4_gl_live_create_shader(void *handle) {
+    (void)handle;
+    auto *header = static_cast<std::uint8_t *>(::operator new(0x78));
+    const std::uint64_t zero = 0;
+    std::memcpy(header + 4, &zero, sizeof zero);
+    const GLuint program = glCreateProgram();
+    std::memcpy(header, &program, sizeof program);
+    return header;
+}
+
 extern "C" [[noreturn]] __attribute__((noinline, visibility("default")))
 void eu4_gl_live_refuse_domain(const char *site, const char *reason) {
+    if (eu4_gl_live_shadow_trap) {
+        eu4_gl_live_record_shadow_failure(reason);
+        throw Eu4GlLiveFailure{};
+    }
     using Observer = void (*)(const char *, const char *);
     auto observe = reinterpret_cast<Observer>(dlsym(RTLD_DEFAULT, "eu4_gl_capture_refused"));
     if (observe) observe(site, reason);
@@ -56,44 +79,134 @@ void eu4_gl_live_refuse_domain(const char *site, const char *reason) {
 }
 
 namespace {
+bool gl_shader_source_readable(const char *source, std::size_t limit) {
+    if (source == nullptr) return false;
+    std::size_t current = 0;
+    while (current < limit) {
+        const auto address = reinterpret_cast<std::uintptr_t>(source + current);
+        const std::size_t page = 4096u - (address & 0xfffu);
+        const std::size_t chunk =
+            page < limit - current ? page : limit - current;
+        if (!eu4_live_range_readable(source + current, chunk)) return false;
+        if (std::memchr(source + current, 0, chunk) != nullptr) return true;
+        current += chunk;
+    }
+    return false;
+}
+}  // namespace
 
-constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
-constexpr uint8_t kSetDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kSetShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kSetTexturesPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kDrawPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kDrawIndexedPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr std::size_t kGfxDrawIndexedCountOffset = 0x68;
-constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kCreateBlendPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
-constexpr uint8_t kPresentPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b};
-constexpr uint8_t kLinkShaderPrologue[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xf7};
-constexpr uint8_t kInitializeTexturePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kUpdateVertexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kCreateIndexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kUpdateIndexBufferPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
-constexpr uint8_t kDestroyShaderPrologue[6] = {0x48, 0x85, 0xff, 0x74, 0x1c, 0x55};
-constexpr uint8_t kBeginScenePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kSetBlendStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kClearTexturePrologue[9] = {0x48, 0x85, 0xff, 0x0f, 0x84,
-                                              0xa2, 0x00, 0x00, 0x00};
-constexpr uint8_t kCreateRenderTargetTexturePrologue[6] = {
-    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kSetRenderTargetPrologue[6] = {
-    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kClearPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kSetRasterizerStatePrologue[6] = {
-    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
-constexpr uint8_t kUpdateTexturePrologue[9] = {0x4d, 0x85, 0xc9, 0x0f, 0x84,
-                                               0x84, 0x00, 0x00, 0x00};
-constexpr uint8_t kSetIndexBufferPrologue[6] = {0x48, 0x85, 0xf6, 0x74, 0x28, 0x55};
-constexpr uint8_t kResolvePrologue[5] = {0x48, 0x85, 0xf6, 0x74, 0x4a};
+extern "C" __attribute__((visibility("default"))) int
+eu4_gl_live_add_vertex_shader(void *master, void *shader, const char *source) {
+    (void)master;
+    if (shader == nullptr || !eu4_live_range_readable(shader, 0x0cu)) {
+        eu4_gl_live_refuse_domain(
+            "add_vertex_shader", "the vertex shader header is null or unreadable");
+    }
+    if (!gl_shader_source_readable(source, 1u << 20)) {
+        eu4_gl_live_refuse_domain(
+            "add_vertex_shader", "the vertex shader source is null or unreadable");
+    }
+    std::uint32_t old_program = 0;
+    std::uint32_t old_stage = 0;
+    std::memcpy(&old_program, shader, sizeof old_program);
+    std::memcpy(&old_stage,
+                static_cast<const std::uint8_t *>(shader) + 4,
+                sizeof old_stage);
+    if (old_stage != 0) {
+        glDetachShader(static_cast<GLuint>(old_program),
+                       static_cast<GLuint>(old_stage));
+        (void)glGetError();
+    }
+    const GLuint created = glCreateShader(0x8b31u);
+    glShaderSource(created, 1, &source, nullptr);
+    glCompileShader(created);
+    GLint status = 0;
+    glGetShaderiv(created, 0x8b81u, &status);
+    if (status == 0) {
+        char info[1000];
+        GLsizei length = 0;
+        glGetShaderInfoLog(created, 999, &length, info);
+        (void)length;
+        return 0;
+    }
+    if (old_stage != 0) glDeleteShader(static_cast<GLuint>(old_stage));
+    const std::uint32_t stage = static_cast<std::uint32_t>(created);
+    std::memcpy(static_cast<std::uint8_t *>(shader) + 4, &stage, sizeof stage);
+    return 1;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+eu4_gl_live_add_pixel_shader(void *master, void *shader, const char *source) {
+    (void)master;
+    if (shader == nullptr || !eu4_live_range_readable(shader, 0x0cu)) {
+        eu4_gl_live_refuse_domain(
+            "add_pixel_shader", "the pixel shader header is null or unreadable");
+    }
+    if (!gl_shader_source_readable(source, 1u << 20)) {
+        eu4_gl_live_refuse_domain(
+            "add_pixel_shader", "the pixel shader source is null or unreadable");
+    }
+    std::uint32_t old_program = 0;
+    std::uint32_t old_stage = 0;
+    std::memcpy(&old_program, shader, sizeof old_program);
+    std::memcpy(&old_stage,
+                static_cast<const std::uint8_t *>(shader) + 8,
+                sizeof old_stage);
+    if (old_stage != 0) {
+        glDetachShader(static_cast<GLuint>(old_program),
+                       static_cast<GLuint>(old_stage));
+        (void)glGetError();
+    }
+    const GLuint created = glCreateShader(0x8b30u);
+    glShaderSource(created, 1, &source, nullptr);
+    glCompileShader(created);
+    GLint status = 0;
+    glGetShaderiv(created, 0x8b81u, &status);
+    if (status == 0) {
+        char info[3008];
+        GLsizei length = 0;
+        glGetShaderInfoLog(created, 3000, &length, info);
+        (void)length;
+        return 0;
+    }
+    if (old_stage != 0) glDeleteShader(static_cast<GLuint>(old_stage));
+    const std::uint32_t stage = static_cast<std::uint32_t>(created);
+    std::memcpy(static_cast<std::uint8_t *>(shader) + 8, &stage, sizeof stage);
+    return 1;
+}
+
+extern "C" __attribute__((visibility("default"))) void *
+eu4_gl_live_create_sampler(void *master, const void *description) {
+    if (master == nullptr || !eu4_live_range_readable(master, 0xacu)) {
+        eu4_gl_live_refuse_domain(
+            "create_sampler", "the sampler master is null or unreadable");
+    }
+    if (description == nullptr ||
+        !eu4_live_range_readable(description, 0x28u)) {
+        eu4_gl_live_refuse_domain(
+            "create_sampler", "the sampler descriptor is null or unreadable");
+    }
+    void *header =
+        eu4::re::gfx::gfx_create_sampler(master, description);
+    if (header == nullptr) {
+        eu4_gl_live_refuse_domain(
+            "create_sampler", "the sampler header allocation failed");
+    }
+    return header;
+}
+
+namespace {
+
+constexpr uint32_t kRvaGlVbCount = 0x223857c;
 constexpr uint32_t kRvaGlIbCount = 0x2238584;
 constexpr uint32_t kRvaGlIbCacheTop = 0x2238588;
 constexpr uint32_t kRvaGlIbCache = 0x2238590;
-std::uint8_t *g_live_image_base = nullptr;
 
 [[noreturn]] void refuse(const char *reason) {
+    if (eu4_gl_live_shadow_trap) {
+        eu4_gl_live_record_shadow_failure(reason);
+        throw Eu4GlLiveFailure{};
+    }
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
     std::_Exit(3);
 }
@@ -786,7 +899,7 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw(
     const auto *bytes = static_cast<const std::uint8_t *>(master);
     auto *writable = static_cast<std::uint8_t *>(master);
     const std::int32_t effective_count =
-        count_arg < 1 ? load_i32(master, kGfxDrawCountOffset) : count_arg;
+        eu4::re::gfx::gfx_effective_upload_count(load_i32(master, kGfxDrawCountOffset), count_arg);
     if (bytes[kDirtyOffset] != 0) {
         if (load_u32(shader, kGfxDrawShaderMagic1Offset) == 0 ||
             load_u32(shader, kGfxDrawShaderMagic2Offset) == 0) {
@@ -826,7 +939,7 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw_indexed(
     const auto *bytes = static_cast<const std::uint8_t *>(master);
     auto *writable = static_cast<std::uint8_t *>(master);
     const std::int32_t effective_count =
-        count_arg < 1 ? load_i32(master, kGfxDrawIndexedCountOffset) : count_arg;
+        eu4::re::gfx::gfx_effective_upload_count(load_i32(master, kGfxDrawIndexCountOffset), count_arg);
     if (bytes[kDirtyOffset] != 0) {
         if (load_u32(shader, kGfxDrawShaderMagic1Offset) == 0 ||
             load_u32(shader, kGfxDrawShaderMagic2Offset) == 0) {
@@ -921,7 +1034,7 @@ eu4_gl_live_update_vertex_buffer(void **handle, const void *buffer,
     if (name == 0) return;
     const std::int32_t stride = load_i32(buffer, 0);
     const std::int32_t fallback_count = load_i32(buffer, 4);
-    const std::int32_t elements = count_arg < 1 ? fallback_count : count_arg;
+    const std::int32_t elements = eu4::re::gfx::gfx_effective_upload_count(fallback_count, count_arg);
     if (stride <= 0 || elements <= 0) {
         eu4_gl_live_refuse_domain("update_vertex_buffer", "the vertex buffer upload extent is outside the admitted domain");
     }
@@ -986,7 +1099,7 @@ eu4_gl_live_update_index_buffer(void *handle, const void *buffer,
     const std::uint32_t name = load_u32(buffer, 4);
     if (name == 0) return;
     const std::int32_t fallback_count = load_i32(buffer, 0);
-    const std::int32_t elements = count_arg < 1 ? fallback_count : count_arg;
+    const std::int32_t elements = eu4::re::gfx::gfx_effective_upload_count(fallback_count, count_arg);
     if (elements <= 0) {
         eu4_gl_live_refuse_domain("update_index_buffer", "the index buffer upload extent is outside the admitted domain");
     }
@@ -1152,6 +1265,21 @@ eu4_gl_live_set_render_target(void *handle, void *target) {
 }
 
 extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_set_viewport(void *master, const void *viewport) {
+    if (master == nullptr || !eu4_live_range_readable(master, 0xc4)) {
+        refuse("the viewport master is null or unreadable");
+    }
+    if (viewport == nullptr || !eu4_live_range_readable(viewport, 0x18)) {
+        refuse("the viewport rectangle is null or unreadable");
+    }
+    auto *master_bytes = static_cast<std::uint8_t *>(master);
+    const auto *rect = static_cast<const std::uint8_t *>(viewport);
+    std::memcpy(master_bytes + 0xac, rect, 0x18);
+    glViewport(load_i32(viewport, 0x10), load_i32(viewport, 0x14),
+               load_i32(viewport, 0x04), load_i32(viewport, 0x00));
+}
+
+extern "C" __attribute__((visibility("default"))) void
 eu4_gl_live_clear(void *handle, std::uint32_t flags, const float *color) {
     if (handle == nullptr || !eu4_live_range_readable(handle, sizeof(void *))) {
         refuse("the clear handle is unreadable");
@@ -1238,6 +1366,162 @@ eu4_gl_live_set_rasterizer_state(void *handle, void *state) {
     std::memcpy(master_bytes + 0x54, state_bytes, 8);
     std::memcpy(master_bytes + 0x5c, state_bytes + 8, 8);
     if (wireframe) store_u32(master, 0x58, 0x1b01u);
+}
+
+namespace {
+
+void gl_query_rasterizer_state(void *master) {
+    auto *m = static_cast<std::uint8_t *>(master);
+    GLint int_value = 0;
+    GLboolean bool_value = 0;
+    glGetIntegerv(0x0b40, &int_value);
+    store_u32(master, 0x58, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b45, &int_value);
+    store_u32(master, 0x54, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b46, &int_value);
+    store_u32(master, 0x5c, static_cast<std::uint32_t>(int_value));
+    glGetBooleanv(0x0c11, &bool_value);
+    m[0x60] = bool_value == 1 ? 1u : 0u;
+    glGetBooleanv(0x0b44, &bool_value);
+    m[0x61] = bool_value == 1 ? 1u : 0u;
+}
+
+void gl_query_depth_state(void *master) {
+    auto *m = static_cast<std::uint8_t *>(master);
+    GLint int_value = 0;
+    GLboolean bool_value = 0;
+    glGetBooleanv(0x0b71, reinterpret_cast<GLboolean *>(m + 0x30));
+    glGetBooleanv(0x0b72, reinterpret_cast<GLboolean *>(m + 0x31));
+    glGetIntegerv(0x0b74, &int_value);
+    store_u32(master, 0x34, static_cast<std::uint32_t>(int_value));
+    glGetBooleanv(0x0b90, &bool_value);
+    m[0x38] = static_cast<std::uint8_t>(bool_value);
+    glGetIntegerv(0x0b98, &int_value);
+    store_u32(master, 0x40, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b92, &int_value);
+    store_u32(master, 0x44, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b93, &int_value);
+    store_u32(master, 0x3c, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b94, &int_value);
+    store_u32(master, 0x48, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b95, &int_value);
+    store_u32(master, 0x4c, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0b96, &int_value);
+    store_u32(master, 0x50, static_cast<std::uint32_t>(int_value));
+}
+
+void gl_query_blend_state(void *master) {
+    auto *m = static_cast<std::uint8_t *>(master);
+    GLint int_value = 0;
+    GLboolean bool_value = 0;
+    glGetBooleanv(0x0be2, &bool_value);
+    m[0x0c] = bool_value == 1 ? 1u : 0u;
+    glGetBooleanv(0x0bc0, &bool_value);
+    m[0x0d] = bool_value == 1 ? 1u : 0u;
+    glGetIntegerv(0x80c9, &int_value);
+    store_u32(master, 0x10, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x80c8, &int_value);
+    store_u32(master, 0x14, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x80cb, &int_value);
+    store_u32(master, 0x1c, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x80ca, &int_value);
+    store_u32(master, 0x20, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x8009, &int_value);
+    store_u32(master, 0x18, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x883d, &int_value);
+    store_u32(master, 0x24, static_cast<std::uint32_t>(int_value));
+    glGetIntegerv(0x0bc1, &int_value);
+    store_u32(master, 0x28, static_cast<std::uint32_t>(int_value));
+    GLboolean mask[4] = {0, 0, 0, 0};
+    glGetBooleanv(0x0c23, mask);
+    std::memcpy(m + 0x2c, mask, 4);
+    const std::uint32_t equation_alpha = load_u32(master, 0x24);
+    const std::uint32_t src_alpha = load_u32(master, 0x1c);
+    const std::uint32_t dst_alpha = load_u32(master, 0x20);
+    std::uint8_t blend_function = 0;
+    if (equation_alpha == 0x8006u && dst_alpha == 0u && src_alpha == 1u) {
+        blend_function = 0;
+    } else {
+        blend_function = 1;
+        if (src_alpha == load_u32(master, 0x10) &&
+            dst_alpha == load_u32(master, 0x14)) {
+            blend_function =
+                equation_alpha != load_u32(master, 0x18) ? 1u : 0u;
+        }
+    }
+    m[0x0e] = blend_function;
+}
+
+}  // namespace
+
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_on_reset_master_context(void *master) {
+    if (master == nullptr || !eu4_live_range_readable(master, 0x198)) {
+        eu4_gl_live_refuse_domain("on_reset_master_context",
+                                  "the reset master is null or unreadable");
+    }
+    gl_query_rasterizer_state(master);
+    gl_query_depth_state(master);
+    gl_query_blend_state(master);
+    void *blend = const_cast<void *>(load_pointer(master, 0x80));
+    void *depth = const_cast<void *>(load_pointer(master, 0x88));
+    void *raster = const_cast<void *>(load_pointer(master, 0x90));
+    if (blend == nullptr || depth == nullptr || raster == nullptr) {
+        eu4_gl_live_refuse_domain("on_reset_master_context",
+                                  "a default graphics state slot is null");
+    }
+    eu4_gl_live_set_blend_state(master, blend);
+    eu4_gl_live_set_depth_state(
+        reinterpret_cast<void **>(master), depth);
+    eu4_gl_live_set_rasterizer_state(master, raster);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+eu4_gl_live_reset(void *master) {
+    if (master == nullptr || !eu4_live_range_readable(master, 0x198)) {
+        eu4_gl_live_refuse_domain("reset",
+                                  "the reset master is null or unreadable");
+    }
+    gl_query_blend_state(master);
+    gl_query_rasterizer_state(master);
+    gl_query_depth_state(master);
+    return 1;
+}
+
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_shutdown_body(void *master, void (*delete_context)(void *),
+                          void (*free_master)(void *), void *master_slot) {
+    if (master == nullptr || !eu4_live_range_readable(master, 0x188)) {
+        eu4_gl_live_refuse_domain("shutdown",
+                                  "the shutdown master is null or unreadable");
+    }
+    if (delete_context == nullptr || free_master == nullptr || master_slot == nullptr) {
+        eu4_gl_live_refuse_domain("shutdown",
+                                  "the shutdown ownership callbacks are unavailable");
+    }
+    void *context = const_cast<void *>(load_pointer(master, 0x180));
+    delete_context(context);
+    free_master(master);
+    std::uint64_t zero = 0;
+    std::memcpy(master_slot, &zero, sizeof zero);
+}
+
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_shutdown(void *master) {
+    if (eu4_gl_live_master_slot == nullptr) {
+        eu4_gl_live_refuse_domain(
+            "shutdown", "the reconstructed shutdown path has no explicit master slot");
+    }
+    using DeleteContext = void (*)(void *);
+    auto delete_context = reinterpret_cast<DeleteContext>(
+        dlsym(RTLD_DEFAULT, "SDL_GL_DeleteContext"));
+    if (delete_context == nullptr) {
+        eu4_gl_live_refuse_domain("shutdown",
+                                  "SDL_GL_DeleteContext is unavailable");
+    }
+    eu4_gl_live_shutdown_body(
+        master, delete_context, [](void *value) { ::operator delete(value); },
+        eu4_gl_live_master_slot);
 }
 
 extern "C" __attribute__((visibility("default"))) void
@@ -1339,30 +1623,81 @@ eu4_gl_live_clear_texture(void *header) {
 }
 
 extern "C" __attribute__((visibility("default"))) void *
+eu4_gl_live_create_vertex_buffer(void *handle, const void *data,
+                                 std::uint32_t size, std::uint32_t stride,
+                                 std::uint32_t usage, const char *name) {
+    (void)handle;
+    (void)name;
+    if (eu4_gl_live_vertex_count == nullptr) {
+        eu4_gl_live_refuse_domain(
+            "create_vertex_buffer",
+            "the reconstructed vertex buffer path has no explicit counter state");
+    }
+    const std::uint64_t bytes =
+        static_cast<std::uint64_t>(size) * static_cast<std::uint64_t>(stride);
+    if (bytes != 0 && data != nullptr &&
+        !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))) {
+        eu4_gl_live_refuse_domain("create_vertex_buffer",
+                                  "the vertex buffer payload is unreadable");
+    }
+    ++*eu4_gl_live_vertex_count;
+    auto *header = static_cast<std::uint8_t *>(::operator new(12));
+    store_u32(header, 0, stride);
+    store_u32(header, 4, size);
+    GLuint gl_name = 0;
+    glGenBuffers(1, &gl_name);
+    store_u32(header, 8, gl_name);
+    glBindBuffer(0x8892u, gl_name);
+    glBufferData(0x8892u, static_cast<GLsizeiptr>(bytes), data,
+                 static_cast<GLenum>(usage * 4u + 0x88e4u));
+    glBindBuffer(0x8892u, 0);
+    return header;
+}
+
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_destroy_vertex_buffer(void *header) {
+    if (header == nullptr) return;
+    if (eu4_gl_live_vertex_count == nullptr) {
+        eu4_gl_live_refuse_domain(
+            "destroy_vertex_buffer",
+            "the reconstructed vertex buffer path has no explicit counter state");
+    }
+    if (!eu4_live_range_readable(header, 0x0cu)) {
+        eu4_gl_live_refuse_domain(
+            "destroy_vertex_buffer",
+            "the vertex buffer header is unreadable");
+    }
+    GLuint name = 0;
+    std::memcpy(&name,
+                static_cast<const std::uint8_t *>(header) + 8,
+                sizeof name);
+    glDeleteBuffers(1, &name);
+    ::operator delete(header);
+    --*eu4_gl_live_vertex_count;
+}
+
+extern "C" __attribute__((visibility("default"))) void *
 eu4_gl_live_create_index_buffer(void *handle, const void *data,
                                 std::uint32_t count) {
     (void)handle;
-    if (g_live_image_base == nullptr) {
-        refuse("the reconstructed index buffer path has no admitted image base");
-    }
+    auto *state = eu4_gl_live_index_state;
+    if (state == nullptr || state->count == nullptr || state->top == nullptr ||
+        state->cache == nullptr)
+        refuse("the reconstructed index buffer path has no explicit counter state");
     const std::uint64_t bytes = static_cast<std::uint64_t>(count) * 2u;
     if (bytes != 0 && data != nullptr &&
         !eu4_live_range_readable(data, static_cast<std::size_t>(bytes))) {
         refuse("the index buffer payload is unreadable");
     }
-    auto *live_count = reinterpret_cast<std::int32_t *>(
-        g_live_image_base + kRvaGlIbCount);
-    auto *cache_top = reinterpret_cast<std::uint32_t *>(
-        g_live_image_base + kRvaGlIbCacheTop);
-    ++*live_count;
     std::uint8_t *header = nullptr;
-    if (*cache_top == 0) {
+    ++*state->count;
+    if (*state->top == 0) {
         header = static_cast<std::uint8_t *>(::operator new(8));
     } else {
-        --*cache_top;
-        auto **cache = reinterpret_cast<void **>(
-            g_live_image_base + kRvaGlIbCache);
-        header = static_cast<std::uint8_t *>(cache[*cache_top]);
+        if (*state->top > state->capacity)
+            refuse("the reconstructed index buffer cache top is invalid");
+        --*state->top;
+        header = static_cast<std::uint8_t *>(state->cache[*state->top]);
     }
     store_u32(header, 0, count);
     GLuint name = 0;
@@ -1459,41 +1794,106 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
 }
 
 // Single source of truth for registered G sites and the Mach-O selector index.
-#define EU4_GL_LIVE_SITES(X) \
-    X("depth_state", 0x15e9d61, "_GfxCreateDepthStencilState", kDepthStatePrologue, eu4_gl_live_create_depth_stencil_state) \
-    X("vertex_buffers", 0x15ebf41, "_GfxSetVertexBuffers", kSetVertexBuffersPrologue, eu4_gl_live_set_vertex_buffers) \
-    X("shader", 0x15ebbb0, "_GfxSetShader", kSetShaderPrologue, eu4_gl_live_set_shader) \
-    X("set_textures", 0x15ecbf2, "_GfxSetTextures", kSetTexturesPrologue, eu4_gl_live_set_textures) \
-    X("draw", 0x15ea789, "_GfxDraw", kDrawPrologue, eu4_gl_live_draw) \
-    X("draw_indexed", 0x15eaa77, "_GfxDrawIndexed", kDrawIndexedPrologue, eu4_gl_live_draw_indexed) \
-    X("present", 0x15ea6cb, "_GfxPresent", kPresentPrologue, eu4_gl_live_present) \
-    X("link_shader", 0x15eb884, "_GfxLinkShader", kLinkShaderPrologue, eu4_gl_live_link_shader) \
-    X("initialize_texture", 0x15ec43b, "_GfxInitializeTexture", kInitializeTexturePrologue, eu4_gl_live_initialize_texture) \
-    X("update_vertex_buffer", 0x15ebd81, "_GfxUpdateVertexBuffer", kUpdateVertexBufferPrologue, eu4_gl_live_update_vertex_buffer) \
-    X("create_index_buffer", 0x15ec154, "_GfxCreateIndexBuffer", kCreateIndexBufferPrologue, eu4_gl_live_create_index_buffer) \
-    X("update_index_buffer", 0x15ec23c, "_GfxUpdateIndexBuffer", kUpdateIndexBufferPrologue, eu4_gl_live_update_index_buffer) \
-    X("destroy_shader", 0x15ebb1c, "_GfxDestroyShader", kDestroyShaderPrologue, eu4_gl_live_destroy_shader) \
-    X("begin_scene", 0x15ea6df, "_GfxBeginScene", kBeginScenePrologue, eu4_gl_live_begin_scene) \
-    X("clear_texture", 0x15ec836, "_GfxClearTexture", kClearTexturePrologue, eu4_gl_live_clear_texture) \
-    X("create_render_target_texture", 0x15ecb7f, "_GfxCreateRenderTargetTexture", kCreateRenderTargetTexturePrologue, eu4_gl_live_create_render_target_texture) \
-    X("set_render_target", 0x15ed004, "_GfxSetRenderTarget", kSetRenderTargetPrologue, eu4_gl_live_set_render_target) \
-    X("clear", 0x15ea552, "_GfxClear", kClearPrologue, eu4_gl_live_clear) \
-    X("set_rasterizer_state", 0x15ea35a, "_GfxSetRasterizerState", kSetRasterizerStatePrologue, eu4_gl_live_set_rasterizer_state) \
-    X("update_texture", 0x15ec66f, "_GfxUpdateTexture", kUpdateTexturePrologue, eu4_gl_live_update_texture) \
-    X("set_index_buffer", 0x15ec28e, "_GfxSetIndexBuffer", kSetIndexBufferPrologue, eu4_gl_live_set_index_buffer) \
-    X("resolve", 0x15ece13, "_GfxResolve", kResolvePrologue, eu4_gl_live_resolve) \
-    X("set_blend_state", 0x15ea0bf, "_GfxSetBlendState", kSetBlendStatePrologue, eu4_gl_live_set_blend_state) \
-    X("set_depth_state", 0x15ea261, "_GfxSetDepthStencilState", kSetDepthStatePrologue, eu4_gl_live_set_depth_state) \
-    X("blend_state", 0x15e9d11, "_GfxCreateBlendState", kCreateBlendPrologue, eu4_gl_live_create_blend_state)
-
-#define EU4_GL_SITE_NAME(sel, rva, sym, pro, fn) sel " " #fn " " #rva "\n"
+// Optional rows are live only when their body is exported.
+#define EU4_GL_SITE_NAME(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
+    #sel " " #fn " " #entry "\n"
+#define EU4_GL_OPTIONAL_NAME(sel, id, entry, hook, sym, pro, spro, fn, sfn, params, args, spans) \
+    #sel " " #fn " " #entry "\n"
 __attribute__((used, section("__TEXT,__eu4_gl_sites")))
-static const char eu4_gl_live_site_index[] = EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME);
+static const char eu4_gl_live_site_index[] =
+    EU4_GL_LIVE_SITES(EU4_GL_SITE_NAME) EU4_GL_OPTIONAL_SITES(EU4_GL_OPTIONAL_NAME);
+#undef EU4_GL_OPTIONAL_NAME
+#undef EU4_GL_SITE_NAME
+
+#define EU4_GL_SHADOW_SITE_NAME(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
+    #sel " " #sfn " " #entry " " #hook " " sym "\n"
+#define EU4_GL_SHADOW_OPTIONAL_NAME(sel, id, entry, hook, sym, pro, spro, fn, sfn, params, args, spans) \
+    #sel " " #sfn " " #entry " " #hook " " sym "\n"
+#define EU4_GL_SHADOW_UNCERTAIN_NAME(sel, id, entry, hook, sym, pro, sfn) \
+    #sel " " #sfn " " #entry " " #hook " " sym "\n"
+__attribute__((used, section("__TEXT,__eu4_gl_shadow")))
+static const char eu4_gl_shadow_site_index[] =
+    EU4_GL_LIVE_SITES(EU4_GL_SHADOW_SITE_NAME)
+    EU4_GL_OPTIONAL_SITES(EU4_GL_SHADOW_OPTIONAL_NAME)
+    EU4_GL_SHADOW_UNCERTAIN_SITES(EU4_GL_SHADOW_UNCERTAIN_NAME);
+#undef EU4_GL_SHADOW_UNCERTAIN_NAME
+#undef EU4_GL_SHADOW_OPTIONAL_NAME
+#undef EU4_GL_SHADOW_SITE_NAME
+
+struct GlLiveRegistration {
+    const char *selector;
+    uint32_t entry_rva;
+    uint32_t hook_rva;
+    const char *symbol;
+    uint8_t length;
+    uint8_t shadow_length;
+    const uint8_t *prefix;
+    const uint8_t *shadow_prefix;
+    void (*wrapper)(void);
+    void (*shadow_wrapper)(void);
+    const char *shadow_symbol;
+    const char *optional_body;  // resolved at install; null for other rows
+};
+#define EU4_GL_REGISTRATION_ROW(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
+    {#sel, entry, hook, sym, static_cast<uint8_t>(sizeof pro), \
+     static_cast<uint8_t>(sizeof spro), pro, spro, \
+     reinterpret_cast<void (*)(void)>(fn), reinterpret_cast<void (*)(void)>(sfn), #sfn, nullptr},
+#define EU4_GL_OPTIONAL_REGISTRATION_ROW(sel, id, entry, hook, sym, pro, spro, fn, sfn, params, args, spans) \
+    {#sel, entry, hook, sym, static_cast<uint8_t>(sizeof pro), \
+     static_cast<uint8_t>(sizeof spro), pro, spro, \
+     nullptr, reinterpret_cast<void (*)(void)>(sfn), #sfn, #fn},
+#define EU4_GL_UNCERTAIN_REGISTRATION_ROW(sel, id, entry, hook, sym, pro, sfn) \
+    {#sel, entry, hook, sym, 0, static_cast<uint8_t>(sizeof pro), nullptr, pro, \
+     nullptr, reinterpret_cast<void (*)(void)>(sfn), #sfn, nullptr},
+static const GlLiveRegistration kRegistrations[] = {
+    EU4_GL_LIVE_SITES(EU4_GL_REGISTRATION_ROW)
+    EU4_GL_OPTIONAL_SITES(EU4_GL_OPTIONAL_REGISTRATION_ROW)
+    EU4_GL_SHADOW_UNCERTAIN_SITES(EU4_GL_UNCERTAIN_REGISTRATION_ROW)
+};
+#undef EU4_GL_UNCERTAIN_REGISTRATION_ROW
+#undef EU4_GL_OPTIONAL_REGISTRATION_ROW
+#undef EU4_GL_REGISTRATION_ROW
+constexpr size_t kRegistrationCount = sizeof kRegistrations / sizeof kRegistrations[0];
+static_assert(kRegistrationCount == static_cast<size_t>(kEu4GlShadowSiteCount),
+              "registration inventory disagrees with the authoritative rows");
+
+extern "C" __attribute__((visibility("default")))
+int eu4_gl_live_shadow_site_count(void) {
+    return static_cast<int>(kRegistrationCount);
+}
+
+extern "C" __attribute__((visibility("default")))
+int eu4_gl_live_shadow_describe(int index, const char **selector,
+                                const uint8_t **prefix, size_t *length,
+                                uint32_t *entry_rva, uint32_t *hook_rva) {
+    if (index < 0 || static_cast<size_t>(index) >= kRegistrationCount) return 0;
+    const GlLiveRegistration &registration = kRegistrations[index];
+    if (selector) *selector = registration.selector;
+    if (prefix) *prefix = registration.shadow_prefix;
+    if (length) *length = registration.shadow_length;
+    if (entry_rva) *entry_rva = registration.entry_rva;
+    if (hook_rva) *hook_rva = registration.hook_rva;
+    return 1;
+}
+
+extern "C" __attribute__((visibility("default")))
+bool eu4_gl_live_shadow_prefixes_supported(void) {
+    bool ok = true;
+    for (const auto &registration : kRegistrations)
+        ok = ok && eu4_patch_shadow_prefix_supported(registration.shadow_prefix,
+                                                     registration.shadow_length);
+    return ok;
+}
 
 // Bounded newline-delimited committed slot identities, read by trusted observers.
 extern "C" {
 __attribute__((visibility("default"))) char eu4_gl_live_installed[8192];
+__attribute__((visibility("default"))) char eu4_gl_live_shadow_installed[8192];
 }
+
+extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
+                                               const Eu4LiveSite *sites,
+                                               int count, uint8_t *image_base);
 
 __attribute__((constructor)) static void eu4_gl_live_install(void) {
     const char *pinned = std::getenv("EU4_GL_LIVE_EXECUTABLE_SHA256");
@@ -1509,42 +1909,57 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     if (std::strcmp(identity.executable_sha256, pinned) != 0) {
         refuse("executable identity is not the admitted original");
     }
-    g_live_image_base = reinterpret_cast<std::uint8_t *>(identity.image_base);
+    auto *image_base = reinterpret_cast<std::uint8_t *>(identity.image_base);
+    static Eu4GlLiveIndexState g_live_index_state;
+    g_live_index_state.count = reinterpret_cast<std::int32_t *>(image_base + kRvaGlIbCount);
+    g_live_index_state.top = reinterpret_cast<std::uint32_t *>(image_base + kRvaGlIbCacheTop);
+    g_live_index_state.cache = reinterpret_cast<void **>(image_base + kRvaGlIbCache);
+    g_live_index_state.capacity = 128;
+    eu4_gl_live_index_state = &g_live_index_state;
+    eu4_gl_live_vertex_count =
+        reinterpret_cast<std::int32_t *>(image_base + kRvaGlVbCount);
+    eu4_gl_live_master_slot = reinterpret_cast<void **>(image_base + 0x2238570u);
     uint64_t text_lo = 0, text_hi = 0;
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {
         refuse("the admitted executable has no patchable __text extent");
     }
-    struct GlLiveRegistration {
-        const char *selector;
-        uint32_t rva;
-        const char *symbol;
-        uint8_t length;
-        const uint8_t *prefix;
-        void (*wrapper)(void);
-    };
-#define EU4_GL_SITE_ROW(sel, rva, sym, pro, fn) \
-    {sel, rva, sym, static_cast<uint8_t>(sizeof pro), pro, reinterpret_cast<void (*)(void)>(fn)},
-    static const GlLiveRegistration registrations[] = {
-        EU4_GL_LIVE_SITES(EU4_GL_SITE_ROW)
-    };
-#undef EU4_GL_SITE_ROW
     const char *selection = std::getenv("EU4_GL_LIVE_SITE");
     if (selection == nullptr) selection = "depth_state";
+    const bool shadow = std::getenv("EU4_GL_SHADOW") != nullptr;
     const bool all = std::strcmp(selection, "all") == 0;
-    constexpr size_t capacity = sizeof registrations / sizeof registrations[0];
+    if (shadow && !all) refuse("shadow mode requires the complete gl-live site selection");
+    constexpr size_t capacity = kRegistrationCount;
     static_assert(capacity <= EU4_PATCH_SLOT_CAP);
     Eu4LiveSite sites[capacity];
-    const GlLiveRegistration *selected[capacity];
+    const GlLiveRegistration *selected[capacity] = {};
     int count = 0;
-    for (const auto &registration : registrations) {
-        if (!all && std::strcmp(selection, registration.selector) != 0) continue;
-        if (!registration.rva) refuse("invalid GL registration RVA");
+    for (const auto &registration : kRegistrations) {
+        void (*replacement)(void) = registration.wrapper;
+        if (!shadow && registration.optional_body != nullptr)
+            replacement = reinterpret_cast<void (*)(void)>(
+                dlsym(RTLD_SELF, registration.optional_body));
+        if (!shadow && replacement == nullptr) continue;
+        if (!shadow && !all && std::strcmp(selection, registration.selector) != 0) continue;
+        if (registration.entry_rva == 0 || registration.hook_rva == 0)
+            refuse("invalid GL registration RVA");
         for (int i = 0; i < count; ++i)
-            if (std::strcmp(selected[i]->selector, registration.selector) == 0)
+            if (std::strcmp(sites[i].selector, registration.selector) == 0)
                 refuse("duplicate GL registration selector");
-        selected[count] = &registration;
-        sites[count++] = {registration.rva, registration.symbol, registration.length,
-                         registration.prefix, 0, "replacement", "replacement", registration.wrapper};
+        if (shadow) {
+            if (registration.shadow_prefix == nullptr ||
+                registration.shadow_length == 0)
+                refuse("shadow registration has no complete hook prefix");
+            sites[count] = {registration.hook_rva, registration.symbol,
+                            registration.shadow_length, registration.shadow_prefix, 0,
+                            "shadow", "reconstruction", registration.shadow_wrapper,
+                            registration.entry_rva, 0, registration.selector};
+        } else {
+            sites[count] = {registration.entry_rva, registration.symbol,
+                            registration.length, registration.prefix, 0,
+                            "replacement", "replacement", replacement,
+                            registration.entry_rva, 0, registration.selector};
+        }
+        selected[count++] = &registration;
     }
     if (!count) refuse("unknown EU4_GL_LIVE_SITE selection");
     static Eu4PatchTx tx;
@@ -1565,8 +1980,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         const auto &slot = tx.slots[i];
         const auto &site = sites[i];
         committed = slot.live && slot.address == base + site.rva && slot.length == site.length;
+        const uint32_t identity_rva = shadow ? site.entry_rva : site.rva;
         int n = std::snprintf(record + used, sizeof record - used, "%s %08x %s\n",
-                              selected[i]->selector, site.rva, site.symbol);
+                              site.selector, identity_rva, site.symbol);
         if (n < 0 || static_cast<size_t>(n) >= sizeof record - used) committed = false;
         else used += static_cast<size_t>(n);
     }
@@ -1575,4 +1991,27 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         refuse("GL committed slots disagree with the selection");
     }
     std::memcpy(eu4_gl_live_installed, record, used + 1);
+    if (shadow) {
+        char hook_record[sizeof eu4_gl_live_shadow_installed];
+        size_t hook_used = 0;
+        bool hook_committed = true;
+        for (int i = 0; hook_committed && i < count; ++i) {
+            const auto &site = sites[i];
+            const char *shadow_symbol = selected[i]->shadow_symbol;
+            int n = std::snprintf(hook_record + hook_used, sizeof hook_record - hook_used,
+                                  "%s %s %08x %08x %s\n", site.selector,
+                                  shadow_symbol != nullptr ? shadow_symbol : "",
+                                  site.entry_rva, site.rva, site.symbol);
+            if (shadow_symbol == nullptr || n < 0 ||
+                static_cast<size_t>(n) >= sizeof hook_record - hook_used)
+                hook_committed = false;
+            else hook_used += static_cast<size_t>(n);
+        }
+        if (!hook_committed) {
+            eu4_patch_restore(&tx);
+            refuse("shadow hook record exceeds its bound");
+        }
+        std::memcpy(eu4_gl_live_shadow_installed, hook_record, hook_used + 1);
+        eu4_gl_shadow_install_complete(&tx, sites, count, const_cast<uint8_t *>(base));
+    }
 }

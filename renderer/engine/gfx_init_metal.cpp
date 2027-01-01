@@ -16,14 +16,13 @@ constexpr std::uint32_t kGLRGBA8 = 0x8058u;
 constexpr std::uint32_t kGLBGRA = 0x80e1u;
 constexpr std::uint32_t kGLUnsignedByte = 0x1401u;
 // The pinned GetDefault* descriptors and their admitted CPU snapshot
-// conversions are distinct byte records. Only these defaults are supported.
-constexpr std::uint32_t kBlendDesc[] = {0, 1, 0, 0, 1, 0, 0, 0x0f, 6};
-constexpr std::uint32_t kDepthDesc[] = {1, 1, 3, 0, 0xffffffffu, 0xffffffffu, 0, 0, 0, 7};
-constexpr std::uint8_t kRasterDesc[0x1a] = {2, 0, 0, 0, 2};
-constexpr std::uint32_t kBlendSnap[] = {0, 1, 0, 0x8006, 1, 0, 0x8006, 0x206, 0x01010101};
-constexpr std::uint32_t kDepthSnap[] = {0x101, 0x203, 0, 0xffffffffu, 0xffffffffu,
-                                        0x207, 0x1e00, 0x1e00, 0x1e00};
-constexpr std::uint32_t kRasterSnap[] = {0x405, 0x1b02, 0x900, 0x100};
+// conversions are distinct byte records owned by gfx_state.
+constexpr auto &kBlendDesc = kGfxDefaultBlendDescriptor;
+constexpr auto &kDepthDesc = kGfxDefaultDepthDescriptor;
+constexpr auto &kRasterDesc = kGfxDefaultRasterDescriptor;
+constexpr auto &kBlendSnap = kGfxDefaultBlendSnapshot;
+constexpr auto &kDepthSnap = kGfxDefaultDepthSnapshot;
+constexpr auto &kRasterSnap = kGfxDefaultRasterSnapshot;
 
 void set_reason(char *reason, std::size_t size, const char *text) noexcept {
     if (reason != nullptr && size > 0) std::snprintf(reason, size, "%s", text);
@@ -147,15 +146,8 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
         return -1;
     }
     void *master = state->master;
-    std::memset(master, 0, kGfxInitMasterSize);  // Deterministically zeroes +0xac..+0xc3 viewport.
-    store_ptr(master, 0, master);
-    store_u32(master, kGfxInitPrimitiveOffset, 4);
-    store_u32(master, kGfxInitWindowSizeOffset, static_cast<std::uint32_t>(state->width));
-    store_u32(master, kGfxInitWindowSizeOffset + 4, static_cast<std::uint32_t>(state->height));
     std::uint32_t field = 0;
     if (handle != nullptr) std::memcpy(&field, static_cast<const std::uint8_t *>(handle) + 0x18, sizeof field);
-    store_u32(master, kGfxInitSourceOffset, field != 0 ? field : 1);
-    store_ptr(master, kGfxInitWindowOffset, state->window);
 
     auto *blend = static_cast<std::uint8_t *>(alloc_zero(*state, kGfxBlendStateHeaderSize));
     auto *depth = blend ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxDepthStateHeaderSize)) : nullptr;
@@ -207,14 +199,12 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
     const std::uint32_t max_tex = eu4_live_metal_max_texture(state->ctx);
     if (max_tex == 0) return abort_fill("max texture dimension unavailable");
 
-    store_ptr(master, kGfxInitBlendSlotOffset, blend);
-    store_ptr(master, kGfxInitDepthSlotOffset, depth);
-    store_ptr(master, kGfxInitRasterSlotOffset, raster);
-    store_ptr(master, kGfxInitFallbackSlotOffset, fallback);
-    auto *bytes = static_cast<std::uint8_t *>(master);
-    std::memcpy(bytes + kGfxInitBlendSnapshotOffset, blend, sizeof kBlendSnap);
-    std::memcpy(bytes + kGfxInitDepthSnapshotOffset, depth, sizeof kDepthSnap);
-    std::memcpy(bytes + kGfxInitRasterSnapshotOffset, raster, sizeof kRasterSnap);
+    gfx_master_initialize(master, blend, depth, raster, fallback);
+    // Documented engine init inputs and independently observed capabilities.
+    store_u32(master, kGfxInitWindowSizeOffset, static_cast<std::uint32_t>(state->width));
+    store_u32(master, kGfxInitWindowSizeOffset + 4, static_cast<std::uint32_t>(state->height));
+    store_u32(master, kGfxInitSourceOffset, field != 0 ? field : 1);
+    store_ptr(master, kGfxInitWindowOffset, state->window);
     store_u32(master, kGfxInitCapsOffset, max_tex);
     auto *caps = static_cast<std::uint8_t *>(master) + kGfxInitCapsOffset;
     caps[4] = 1;  // ARB_texture_non_power_of_two

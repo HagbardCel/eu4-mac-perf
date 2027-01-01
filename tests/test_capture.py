@@ -26,7 +26,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts, capture, live_session, original_process
+from tools import candidate as artifacts, capture, evidence as evidence_tools, live_session, original_process
 from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file, workload_record
 
@@ -3808,6 +3808,1251 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertEqual(result["ok"], cold["ok"])
                 self.assertEqual(result["operational"], cold["operational"])
                 self.assertEqual(result["scientific"], cold["scientific"])
+
+
+def finalize_shadow_retained(observation: dict) -> None:
+    """Set self-consistent retained bytes for a synthetic shadow observation."""
+    payload = sum(row.get("bytes", 0) for row in observation.get("artifacts", [])
+                  if isinstance(row, dict))
+    retained = payload
+    shadow = observation.get("gl_shadow")
+    if not isinstance(shadow, dict):
+        return
+    limits = shadow.get("limits")
+    if not isinstance(limits, dict):
+        return
+    for _ in range(12):
+        observation["retained_bytes"] = retained
+        limits["retained_bytes"] = retained
+        encoded = (json.dumps(observation) + "\n").encode("utf-8")
+        total = payload + len(encoded)
+        if total == retained:
+            return
+        retained = total
+    observation["retained_bytes"] = retained
+    limits["retained_bytes"] = retained
+
+
+class ShadowCaptureTests(unittest.TestCase):
+    def fixture(self):
+        library = support.build("x86_64") / "libeu4-gl-live.dylib"
+        if not library.is_file():
+            self.skipTest("x86_64 reconstructed-GL library is not built")
+        scratch = build_scratch(self, "capture-shadow-")
+        evidence = scratch / "evidence"
+        (evidence / "research").mkdir(parents=True)
+        workspace = scratch / "candidate"
+        build = workspace / ".build"
+        build.mkdir(parents=True)
+        exe, observer = scratch / "eu4", scratch / "libeu4-gl-capture.dylib"
+        exe.write_bytes(b"pinned")
+        observer.write_bytes(b"observer")
+        candidate = build / "x86_64/libeu4-gl-live.dylib"
+        candidate.parent.mkdir()
+        candidate.write_bytes(library.read_bytes())
+        operator, target, primary, _display, _lease, mocks = support.operator_fixture(
+            scratch, {"path": str(exe), "sha256": sha256_file(exe)},
+            {"path": str(observer), "sha256": sha256_file(observer)})
+        operator.update(workspace=str(workspace),
+                        modes=["gl", "gl-live", "gl-shadow", "metal-live"],
+                        candidateGl={"path": str(candidate.resolve()),
+                                     "root": str(build.resolve()),
+                                     "workspace": str(workspace.resolve())})
+        request_dir = scratch / "shadow-request"
+        capture.prepare(request_dir, executable=exe, library=candidate,
+                        gl_shadow=True, duration_ms=1000)
+        host = scratch / "eu4-gl-host"
+        host.write_bytes(b"host")
+        return SimpleNamespace(
+            scratch=scratch, evidence=evidence, exe=exe, observer=observer,
+            candidate=candidate, operator=operator, target=target,
+            request_dir=request_dir, primary=primary, mocks=mocks, host=host)
+
+    @contextlib.contextmanager
+    def patched(self, fixture, runner):
+        with acquisition_patches(fixture.target, fixture.evidence, fixture.primary,
+                                 fixture.mocks,
+                                 mock.patch.object(capture, "replay_executable",
+                                                   return_value=fixture.host),
+                                 mock.patch.object(original_process, "run_capture",
+                                                   side_effect=runner)):
+            yield
+
+    def records(self, fixture):
+        compiled = artifacts.gl_shadow_sites(fixture.candidate)
+        live = artifacts.gl_live_sites(fixture.candidate)
+        self.assertIsNotNone(compiled)
+        self.assertIsNotNone(live)
+        self.assertTrue(set(live) <= set(compiled))
+        for selector in live:
+            self.assertEqual(live[selector][1], compiled[selector]["entry"])
+        installed_text = "".join(
+            f"{selector} {row['entry']:08x} {row['symbol']}\n"
+            for selector, row in compiled.items())
+        hooks = "".join(
+            f"{selector} {row['wrapper']} {row['entry']:08x} {row['hook']:08x} {row['symbol']}\n"
+            for selector, row in compiled.items())
+        return compiled, installed_text, hooks
+
+    def site_id(self, compiled, selector):
+        return list(compiled).index(selector)
+
+    def invocation(self, compiled, selector, outcome="dispatched", *,
+                   parent=0, thread=1, caller="0x1234", comparison=None,
+                   delegated=False):
+        record = {
+            "site": self.site_id(compiled, selector), "parent": parent,
+            "thread": thread, "caller_rva": caller, "outcome": outcome,
+            "disposition": "delegated" if delegated else "independent",
+        }
+        if delegated:
+            record["parent_owned"] = True
+            record["delegated"] = True
+        if comparison is not None:
+            record["comparison"] = comparison
+        return record
+
+    def post_record(self, compiled, selector="present", *, parent=0,
+                    thread=1, caller="0x1234"):
+        return {
+            "site": self.site_id(compiled, selector), "parent": parent,
+            "thread": thread, "caller_rva": caller,
+        }
+
+    def pixels(self):
+        return b"\x00\x00\x00\xff"
+
+    def issue_detail(self, args_types, inputs, expected=None, actual=None, args=None):
+        if args is None:
+            args = "0x1,0x2,0x3,0x4,0x5,0x6"
+            if any(kind == "float" for kind in args_types):
+                args = "0x1,0x2,0x3,0x4,0x3fc00000,0x6"
+        text = f"args={args};arg_types={','.join(args_types)};inputs={inputs}"
+        if expected is not None:
+            text += f";expected={expected}"
+        if actual is not None:
+            text += f";actual={actual}"
+        return text
+
+    def report(self, fixture, *, kind="resource_divergence", frame_pixels=None,
+               candidate_pixels=None):
+        compiled, _installed_text, hooks = self.records(fixture)
+        pixels = self.pixels() if frame_pixels is None else frame_pixels
+        input_digest = f"4:{sha256_bytes(pixels)}"
+        if kind == "frame_divergence":
+            selector = "present"
+            invocations = [self.invocation(compiled, selector, "dispatch_failed",
+                                           comparison="mismatched")]
+            post = []
+            frame_invocation = 1
+            site_presentation = 1
+            expected_frame = f"completed frame: frame 1x1 sha256 {sha256_bytes(pixels)}"
+            actual_frame = (f"frame 1x1 sha256 {sha256_bytes(candidate_pixels)}"
+                            if candidate_pixels is not None
+                            else "frame 1x1 sha256 unavailable")
+            detail = self.issue_detail(("ptr", "none", "none", "none", "none", "none"),
+                                       input_digest, expected_frame, actual_frame)
+        else:
+            if kind == "missing_producer":
+                other, selector = "shader", "set_blend_state"
+                outcome = "missing_producer"
+                detail = self.issue_detail(
+                    ("ptr", "ptr", "none", "none", "none", "none"), input_digest,
+                    "state producer: state object created by the reconstructed state producer",
+                    "no mapped reconstructed state object")
+            elif kind == "missing_implementation":
+                other, selector = "shader", "destroy_index_buffer"
+                outcome = "unimplemented"
+                args = "0x1,0x0,0x0,0x0,0x0,0x0"
+                detail = self.issue_detail(
+                    ("ptr", "none", "none", "none", "none", "none"),
+                    f"8:{sha256_bytes(bytes(8))}", args=args,
+                    expected="implementation: reconstructed G function",
+                    actual="missing callable boundary for _GfxDestroyIndexBuffer")
+            else:
+                other, selector = "shader", "create_shader"
+                outcome = "dispatch_failed"
+                detail = self.issue_detail(
+                    ("ptr", "none", "none", "none", "none", "none"), input_digest,
+                    "original", "candidate")
+            invocations = [self.invocation(compiled, other),
+                           self.invocation(compiled, selector, outcome)]
+            post = [self.post_record(compiled, "present")]
+            frame_invocation = 3
+            site_presentation = 0
+        reason = {
+            "frame_divergence": "completed G frame differs from O",
+            "missing_producer": "missing producer state-object creation",
+            "missing_implementation": "missing reconstructed implementation",
+        }.get(kind, "uploaded texture contents differ")
+        report = {
+            "installed": hooks,
+            "engine_context": "0x2000",
+            "invocations": invocations,
+            "invocation_truncated": False,
+            "outcome": "discrepancy",
+            "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                       "elapsed_ms": 500,
+                       "retained_bytes": 4 + (4 if candidate_pixels else 0)},
+            "issue": {
+                "kind": kind, "selector": selector,
+                "entry_rva": f"0x{compiled[selector]['entry']:x}",
+                "invocation": len(invocations), "parent": 0, "thread": 1,
+                "caller_rva": "0x1234", "reason": reason, "detail": detail,
+                "site_presentation": site_presentation, "issue_ms": 5,
+                "frame": True,
+            },
+            "frame": {
+                "file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixels),
+                "width": 1, "height": 1, "layout": "BGRA8",
+                "origin": "lower_left",
+                "presentation_invocation": frame_invocation,
+            },
+        }
+        if post:
+            report["post_issue"] = post
+        if candidate_pixels is not None:
+            report["frame"]["candidate_file"] = "frame-0-g.bgra"
+            report["frame"]["candidate_sha256"] = sha256_bytes(candidate_pixels)
+        return report, pixels
+
+    def clean_report(self, fixture):
+        compiled, _installed_text, hooks = self.records(fixture)
+        invocations = [self.invocation(compiled, "present", comparison="matched"),
+                       self.invocation(compiled, "present", comparison="matched")]
+        return {
+            "installed": hooks,
+            "engine_context": "0x2000",
+            "invocations": invocations,
+            "invocation_truncated": False,
+            "outcome": "clean_coverage",
+            "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                       "elapsed_ms": 1000, "retained_bytes": 0},
+        }
+
+    def incomplete_present_report(self, fixture):
+        compiled, _installed_text, hooks = self.records(fixture)
+        pixels = self.pixels()
+        invocations = [self.invocation(compiled, "present", "dispatch_failed")]
+        row = compiled["present"]
+        return {
+            "installed": hooks,
+            "engine_context": "0x2000",
+            "invocations": invocations,
+            "invocation_truncated": False,
+            "outcome": "incomplete",
+            "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                       "elapsed_ms": 500, "retained_bytes": 4},
+            "issue": {
+                "kind": "missing_harness_input", "selector": "present",
+                "entry_rva": f"0x{row['entry']:x}", "invocation": 1,
+                "parent": 0, "thread": 1, "caller_rva": "0x1234",
+                "reason": "shadow presentation readback failed",
+                "detail": self.issue_detail(
+                    ("ptr", "none", "none", "none", "none", "none"),
+                    f"408:{sha256_bytes(bytes(408))}"),
+                "site_presentation": 1, "issue_ms": 5, "frame": True,
+            },
+            "frame": {
+                "file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixels),
+                "width": 1, "height": 1, "layout": "BGRA8",
+                "origin": "lower_left", "presentation_invocation": 1,
+            },
+        }, pixels
+
+    def presentation_report(self, fixture, comparisons=("matched", "matched")):
+        compiled, _installed_text, hooks = self.records(fixture)
+        invocations = [self.invocation(compiled, "present", comparison=value)
+                       for value in comparisons]
+        invocations.append(self.invocation(compiled, "create_shader", "dispatch_failed"))
+        post = [self.post_record(compiled, "present")]
+        pixel = self.pixels()
+        detail = self.issue_detail(
+            ("ptr", "none", "none", "none", "none", "none"),
+            f"4:{sha256_bytes(pixel)}", "original", "candidate")
+        report = {
+            "installed": hooks, "engine_context": "0x2000",
+            "invocations": invocations, "invocation_truncated": False,
+            "outcome": "discrepancy",
+            "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                       "elapsed_ms": 500, "retained_bytes": 4},
+            "issue": {
+                "kind": "resource_divergence", "selector": "create_shader",
+                "entry_rva": f"0x{compiled['create_shader']['entry']:x}",
+                "invocation": len(invocations), "parent": 0, "thread": 1,
+                "caller_rva": "0x1234", "reason": "resource divergence",
+                "detail": detail, "site_presentation": len(comparisons),
+                "issue_ms": 5, "frame": True,
+            },
+            "frame": {
+                "file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixel),
+                "width": 1, "height": 1, "layout": "BGRA8",
+                "origin": "lower_left",
+                "presentation_invocation": len(invocations) + 1,
+            },
+            "post_issue": post,
+        }
+        return report, pixel
+
+    def acquire(self, fixture, *, report, pixels, candidate_pixels=None,
+                mutate=None, mutate_receipt=None):
+        seen = {}
+
+        def runner(_launch, raw, *, executable, library, candidate=None, **kwargs):
+            raw = Path(raw)
+            effective = capture.load_request(raw)
+            _compiled, installed_text, _hooks = self.records(fixture)
+            artifacts_list = []
+            if pixels is not None:
+                (raw / "frame-0-pre.bgra").write_bytes(pixels)
+                artifacts_list.append({"path": "frame-0-pre.bgra", "bytes": len(pixels),
+                                       "sha256": sha256_bytes(pixels)})
+            if candidate_pixels is not None:
+                (raw / "frame-0-g.bgra").write_bytes(candidate_pixels)
+                artifacts_list.append({"path": "frame-0-g.bgra", "bytes": len(candidate_pixels),
+                                       "sha256": sha256_bytes(candidate_pixels)})
+            observation = {
+                "status": "complete", "projection": "not_requested",
+                "stop": ("shadow_issue" if report.get("issue") else "shadow_duration"),
+                "start": "shadow_start", "artifacts": artifacts_list,
+                "submissions": [], "lifecycle": [], "frame_count": 0,
+                "requested_boundary_reached": True,
+                "retained_bytes": sum(row["bytes"] for row in artifacts_list),
+                "gl_installation": installed_text, "gl_shadow": report,
+            }
+            shadow = observation.get("gl_shadow")
+            initial_limits = (shadow.get("limits", {}).get("retained_bytes")
+                              if isinstance(shadow, dict) else None)
+            initial_top = observation.get("retained_bytes")
+            if mutate:
+                mutate(observation)
+            finalize = True
+            if isinstance(shadow, dict) and isinstance(shadow.get("limits"), dict):
+                if shadow["limits"].get("retained_bytes") != initial_limits or \
+                        observation.get("retained_bytes") != initial_top:
+                    finalize = False
+            seen["raw"] = raw
+            seen["effective"] = effective
+            return self._write_gl_observation(
+                fixture, _launch, raw, observation=observation,
+                candidate=candidate,
+                loaded_paths=[effective["observer"]["path"],
+                              effective["library"]["path"]],
+                mutate_receipt=mutate_receipt, finalize_shadow=finalize)
+        with self.patched(fixture, runner):
+            result = capture._acquire(fixture.request_dir, fixture.operator)
+        return result, seen
+
+    def _write_gl_observation(self, fixture, launch, raw, *, observation,
+                              candidate=None, loaded_paths=None, pid=51515,
+                              mutate_receipt=None, finalize_shadow=True):
+        effective = capture.load_request(raw)
+        digest = sha256_file(raw / "request.json")
+        process = dict(architecture="x86_64", macos_build="test",
+                       main_image_matched=True, image_base="0x100000000",
+                       sha256=sha256_file(fixture.exe),
+                       library_sha256=sha256_file(fixture.observer))
+        if candidate:
+            process.update(candidate_loaded=True,
+                           candidate_library_sha256=sha256_file(candidate))
+        observation.update(pid=pid, request_sha256=digest, process=process)
+        if finalize_shadow:
+            finalize_shadow_retained(observation)
+        report = raw / "observation.json"
+        report.write_text(json.dumps(observation) + "\n", encoding="utf-8")
+        receipt = acquisition_receipt(
+            effective, launch["display"], request_sha256=digest, pid=pid,
+            observation_sha256=sha256_file(report), loaded_paths=loaded_paths or [])
+        if mutate_receipt:
+            mutate_receipt(receipt)
+        (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n",
+                                                 encoding="utf-8")
+        return receipt
+
+    def test_shadow_request_shape_authorization_and_environment(self):
+        fixture = self.fixture()
+        request = capture.load_request(fixture.request_dir)
+        self.assertEqual((request["mode"], request["site"]),
+                         ("gl-shadow", "all"))
+        self.assertEqual(request["selection"]["duration_ms"], 1000)
+        self.assertIn("max_bytes", request["selection"])
+        self.assertNotIn("observer", request)
+        with self.assertRaises(capture.CaptureError):
+            capture.prepare(fixture.scratch / "bad-site", executable=fixture.exe,
+                            library=fixture.candidate, gl_shadow=True, site="present")
+        with self.assertRaises(capture.CaptureError):
+            capture.prepare(fixture.scratch / "bad-selection", executable=fixture.exe,
+                            library=fixture.candidate, gl_shadow=True,
+                            present_indices=[1])
+        with self.assertRaises(capture.CaptureError):
+            capture.prepare(fixture.scratch / "short", executable=fixture.exe,
+                            library=fixture.candidate, gl_shadow=True,
+                            duration_ms=500)
+        with self.assertRaises(ValueError):
+            artifacts.gl_live_environment("a" * 64, "present", shadow=True)
+        self.assertEqual(artifacts.gl_live_environment("a" * 64, "all", shadow=True),
+                         {"EU4_GL_LIVE_EXECUTABLE_SHA256": "a" * 64,
+                          "EU4_GL_LIVE_SITE": "all", "EU4_GL_SHADOW": "1"})
+        report, pixels = self.report(fixture)
+        operator = {**fixture.operator, "modes": ["gl", "gl-live", "metal-live"]}
+        with self.patched(fixture, runner=lambda *a, **k: self.fail("launched")):
+            refused = capture._acquire(fixture.request_dir, operator)
+        self.assertEqual((refused["ok"], refused["request_error"]), (False, True))
+        self.assertIn("does not authorize gl-shadow", " ".join(all_problems(refused)))
+        result, seen = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(seen["effective"]["mode"], "gl-shadow")
+        self.assertEqual(seen["effective"]["site"], "all")
+        self.assertEqual(result["shadow"]["outcome"], "discrepancy")
+        self.assertEqual(result["shadow"]["issue"]["selector"], "create_shader")
+        broken = fixture.scratch / "replacement-only.dylib"
+        payload = fixture.candidate.read_bytes()
+        name = b"depth_state eu4_gl_shadow_create_depth_stencil_state"
+        at = payload.find(name)
+        self.assertGreater(at, 0)
+        broken.write_bytes(payload[:at] + b"\0" * len(name) + payload[at + len(name):])
+        with self.assertRaises((ValueError, artifacts.InspectionError)):
+            artifacts.verify_snapshot(broken, mode="gl-shadow", site="all")
+        inspection = evidence_tools.inspect_gl_capture(result["acquisition"])
+        self.assertEqual(inspection["mode"], "gl-shadow")
+        self.assertIn("gl_shadow", inspection["observation"])
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(fixture.evidence)}):
+            listing = evidence_tools.inventory(mode="gl-shadow")
+        self.assertTrue(any(Path(entry.get("path", "")).name ==
+                            Path(result["acquisition"]).parent.name
+                            for entry in listing["research"]["entries"]))
+
+    def test_shadow_preflight_rejects_boundary_and_wrapper_tampering(self):
+        fixture = self.fixture()
+        compiled = artifacts.gl_shadow_sites(fixture.candidate)
+        live = artifacts.gl_live_sites(fixture.candidate)
+        with mock.patch.object(artifacts, "gl_shadow_sites",
+                               return_value={key: value for key, value in compiled.items()
+                                             if not key.startswith(("missing_", "uncertain_"))}):
+            with self.assertRaisesRegex(ValueError, "authoritative inventory"):
+                artifacts.verify_snapshot(fixture.candidate, mode="gl-shadow", site="all")
+        tampered = {key: dict(value) for key, value in compiled.items()}
+        tampered["present"]["wrapper"] = "eu4_gl_shadow_present_x"
+        with mock.patch.object(artifacts, "gl_shadow_sites", return_value=tampered):
+            with self.assertRaisesRegex(ValueError, "authoritative registration"):
+                artifacts.verify_snapshot(fixture.candidate, mode="gl-shadow", site="all")
+        boundary = {key: dict(value) for key, value in compiled.items()}
+        boundary["draw_2d_lines"]["hook"] = 0x15ead88
+        with mock.patch.object(artifacts, "gl_shadow_sites", return_value=boundary):
+            with self.assertRaisesRegex(ValueError, "authoritative registration"):
+                artifacts.verify_snapshot(fixture.candidate, mode="gl-shadow", site="all")
+        payload = fixture.candidate.read_bytes()
+        name = b"present eu4_gl_shadow_present"
+        at = payload.find(name)
+        self.assertGreater(at, 0)
+        replacement = b"present eu4_gl_shadow_draw___"
+        self.assertEqual(len(replacement), len(name))
+        broken = fixture.scratch / "wrapper-tampered.dylib"
+        broken.write_bytes(payload[:at] + replacement + payload[at + len(name):])
+        with self.assertRaises((ValueError, artifacts.InspectionError)):
+            artifacts.verify_snapshot(broken, mode="gl-shadow", site="all")
+
+    def test_shadow_verification_requires_compiled_inventory_and_consistent_results(self):
+        fixture = self.fixture()
+        report, pixels = self.report(fixture)
+        result, seen = self.acquire(fixture, report=report, pixels=pixels)
+        raw = seen["raw"]
+        self.assertTrue(result["ok"], result)
+        base = json.loads((raw / "observation.json").read_text())
+
+        def mutate_observation(mutate):
+            observation = json.loads(json.dumps(base))
+            limits = observation["gl_shadow"]["limits"]
+            before_limits = limits.get("retained_bytes")
+            before_top = observation.get("retained_bytes")
+            mutate(observation)
+            if limits.get("retained_bytes") == before_limits and \
+                    observation.get("retained_bytes") == before_top:
+                finalize_shadow_retained(observation)
+            (raw / "observation.json").write_text(
+                json.dumps(observation) + "\n", encoding="utf-8")
+            return capture.verify(raw)
+
+        for mutate, fragment in (
+                (lambda obs: obs.update(gl_installation=""),
+                 "G installation record"),
+                (lambda obs: obs.update(gl_installation="\n".join(
+                    obs["gl_installation"].splitlines()[:-1]) + "\n"),
+                 "compiled shadow inventory"),
+                (lambda obs: obs["gl_shadow"].update(installed="bad\n"),
+                 "shadow hook record"),
+                (lambda obs: obs["gl_shadow"]["invocations"].pop(),
+                 "issue attribution is malformed"),
+                (lambda obs: obs["gl_shadow"].update(outcome="clean_coverage"),
+                 "shadow issue is present"),
+                (lambda obs: obs["gl_shadow"]["limits"].update(retained_bytes=10**12),
+                 "retained bytes"),
+                (lambda obs: obs["gl_shadow"]["limits"].update(duration_ms=1001),
+                 "limits report disagrees"),
+                (lambda obs: obs["gl_shadow"]["issue"].update(frame=False),
+                 "no completed O frame"),
+                (lambda obs: obs["gl_shadow"]["issue"].update(
+                    detail="args=0x1,0x2,0x3,0x4,0x5,0x6"),
+                 "input or effect evidence"),
+                (lambda obs: obs["gl_shadow"]["issue"].update(invocation=4),
+                 "issue attribution is malformed"),
+                (lambda obs: obs["gl_shadow"]["issue"].update(caller_rva="0x5678"),
+                 "contradicts its invocation record"),
+                (lambda obs: obs["gl_shadow"]["invocations"][0].update(thread=0),
+                 "attribution is malformed"),
+                (lambda obs: obs["gl_shadow"]["invocations"][0].update(
+                    selector="create_shader"),
+                 "unexpected format")):
+            verdict = mutate_observation(mutate)
+            self.assertFalse(verdict["ok"], verdict)
+            self.assertIn(fragment, " ".join(all_problems(verdict)))
+        (raw / "observation.json").write_text(json.dumps(base) + "\n", encoding="utf-8")
+        (raw / "frame-0-pre.bgra").write_bytes(b"tampered")
+        verdict = capture.verify(raw)
+        self.assertFalse(verdict["ok"], verdict)
+        self.assertIn("frame", " ".join(all_problems(verdict)))
+
+        fixture = self.fixture()
+        clean = self.clean_report(fixture)
+        result, seen = self.acquire(fixture, report=clean, pixels=None)
+        raw = seen["raw"]
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["outcome"], "clean_coverage")
+        clean_base = json.loads((raw / "observation.json").read_text())
+
+        def mutate_clean(mutate):
+            observation = json.loads(json.dumps(clean_base))
+            limits = observation["gl_shadow"]["limits"]
+            before_limits = limits.get("retained_bytes")
+            before_top = observation.get("retained_bytes")
+            mutate(observation)
+            if limits.get("retained_bytes") == before_limits and \
+                    observation.get("retained_bytes") == before_top:
+                finalize_shadow_retained(observation)
+            (raw / "observation.json").write_text(
+                json.dumps(observation) + "\n", encoding="utf-8")
+            return capture.verify(raw)
+
+        for mutate, fragment in (
+                (lambda obs: obs["gl_shadow"]["invocations"][0].pop("comparison"),
+                 "clean coverage presentation lacks a matching O/G comparison"),
+                (lambda obs: obs["gl_shadow"]["invocations"][1].update(
+                    comparison="missing"),
+                 "clean coverage presentation lacks a matching O/G comparison"),
+                (lambda obs: obs["gl_shadow"]["limits"].update(elapsed_ms=500),
+                 "clean bounded run"),
+                (lambda obs: obs["gl_shadow"].update(post_issue=[
+                    self.post_record(self.records(fixture)[0], "present")]),
+                 "post-issue shadow coverage is malformed")):
+            verdict = mutate_clean(mutate)
+            self.assertFalse(verdict["ok"], verdict)
+            self.assertIn(fragment, " ".join(all_problems(verdict)))
+
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        zero = self.clean_report(fixture)
+        zero["invocations"] = [self.invocation(compiled, "shader")]
+        result, _ = self.acquire(fixture, report=zero, pixels=None)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("the clean coverage has no compared presentation",
+                      " ".join(all_problems(result)))
+
+        fixture = self.fixture()
+        report, pixels = self.report(fixture)
+        result, _ = self.acquire(
+            fixture, report=report, pixels=pixels,
+            mutate=lambda obs: obs["gl_shadow"]["limits"].update(retained_bytes=8))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("retained bytes", " ".join(all_problems(result)))
+
+        for kind in ("missing_producer", "missing_implementation"):
+            fixture = self.fixture()
+            report, pixels = self.report(fixture, kind=kind)
+            result, _ = self.acquire(fixture, report=report, pixels=pixels)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["shadow"]["outcome"], "discrepancy")
+
+        fixture = self.fixture()
+        report, pixels = self.report(fixture, kind="missing_producer")
+        report["invocations"][1]["outcome"] = "preparation_failed"
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("issue outcome contradicts its invocation",
+                      " ".join(all_problems(result)))
+
+    def test_shadow_frame_discrepancy_native_report_contract(self):
+        for candidate_pixels, expected_ok in (
+                (b"\x00\x00\x01\xff", True), (b"\x00\x00\x00\xff", False)):
+            fixture = self.fixture()
+            report, pixels = self.report(
+                fixture, kind="frame_divergence", candidate_pixels=candidate_pixels)
+            self.assertNotIn("presentation_invocation", report)
+            self.assertNotIn("presentation_invocation", report["issue"])
+            result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                     candidate_pixels=candidate_pixels)
+            self.assertEqual(result["ok"], expected_ok, result)
+            if not expected_ok:
+                self.assertIn("compares exact", " ".join(all_problems(result)))
+        fixture = self.fixture()
+        report, pixels = self.report(fixture, kind="frame_divergence")
+        del report["frame"]
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("the first shadow issue has no completed O frame", " ".join(all_problems(result)))
+
+    def test_shadow_acquisition_rejects_unrelated_or_ambiguous_presentations(self):
+        fixture = self.fixture()
+        report, pixels = self.presentation_report(fixture)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels)
+        self.assertTrue(result["ok"], result)
+
+        def acquire_mutated(mutate):
+            item, image = self.presentation_report(fixture)
+            mutate(item)
+            return self.acquire(fixture, report=item, pixels=image)[0]
+
+        result = acquire_mutated(lambda item: item["invocations"][0].update(
+            comparison="missing"))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("presentation before the first issue lacks its matching comparison",
+                      " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["invocations"][1].update(
+            comparison="mismatched"))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("presentation before the first issue lacks its matching comparison",
+                      " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["frame"].update(
+            presentation_invocation=3))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("does not name a present invocation", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["post_issue"].append(
+            self.post_record(self.records(fixture)[0], "present")))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("next completed presentation", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["frame"].update(
+            presentation_invocation=1))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("not the issue invocation", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["frame"].update(
+            presentation_invocation=0))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no authoritative presentation identity", " ".join(all_problems(result)))
+        result = acquire_mutated(lambda item: item["issue"].update(
+            site_presentation=99))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("issue presentation count disagrees", " ".join(all_problems(result)))
+
+    def test_shadow_verifier_rejects_broken_prefix_and_unsupported_work(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        report, pixels = self.report(fixture)
+
+        def acquire_report(mutate_report=None, mutate_observation=None):
+            item, image = self.report(fixture)
+            if mutate_report:
+                mutate_report(item)
+            result, _ = self.acquire(
+                fixture, report=item, pixels=image, mutate=mutate_observation)
+            return result
+
+        def failed_prefix(item):
+            item["invocations"][0]["outcome"] = "dispatch_failed"
+
+        result = acquire_report(failed_prefix)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("pre-issue top-level invocation did not complete successfully",
+                      " ".join(all_problems(result)))
+
+        def trailing_nested(item):
+            item["invocations"].append(self.invocation(compiled, "shader"))
+            item["frame"]["presentation_invocation"] = 4
+
+        result = acquire_report(trailing_nested)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("does not end the invocation prefix",
+                      " ".join(all_problems(result)))
+
+        def deleted_startup(item):
+            item["invocations"].pop(0)
+
+        result = acquire_report(deleted_startup)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("issue attribution is malformed", " ".join(all_problems(result)))
+
+        def self_parent(item):
+            item["invocations"][0]["parent"] = 1
+
+        result = acquire_report(self_parent)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("attribution is malformed", " ".join(all_problems(result)))
+
+        def nested_parent_report(mutate):
+            pixel = self.pixels()
+            invocations = [
+                self.invocation(compiled, "shader"),
+                self.invocation(compiled, "begin_scene"),
+                self.invocation(compiled, "set_blend_state", "nested", parent=2,
+                                delegated=True),
+                self.invocation(compiled, "create_shader", "dispatch_failed"),
+            ]
+            post = [self.post_record(compiled, "present")]
+            detail = self.issue_detail(
+                ("ptr", "none", "none", "none", "none", "none"),
+                f"4:{sha256_bytes(pixel)}", "original", "candidate")
+            item = {
+                "installed": self.records(fixture)[2],
+                "engine_context": "0x2000",
+                "invocations": invocations, "invocation_truncated": False,
+                "outcome": "discrepancy",
+                "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                           "elapsed_ms": 500, "retained_bytes": 4},
+                "issue": {"kind": "resource_divergence", "selector": "create_shader",
+                          "entry_rva": f"0x{compiled['create_shader']['entry']:x}",
+                          "invocation": 4, "parent": 0, "thread": 1,
+                          "caller_rva": "0x1234", "reason": "resource divergence",
+                          "detail": detail, "site_presentation": 0,
+                          "issue_ms": 5, "frame": True},
+                "frame": {"file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixel),
+                          "width": 1, "height": 1, "layout": "BGRA8",
+                          "origin": "lower_left", "presentation_invocation": 5},
+                "post_issue": post,
+            }
+            mutate(item)
+            return item, pixel
+
+        valid_nested, nested_pixels = nested_parent_report(lambda _item: None)
+        result, _ = self.acquire(fixture, report=valid_nested, pixels=nested_pixels)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["sites"]["set_blend_state"]["delegated"], 1)
+
+        other_thread, pixels = nested_parent_report(
+            lambda item: item["invocations"][2].update(thread=2))
+        result, _ = self.acquire(fixture, report=other_thread, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("active same-thread parent", " ".join(all_problems(result)))
+
+        undelegated, pixels = nested_parent_report(
+            lambda item: item["invocations"][2].update(
+                disposition="independent", parent_owned=False, delegated=False))
+        result, _ = self.acquire(fixture, report=undelegated, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("not explicitly parent-owned", " ".join(all_problems(result)))
+
+        completed_parent, pixels = nested_parent_report(
+            lambda item: (
+                item["invocations"][0].update(site=self.site_id(compiled, "begin_scene")),
+                item["invocations"][1].update(site=self.site_id(compiled, "shader")),
+                item["invocations"][2].update(parent=1)))
+        result, _ = self.acquire(fixture, report=completed_parent, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("parent is not the active call", " ".join(all_problems(result)))
+
+        def unsupported_submission(observation):
+            observation["submissions"].append({
+                "sequence": 0, "kind": "glEnd", "caller_rva": "0x12edafb",
+                "context": "0x3000", "forwarded": True, "thread": 1,
+                "invocation": 0,
+                "startup_unobserved": "immediate_mode_unrepresented",
+                "startup_path": "sdl_gl_splash",
+            })
+
+        result = acquire_report(mutate_observation=unsupported_submission)
+        self.assertTrue(result["ok"], result)
+
+        def arbitrary_startup(observation):
+            observation["submissions"].append({
+                "sequence": 0, "kind": "glEnd", "caller_rva": "0xdeadbeef",
+                "context": "0x3000", "forwarded": True, "thread": 1,
+                "invocation": 0,
+                "startup_unobserved": "immediate_mode_unrepresented",
+                "startup_path": "sdl_gl_splash",
+            })
+
+        result = acquire_report(mutate_observation=arbitrary_startup)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no documented startup path", " ".join(all_problems(result)))
+
+        def same_context_startup(observation):
+            observation["submissions"].append({
+                "sequence": 0, "kind": "glEnd", "caller_rva": "0x12edafb",
+                "context": "0x2000", "forwarded": True, "thread": 1,
+                "invocation": 0,
+                "startup_unobserved": "immediate_mode_unrepresented",
+                "startup_path": "sdl_gl_splash",
+            })
+
+        result = acquire_report(mutate_observation=same_context_startup)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("startup effect is bound to the engine context",
+                      " ".join(all_problems(result)))
+
+        def consequential_unsupported(observation):
+            observation["submissions"].append({
+                "sequence": 0, "kind": "glDrawArrays", "caller_rva": "0x1234",
+                "context": "0x2000", "forwarded": True, "thread": 1,
+                "invocation": 1, "unsupported": "raw_draw",
+            })
+
+        result = acquire_report(mutate_observation=consequential_unsupported)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("unsupported O work", " ".join(all_problems(result)))
+
+    def test_shadow_verifier_binds_frame_effects_and_incomplete_readback(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        candidate = b"\x00\x00\x01\xff"
+        report, pixels = self.report(
+            fixture, kind="frame_divergence", candidate_pixels=candidate)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                 candidate_pixels=candidate)
+        self.assertTrue(result["ok"], result)
+
+        def frame_detail(item):
+            return item["issue"]["detail"]
+
+        def inputs_none(item):
+            detail = frame_detail(item)
+            start = detail.index(";inputs=") + len(";inputs=")
+            end = detail.index(";expected=", start)
+            item["issue"]["detail"] = detail[:start] + "none" + detail[end:]
+
+        result, _ = self.acquire(fixture, report=json.loads(json.dumps(report)),
+                                 pixels=pixels, candidate_pixels=candidate,
+                                 mutate=lambda _obs: None)
+        # The unmodified fixture remains accepted; the next case removes input evidence.
+        self.assertTrue(result["ok"], result)
+        mutated = json.loads(json.dumps(report))
+        inputs_none(mutated)
+        result, _ = self.acquire(fixture, report=mutated, pixels=pixels,
+                                 candidate_pixels=candidate)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no retained input evidence", " ".join(all_problems(result)))
+
+        mutated = json.loads(json.dumps(report))
+        detail = frame_detail(mutated)
+        start = detail.index(";expected=") + len(";expected=")
+        end = detail.index(";actual=", start)
+        mutated["issue"]["detail"] = (detail[:start] + "original" + detail[end:])
+        result, _ = self.acquire(fixture, report=mutated, pixels=pixels,
+                                 candidate_pixels=candidate)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("does not use its verified frame records",
+                      " ".join(all_problems(result)))
+
+        fixture = self.fixture()
+        incomplete, incomplete_pixels = self.incomplete_present_report(fixture)
+        result, _ = self.acquire(fixture, report=incomplete, pixels=incomplete_pixels)
+        self.assertTrue(result["operational"]["ok"], result)
+        self.assertIn("shadow acquisition outcome is incomplete",
+                      " ".join(result["scientific"]["problems"]))
+        self.assertNotIn("does not correspond", " ".join(all_problems(result)))
+
+    def test_shadow_boundary_inventory_derives_types_from_declarations(self):
+        header = (
+            '#define EU4_GL_LIVE_SITES(X) \\\n'
+            '    X(types, TYPES, 0x1, 0x1, "types", p, p, void, live, shadow, '
+            '(void *uint_name, int float_name, unsigned double_name, GLboolean int_flag, '
+            'bool uint_flag, GLenum short_mode), '
+            '(uint_name, float_name, double_name, int_flag, uint_flag, short_mode))\n'
+            '#define EU4_GL_OPTIONAL_SITES(X) \\\n'
+            '    X(boundary, BOUNDARY, 0x2, 0x2, "boundary", p, p, body, wrapper, '
+            '(const void *const *uint_buffers, double float_gain, std::int64_t int_count, '
+            'GLint size_point, GLuint uint_size, _Bool ok), (), '
+            'EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)))\n'
+            '#define EU4_GL_SHADOW_UNCERTAIN_SITES(X) \\\n'
+            '    X(uncertain, UNCERTAIN, 0x3, 0x3, "uncertain", p, wrapper)\n'
+        )
+        with mock.patch.object(Path, "read_text", return_value=header):
+            artifacts.gl_live_registration_inventory.cache_clear()
+            try:
+                inventory = artifacts.gl_live_registration_inventory()
+            finally:
+                artifacts.gl_live_registration_inventory.cache_clear()
+        self.assertEqual(
+            inventory["live"]["types"]["arguments"],
+            ["ptr", "signed", "unsigned", "unsigned", "unsigned", "unsigned"])
+        self.assertEqual(
+            inventory["boundaries"]["boundary"]["arguments"],
+            ["ptr", "float", "signed", "signed", "unsigned", "unsigned"])
+        for invalid, message in (
+                (header.replace("GLuint uint_size", "NSUInteger uint_size"), "unsupported"),
+                (header.replace("EU4_BOUNDARY_HEADER(0, 8)",
+                                "EU4_BOUNDARY_HEADER(x, 8)"), "span")):
+            with mock.patch.object(Path, "read_text", return_value=invalid):
+                artifacts.gl_live_registration_inventory.cache_clear()
+                try:
+                    with self.assertRaisesRegex(artifacts.InspectionError, message):
+                        artifacts.gl_live_registration_inventory()
+                finally:
+                    artifacts.gl_live_registration_inventory.cache_clear()
+
+    def test_shadow_verifier_preserves_typed_missing_boundary_inputs(self):
+        fixture = self.fixture()
+        compiled, _installed_text, hooks = self.records(fixture)
+
+        def boundary_report(selector, *, arg_types, args, inputs):
+            invocations = [
+                self.invocation(compiled, "shader"),
+                self.invocation(compiled, selector, "unimplemented"),
+            ]
+            post = [self.post_record(compiled, "present")]
+            pixels = self.pixels()
+            symbol = compiled[selector]["symbol"]
+            detail = (f"args={args};arg_types={arg_types};inputs={inputs};"
+                      "expected=implementation: reconstructed G function;"
+                      f"actual=missing callable boundary for {symbol}")
+            report = {
+                "installed": hooks, "engine_context": "0x2000",
+                "invocations": invocations, "invocation_truncated": False,
+                "outcome": "discrepancy",
+                "limits": {"duration_ms": 1000, "max_bytes": 256 * 2**20,
+                           "elapsed_ms": 500, "retained_bytes": 4},
+                "issue": {
+                    "kind": "missing_implementation", "selector": selector,
+                    "entry_rva": f"0x{compiled[selector]['entry']:x}",
+                    "invocation": 2, "parent": 0, "thread": 1,
+                    "caller_rva": "0x1234",
+                    "reason": "missing reconstructed implementation",
+                    "detail": detail, "site_presentation": 0, "issue_ms": 5,
+                    "frame": True,
+                },
+                "frame": {
+                    "file": "frame-0-pre.bgra", "sha256": sha256_bytes(pixels),
+                    "width": 1, "height": 1, "layout": "BGRA8",
+                    "origin": "lower_left", "presentation_invocation": 3,
+                },
+                "post_issue": post,
+            }
+            return report, pixels
+
+        line_args = "0x1,0x5,0x2,0x3,0x3fc00000,0x0"
+        line_input = f"16:{sha256_bytes(bytes(16))},40:{sha256_bytes(bytes(40))}"
+        def acquire_boundary(report, pixels):
+            return self.acquire(fixture, report=report, pixels=pixels)
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertTrue(result["ok"], result)
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=f"1:{sha256_bytes(b'x')}")
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,unsigned,none",
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("argument types disagree with its ABI", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs="none")
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=f"0:{sha256_bytes(b'')}")
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its complete typed input evidence",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args="0x1,0x100000005,0x2,0x3,0x3fc00000,0x0", inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("argument widths or unused slots disagree with its ABI",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args="0x1,0x5,0x2,0x3,0x3fc00000,0x1", inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("argument widths or unused slots disagree with its ABI",
+                      " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,long,none",
+            args=line_args, inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks input or effect evidence", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args="0x1,0x5,0x2,0x3,0x100000000,0x0", inputs=line_input)
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks input or effect evidence", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "draw_2d_lines", arg_types="ptr,signed,ptr,ptr,float,none",
+            args=line_args, inputs=line_input)
+        report["invocations"][-1] = self.invocation(
+            compiled, "draw", "unimplemented")
+        report["issue"].update(
+            selector="draw",
+            entry_rva=f"0x{compiled['draw']['entry']:x}",
+            detail=(report["issue"]["detail"].replace(
+                "missing callable boundary for _GfxDraw2dLines",
+                "missing callable boundary for _GfxDraw")))
+        result, _ = acquire_boundary(report, pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no callable missing boundary", " ".join(all_problems(result)))
+
+        report, pixels = boundary_report(
+            "destroy_index_buffer", arg_types="ptr,none,none,none,none,none",
+            args="0x1,0x0,0x0,0x0,0x0,0x0",
+            inputs=f"8:{sha256_bytes(bytes(8))}")
+        result, _ = acquire_boundary(report, pixels)
+        self.assertTrue(result["ok"], result)
+
+    def test_shadow_compacted_frames_account_for_every_invocation(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        report = self.clean_report(fixture)
+        report["invocations"][0]["id"] = 3
+        report["invocations"][1]["id"] = 5
+        counters = {"site": self.site_id(compiled, "draw"), "reached": 3,
+                    "nested": 0, "first_invocation": 1, "first_thread": 1,
+                    "first_caller_rva": "0x1234", "first_parent": 0}
+        report["compacted"] = {"count": 3, "sites": [counters]}
+        result, _ = self.acquire(fixture, report=report, pixels=None)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["sites"]["draw"]["dispatched"], 3)
+        self.assertEqual(result["shadow"]["sites"]["draw"]["first_invocation"], 1)
+        counters["reached"] = 2
+        result, _ = self.acquire(fixture, report=report, pixels=None)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("do not account for the missing invocations",
+                      " ".join(all_problems(result)))
+
+    def test_shadow_verified_coverage_and_owned_effects(self):
+        fixture = self.fixture()
+        report = self.clean_report(fixture)
+        owned = {"sequence": 0, "kind": "glDrawArrays", "thread": 1,
+                 "context": "0x2000", "invocation": 1, "forwarded": True}
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["submissions"].append(owned))
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["shadow"]["presentations"],
+                         {"observed": 2, "compared": 2, "matched": 2,
+                          "mismatched": 0, "missing": 0,
+                          "observed_invocations": [1, 2]})
+        self.assertEqual(result["shadow"]["sites"]["present"]["reached"], 2)
+        self.assertEqual(result["shadow"]["sites"]["present"]["dispatched"], 2)
+
+        unowned = dict(owned, invocation=0)
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["submissions"].append(unowned))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("unowned pre-issue O effect", " ".join(all_problems(result)))
+
+        lifecycle = {"before_submission": 0, "order": 0, "kind": "buffer",
+                     "name": 1, "action": "storage", "thread": 1,
+                     "context": "0x2000", "invocation": 0, "resolved": True}
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["lifecycle"].append(lifecycle))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("unowned pre-issue O effect", " ".join(all_problems(result)))
+
+    def test_shadow_truncated_receipt_is_retained(self):
+        fixture = self.fixture()
+        report = self.clean_report(fixture)
+
+        def truncate(observation):
+            observation["status"] = "incomplete"
+            observation["reason"] = "byte_limit"
+            observation["gl_shadow"]["outcome"] = "incomplete"
+            observation["gl_shadow"]["receipt_truncated"] = True
+
+        result, _ = self.acquire(fixture, report=report, pixels=None,
+                                 mutate=truncate)
+        self.assertFalse(result["ok"], result)
+        self.assertTrue(result["operational"]["ok"], result)
+        self.assertIn("shadow receipt was truncated by its byte limit",
+                      " ".join(all_problems(result)))
+
+    def test_shadow_appkit_independent_startup_context(self):
+        fixture = self.fixture()
+        report = self.clean_report(fixture)
+
+        def appkit(image):
+            return {"before_submission": 0, "order": 0, "kind": "texture",
+                    "name": 1, "action": "delete", "thread": 1,
+                    "context": "0x3000", "invocation": 0, "resolved": False,
+                    "startup_path": "appkit_independent_context",
+                    "startup_image": image}
+
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["lifecycle"].append(
+                appkit("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit")))
+        self.assertTrue(result["ok"], result)
+        result, _ = self.acquire(
+            fixture, report=report, pixels=None,
+            mutate=lambda obs: obs["lifecycle"].append(
+                appkit("/Library/NotAppKit/Image")))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("no documented startup path", " ".join(all_problems(result)))
+
+    def test_shadow_clear_effect_divergence_stops_overwritten_work(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+
+        def effect(role, context, color, order):
+            return {
+                "role": role, "kind": "clear", "invocation": 1, "thread": 1,
+                "context": context, "order": order, "occurrence": 0,
+                "operation": {"kind": "clear", "mask": 0x4000, "color": color,
+                              "depth": 1.0, "stencil": 0,
+                              "state": {"scissor": False}},
+                "target": {"width": 1, "height": 1, "format": 0x8058,
+                           "samples": 1, "default_drawable": True},
+            }
+
+        def effects(different):
+            def mutate(observation):
+                shadow = observation["gl_shadow"]
+                shadow["invocations"][0] = self.invocation(compiled, "clear")
+                shadow["effects"] = [
+                    effect("O", "0x2000", [0, 0, 0, 1], 0),
+                    effect("G", "0x3000", [1, 0, 0, 1] if different else [0, 0, 0, 1], 1),
+                ]
+            return mutate
+
+        report, pixels = self.report(fixture)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                 mutate=effects(False))
+        self.assertTrue(result["ok"], result)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                 mutate=effects(True))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("clear or transfer operation differs between O and G",
+                      " ".join(all_problems(result)))
+
+    def test_shadow_render_target_contract_evidence(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        base, pixels = self.report(fixture)
+        args = "0x1,0x4,0x4,0x1908,0x1,0x1"
+        arg_types = "ptr,unsigned,unsigned,unsigned,unsigned,unsigned"
+        input_bytes = b"".join(value.to_bytes(4, "little")
+                               for value in (4, 4, 0x1908, 1, 1))
+        inputs = f"20:{sha256_bytes(input_bytes)}"
+        good = (f"args={args};arg_types={arg_types};inputs={inputs};"
+                "contract=create_render_target_texture;"
+                "expected=render-target header: field=width original=4;"
+                "actual=candidate=5")
+
+        def with_detail(detail):
+            def mutate(observation):
+                shadow = observation["gl_shadow"]
+                shadow["invocations"][1] = self.invocation(
+                    compiled, "create_render_target_texture", "dispatch_failed")
+                shadow["issue"].update(
+                    selector="create_render_target_texture",
+                    entry_rva=f"0x{compiled['create_render_target_texture']['entry']:x}",
+                    detail=detail)
+            return mutate
+
+        result, _ = self.acquire(fixture, report=base, pixels=pixels,
+                                 mutate=with_detail(good))
+        self.assertTrue(result["ok"], result)
+        for detail, message in (
+                (good.replace(inputs, f"1:{sha256_bytes(b'x')}"),
+                 "lacks its named input snapshot"),
+                (good.replace("candidate=5", "candidate=4"),
+                 "identical placeholder effects"),
+                (good.replace("render-target header: field=width original=4", "original"),
+                 "does not use its contract projection")):
+            result, _ = self.acquire(fixture, report=base, pixels=pixels,
+                                     mutate=with_detail(detail))
+            self.assertFalse(result["ok"], result)
+            self.assertIn(message, " ".join(all_problems(result)))
+
+    def test_shadow_upload_contract_evidence(self):
+        fixture = self.fixture()
+        compiled, _installed_text, _hooks = self.records(fixture)
+        base, pixels = self.report(fixture)
+        inputs = (f"80:{sha256_bytes(bytes(80))},12:{sha256_bytes(bytes(12))},"
+                  f"408:{sha256_bytes(bytes(408))}")
+        detail = ("args=0x1,0x2,0x3,0x5,0x0,0x0;"
+                  "arg_types=ptr,ptr,ptr,signed,unsigned,signed;"
+                  f"inputs={inputs};contract=update_vertex_buffer;"
+                  "byte_count=80;effective_count=5;stride=16;"
+                  "expected=uploaded vertex buffer contents differ at byte 0;"
+                  "actual=candidate byte 0x01")
+
+        def mutate(observation):
+            shadow = observation["gl_shadow"]
+            shadow["invocations"][1] = self.invocation(
+                compiled, "update_vertex_buffer", "dispatch_failed")
+            shadow["issue"].update(
+                selector="update_vertex_buffer",
+                entry_rva=f"0x{compiled['update_vertex_buffer']['entry']:x}",
+                detail=detail)
+
+        result, _ = self.acquire(fixture, report=base, pixels=pixels, mutate=mutate)
+        self.assertTrue(result["ok"], result)
+
+        def mutate_short(observation):
+            mutate(observation)
+            observation["gl_shadow"]["issue"]["detail"] = detail.replace(
+                f"80:{sha256_bytes(bytes(80))}", f"1:{sha256_bytes(b'x')}")
+
+        result, _ = self.acquire(fixture, report=base, pixels=pixels,
+                                 mutate=mutate_short)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("lacks its named input snapshot", " ".join(all_problems(result)))
+
+    def test_shadow_request_byte_and_session_bounds(self):
+        fixture = self.fixture()
+        small = SimpleNamespace(**vars(fixture))
+        small.request_dir = fixture.scratch / "shadow-small"
+        capture.prepare(small.request_dir, executable=fixture.exe,
+                        library=fixture.candidate, gl_shadow=True,
+                        duration_ms=1000, max_bytes=4)
+        report, pixels = self.report(small)
+        report["limits"]["max_bytes"] = 4
+        result, _ = self.acquire(small, report=report, pixels=pixels)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("exceed the requested byte limit", " ".join(all_problems(result)))
+
+        timed = SimpleNamespace(**vars(fixture))
+        timed.request_dir = fixture.scratch / "shadow-timed"
+        capture.prepare(timed.request_dir, executable=fixture.exe,
+                        library=fixture.candidate, gl_shadow=True,
+                        duration_ms=5000)
+        operator = {**fixture.operator, "deadline": time.time() + 16,
+                    "limit": 120}
+        with self.patched(timed, runner=lambda *a, **k: self.fail("launched")):
+            result = capture._acquire(timed.request_dir, operator)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("remaining session budget", " ".join(all_problems(result)))
+
+    def test_shadow_request_native_identity_receipt(self):
+        fixture = self.fixture()
+        report, pixels = self.report(fixture)
+        result, _ = self.acquire(fixture, report=report, pixels=pixels,
+                                 mutate_receipt=lambda receipt: receipt.update(mode="gl-live"))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("launch receipt mode", " ".join(all_problems(result)))
 
 
 class PreparedReferenceResolverTests(unittest.TestCase):

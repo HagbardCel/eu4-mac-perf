@@ -869,22 +869,20 @@ def main(argv: list[str] | None = None) -> int:
                  for key, value in dict(exe=executable, library=args.live_capture_lib,
                      placement=args.live_placement_lib, isolate=args.live_isolate_lib,
                      window_probe=args.live_window_probe).items()}
-        game_arguments = launch_arguments(args.live_game_argument)
+        save = None
         if args.live_continue_save is not None:
             save = protect(Path(args.live_continue_save), paths["candidate"],
                            writable_roots(), overlap=False)
             if not save.is_file():
                 raise SystemExit("run: --live-continue-save is not a file")
-            continue_save = {"path": str(save), "sha256": sha256_file(save)}
-            if "--continuelastsave" not in game_arguments:
-                game_arguments.append("--continuelastsave")
-            game_arguments = launch_arguments(game_arguments)
-        capture = dict(deadline=deadline, limit=live_timeout,
-                       workspace=str(paths["candidate"]),
-                       files={key: [str(path), sha256_file(path)] for key, path in bound.items()},
-                       mode=live_capture_mode,
-                       **({"gameArguments": game_arguments} if game_arguments else {}),
-                       **({"continueSave": continue_save} if continue_save is not None else {}))
+        try:
+            capture = live_session.capture_binding(
+                deadline=deadline, limit=live_timeout, workspace=paths["candidate"],
+                files=bound, mode=live_capture_mode,
+                game_arguments=launch_arguments(args.live_game_argument), continue_save=save)
+        except original_process.LaunchError as error:
+            raise SystemExit(f"run: {error}") from None
+        continue_save = capture.get("continueSave")
         if args.live_candidate_metal is not None:
             capture.pop("mode")
             capture.update(modes=["gl", "metal-live"],

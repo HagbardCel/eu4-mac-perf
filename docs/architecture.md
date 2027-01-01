@@ -222,6 +222,35 @@ for scientific reconstruction and replacement. The production architectural
 objective is a minimal, faithful replacement of the OpenGL dependency, not a
 replacement graphics engine.
 
+### Infrastructure and domain data
+
+Domain adapters depend on shared mechanics. Shared mechanics consume typed
+descriptors, opaque identifiers, byte ranges with explicit bounds, and direct
+callbacks for domain operations. Keep these boundaries with their existing
+functional owners.
+
+| Responsibility | Content |
+| --- | --- |
+| Shared mechanics | Patch transactions, invocation sequencing, resource lifetime and identity tracking, bounded evidence transport, and structural verification. These operate on supplied sites, lifetimes, values and dispositions. Platform and instruction-set handling stays with the patcher. |
+| Pinned binary binding | Executable identity, hook and entry addresses, exact instruction prefixes, calling convention and ABI, admitted startup ranges, and the paths that establish parent-owned calls. Use the existing live registration owner. The trusted reader takes the declarations from its pinned revision. |
+| Engine and function contracts | EU4 layouts, ownership and lifetimes, count and null rules, consumed inputs, and normalized comparison fields. Use data for simple facts such as offsets and extents. Keep rules that interpret engine state in ordinary typed functions. |
+| Backends and shader inputs | Backends own context, API state, resource formats, compilation, submission and readback. Live shader source, stages and actual bindings supply the program. Keep shader-specific observations and regression inputs with their dossiers or fixtures. |
+
+Keep shared mechanics free of `_Gfx*` names, build addresses, site prefix byte
+sequences, backend handle types and hard-coded shader hashes. The native
+installer applies the pinned binding. Independently validate the admitted
+image, compiled inventory, installed hooks and retained observations against
+trusted inputs.
+Candidate rows, labels and declared success carry no verification authority.
+Keep authentic shader translation driven by source, stage and actual resource
+bindings. Use program identities for provenance and caching.
+
+When adding a function or shader, review where new knowledge lands. A new
+entry with an already supported operation should change its binding, adapter
+and controls. Change shared mechanics only when a new invariant genuinely
+belongs there. Use existing data representations and direct calls. For the
+Phase 0 application, see the [consolidation audit](plans/live-shadow-outer-loop.md#consolidation-audit-for-pr-396).
+
 ## Layers
 
 1. **Serialized workload** — portable input artifacts (`workload.json` plus blobs). An interchange format only.

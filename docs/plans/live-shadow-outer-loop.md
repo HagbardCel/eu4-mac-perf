@@ -151,3 +151,109 @@ Assume no new renderer reconstruction in this phase. Account for moves as
 matched additions and removals. Replace direct process dependencies as
 their callers move. Credit no future deletion of live wrappers. Re-estimate
 after the candidate audit under the [shared budget rules](live-shadow-replay-loop.md#implementation-and-source-accounting).
+
+## Consolidation audit for PR #396
+
+This estimate is against published head `d3865e3f`. The 36 handwritten
+`call_site` wrappers occupy 376 physical lines. The site table declares 47
+prefix arrays with 18 distinct byte sequences. The remaining estimates come
+from reviewing the handler and verifier blocks below. The ranges are net
+maintained LOC saved after counting replacement code and typed declarations.
+They assume the existing tests are adapted in place with roughly flat test
+LOC. Moving code between files earns zero savings. Measure actual changes
+with the [census](../budget.md#reproducing-the-census).
+
+| Candidate | Change | Net LOC saved |
+| --- | --- | ---: |
+| Typed hook wrappers | Use the existing site rows to emit the typed entry wrapper and its dispatch to the original trampoline. Keep typed preparation and finish calls in the adapter. The generated missing-boundary wrappers already use this pattern. | 120–175 |
+| Pinned hook metadata | Share identical prefix byte literals by value. Expand the authoritative rows into one native registration view used by install, describe and prefix checks. Keep the separately inspected Mach-O indexes. | 45–75 |
+| Master and input handling | Share checked direct-master and handle-to-master lookup, bounded pre-call snapshots, and the common successful finish. Apply first to blend/depth/raster creation, `set_viewport`, `set_index_buffer`, `set_render_target` and state setters. Array and indexed draw already share preparation and can share the finish mechanics as well. Keep each entry's snapshot timing, required fields and refusal. | 135–195 |
+| Resource lifecycles | Share pointer-return checks, mapping and commit for state/sampler/shader/vertex/index producers. Share byte-range comparison and commit for vertex/index upload and texture update/resolve where those paths use the same operation. Keep allocation registration, destruction and lifetime decisions in the domain adapters. | 115–160 |
+| First-issue evidence | Replace the formatted detail string and the native/Python mini-parsers for missing-boundary evidence with typed argument, input and effect records. Use fixed and counted spans for simple inputs and direct typed capture for multi-upload arrays. Share the live render-target field declaration and upload size contract with the existing comparison owner. | 120–185 |
+| Ownership and effect verification | Declare the observed startup paths and delegated parent/child pairs once in the pinned binding. Reuse order, identity and pair validation across submissions, lifecycle events, and clear/transfer witnesses. Derive presentation coverage from one verified sequence projection. Retain the native early-stop check and the independent receipt reader. | 90–140 |
+| **Total** | Estimates cover separate code blocks. The data separation itself earns zero savings. | **625–930** |
+
+The recorded incremental Phase 0 harness is 11,050 LOC. At the estimated
+savings it would still be about 10,120–10,425 LOC. The table covers reductions
+that keep the current live evidence claim. The gap to the revised estimate
+would need a scope or architecture decision and its own evidence review.
+[Budget reconciliation](../budget.md#charter-and-pr-396-refactor-2027-01-01)
+
+### Where to put the code
+
+- Give `live_patch` typed patch requests containing addresses, prefix bytes
+  and wrapper addresses. Keep those values, the selected ABI, and symbol and
+  selector names in `gl_live_sites.h` under the pinned EU4 binding. The
+  patcher owns instruction-boundary checks and transactional protection and
+  rollback.
+- Keep call ordering, generic lifetime tracking and issue transport in the
+  shared shadow transaction. Move master layout interpretation, default
+  state, slot ownership, constant-buffer aliases and shader header and
+  attribute ownership out of `shadow_core` into the EU4 adapter or the
+  existing `renderer/engine/` owners. Keep context, GL names, formats and
+  readback in the GL adapter. Give shared code typed results from those owners.
+- Keep per-function evidence requirements with the owning contracts. The
+  reader chooses required fields from the trusted site and disposition and
+  checks independently observed values. Review each route's current
+  admission when doing this. For example, the current missing-contract
+  branch explicitly requires a render-target contract and leaves the upload
+  projection conditional on its presence. A change to this rule needs an
+  explicit evidence decision and control.
+
+### Behavior to preserve
+
+- **Hook installation and dispatch.** Keep exact pinned image and prefix
+  verification, differing replacement and shadow hook windows, entry versus
+  hook identity, ABI, typed arguments and return, caller identity captured at
+  the entry wrapper, transactional rollback, and the independently checked
+  compiled and installed inventory. A known missing implementation remains
+  callable. Unknown ABI fails closed.
+- **Master and resources.** Preserve direct versus indirect master arguments,
+  null-as-default behavior, snapshot-before-O, and entry-specific check order.
+  Respect which setters own each field. G must produce its own defaults,
+  shaders, bindings and resources. Preserve constant-buffer aliasing, stale
+  bindings and recycled addresses. Keep count fallback, stride, mode and
+  offset, allocation-only cases, and comparison of defined bytes before later
+  consumers or uploads. Keep shader stage order, source bytes, linked
+  attribute locations, and shader-owned allocation and release. Preserve
+  compressed format, level and face handling, render-target aliasing,
+  multisample resolve and native drawable behavior.
+- **Projections.** Keep typed named spans, expected and actual effects, and
+  backend-local identity normalization. Render-target creation includes its
+  scalar inputs, conditional master observation, returned header and alias
+  relation. Vertex upload includes admitted payload extent, stride, effective
+  count, buffer identity and the correct master scope. The live master digest
+  covers 408 bytes where the existing offline upload contract observes a
+  `0x178`-byte region. Share the definition of the underlying field and keep
+  the two observation scopes explicit. Preserve the full offline
+  `LIVE_CONTRACTS`, including exact fields outside the live projection.
+- **Attribution.** Preserve active same-thread parent checks for the four
+  reviewed routes, engine context ownership, pinned SDL or AppKit startup
+  exceptions, exact operation and target pairing, and the originating order.
+  Keep the `_GfxDraw2dLines` vertex, color, fractional width and `glEnd`
+  evidence bound to the missing invocation. Preserve independent G effects,
+  exact corresponding frames, first-issue attribution and the next O-only
+  frame. Keep deadline, invocation and byte bounds, including truncated
+  receipts. Historical evidence remains immutable.
+
+### Verification for a code change
+
+Use the existing controls for wrong prefixes and ABI, partial install rollback,
+single-site `gl-live`, typed missing-boundary inputs, default state and
+constant-buffer aliasing, address reuse, a missed G binding, compressed texture
+and drawable readback, and terminal context restoration. Exercise malformed or
+missing evidence, off-route nesting, unowned startup work, a clear overwritten
+before presentation, a missing or altered transfer, mismatched input/effect
+projections, and byte/session limits. Run the affected Python capture and
+trace suites, both Release builds and native hosts, and DSH integration if
+routing changes. For changes to live behavior or evidence, reacquire the pinned
+route on the final source and check exact corresponding presentations, owned
+effects, and first-issue attribution through `_GfxDraw2dLines` or account
+for any changed frontier with fresh evidence. Keep independent qualification
+under its [existing owner](../architecture.md#qualification).
+
+Start the refactor with the [infrastructure boundary](../architecture.md#infrastructure-and-domain-data)
+and the typed wrapper and registration changes. Review resource families and
+evidence consolidation as separate changes with measurable survivors for every
+retired check. Use the [existing approval rules](../../AGENTS.md#4-budget-and-approval)
+for any change to a protected observation or verification contract.

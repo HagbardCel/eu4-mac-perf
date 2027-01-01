@@ -1,5 +1,29 @@
 # Status
 
+## Live shadow outer loop (phase 0 candidate)
+
+[`tools/shadow_loop.py`](../tools/shadow_loop.py) builds the candidate and
+shadows the original with reconstructed GL, without DSH. Design, ownership and
+evidence format are in the [live-seams dossier](knowledge/renderer/live-seams.md)
+and [evidence rules](evidence.md); the plan is
+[Phase 0](plans/live-shadow-outer-loop.md).
+
+- The site table covers 36 entries with reconstructed bodies, six with an
+  established ABI and an adapter but no body (`destroy_index_buffer`,
+  `generate_mipmaps`, `set_scissor`, `draw_indexed_instanced`, `draw_2d_lines`,
+  `update_vertex_buffer_multiple`) and four with an unestablished ABI that stop
+  the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
+- The six adapters have no real body yet; each has native controls with
+  substitute bodies.
+- Accepted authentic run on 2027-01-01 at `b8eb18f3` through the loop
+  (acquisition `dsh-gl-r7co228_`): 72 of 72 presentations matched, 35 entries
+  reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
+  invocation 48,049. Process reaped and display settings restored.
+- The harness guard does not cover hook installation in `eu4_gl_live.cpp`; use
+  a pinned, reviewed build.
+- The loop stops at the first discrepancy. Offline replay and the inner loop are
+  not built.
+
 ## Migration orientation
 
 - **Checkpoint** Window 11 expired at candidate `04c77db`. It settled 11

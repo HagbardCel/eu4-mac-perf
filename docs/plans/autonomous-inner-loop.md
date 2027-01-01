@@ -10,6 +10,11 @@ applicable regressions and return automatically to the original live route.
 The first successful cycle ends with evidence that execution passed the
 previously failing boundary.
 
+**Precondition.** Before the outer loop accepts an agent-edited candidate
+without review, move hook installation and installation reporting out of
+`eu4_gl_live.cpp` into sources covered by the
+[harness guard](../../tools/shadow_loop.py).
+
 ## 1. Bind one offline assignment
 
 Extend [the DSH launcher](../../dsh/run.py) and [plugin](../../dsh/plugin/index.js)
