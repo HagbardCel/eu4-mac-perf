@@ -285,7 +285,16 @@ bool observe_shadow_capabilities(Call &call, uint8_t *master) {
         return false;
     }
     const bool ok = query_shadow_capabilities(master + kGfxMasterCapsOffset);
-    if (ok && g_image_base != 0) {
+    // The state snapshots come from original engine queries, which a replay
+    // cannot call.
+    constexpr std::size_t kSnapshotBytes = kGfxMasterRasterSnapshotOffset +
+        EU4_GFX_RASTER_SNAPSHOT_SIZE - kGfxMasterBlendSnapshotOffset;
+    std::vector<uint8_t> recalled;
+    if (ok && recall_value(EU4_VALUE_ENGINE_STATE, recalled) &&
+        recalled.size() == kSnapshotBytes)
+        std::memcpy(master + kGfxMasterBlendSnapshotOffset, recalled.data(),
+                    kSnapshotBytes);
+    else if (ok && g_image_base != 0) {
         using QueryState = void (*)(void *);
         reinterpret_cast<QueryState>(
             g_image_base + kRvaGetOpenGLContextRasterizerState)(
@@ -296,6 +305,8 @@ bool observe_shadow_capabilities(Call &call, uint8_t *master) {
         reinterpret_cast<QueryState>(
             g_image_base + kRvaGetOpenGLContextBlendState)(
             master + kGfxMasterBlendSnapshotOffset);
+        record_value(EU4_VALUE_ENGINE_STATE, master + kGfxMasterBlendSnapshotOffset,
+                     kSnapshotBytes);
     }
     if (!set_current_context(previous)) {
         stop_restoration_failure(call.site, "original context restoration failed");
@@ -772,6 +783,8 @@ MappedObject *prepare_mapped_object(Call &call, void *object, ObjectKind kind,
                                     const char *producer,
                                     const char *stop_kind = "missing_producer") {
     if (object == nullptr) return nullptr;
+    // The finish rules read this header, so it belongs to the call's inputs.
+    (void)eu4_live_range_readable(object, extent);
     MappedObject *mapping = find_mapping(object);
     if (mapping == nullptr || !same_object_kind(mapping->kind, kind)) {
         if (snapshot_slot >= 0 && eu4_live_range_readable(object, extent))
@@ -1609,6 +1622,11 @@ void shadow_finish_create_index_buffer(Call &call, void *result, void *, const v
         });
     eu4_gl_live_index_state = nullptr;
     if (g_stopped || result == nullptr) return;
+    if (!eu4_live_range_readable(result, kIndexExtent)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "index-buffer result is unreadable");
+        return;
+    }
     if (!compare_buffer_contents(call, GL_ELEMENT_ARRAY_BUFFER, result, g_result, 4,
                                  data != nullptr && count != 0, 0,
                                  static_cast<std::size_t>(count) * 2u))
@@ -1758,6 +1776,7 @@ void shadow_finish_present(Call &call, int, void *) {
     const int comparison = g_observer.presented(
         pixels.data(), pixels.size(), width, height, digest, call.invocation,
         original_digest, sizeof original_digest, &original_width, &original_height);
+    if (comparison >= 0) record_value(EU4_VALUE_PRESENT, original_digest, 64);
     if (comparison == 1) {
         char expected[160] = {}, actual[160] = {};
         std::snprintf(expected, sizeof expected, "frame %ux%u sha256 %s",
@@ -1820,6 +1839,10 @@ void shadow_finish_create_shader(Call &call, void *result, void *) {
     void *g_result = produce_object(call, result, "shader creation result differs",
                                     [] { return eu4_gl_live_create_shader(nullptr); });
     if (g_stopped || result == nullptr) return;
+    if (!eu4_live_range_readable(result, kShaderExtent)) {
+        stop_shadow("unsupported_observation", call.site, "shader result is unreadable");
+        return;
+    }
     const auto *original = static_cast<const uint8_t *>(result);
     std::memset(static_cast<uint8_t *>(g_result) + 0x0c, 0, kShaderExtent - 0x0c);
     MappedObject *mapping = add_mapping(result, ObjectKind::Shader, g_result);
@@ -1921,6 +1944,11 @@ void shadow_finish_create_vertex_buffer(Call &call, void *result, void *, const 
         });
     eu4_gl_live_vertex_count = nullptr;
     if (g_stopped || result == nullptr) return;
+    if (!eu4_live_range_readable(result, kVertexExtent)) {
+        stop_shadow("unsupported_observation", call.site,
+                    "vertex-buffer result is unreadable");
+        return;
+    }
     const std::uint64_t bytes = static_cast<std::uint64_t>(size) * stride;
     if (!compare_buffer_contents(call, GL_ARRAY_BUFFER, result, g_result,
                                  kGfxVertexBufferIdentityOffset,
@@ -2190,10 +2218,19 @@ bool shadow_prepare_set_scissor(Call &call, void **handle, const void *rectangle
     reset_master_ptr();
     return true;
 }
+void original_scissor(GLint (&box)[4]) {
+    std::vector<uint8_t> recalled;
+    if (recall_value(EU4_VALUE_SCISSOR, recalled) && recalled.size() == sizeof box) {
+        std::memcpy(box, recalled.data(), sizeof box);
+        return;
+    }
+    glGetIntegerv(GL_SCISSOR_BOX, box);
+    record_value(EU4_VALUE_SCISSOR, box, sizeof box);
+}
 template <typename Body>
 void shadow_finish_set_scissor(Call &call, Body body, void **, const void *) {
     GLint original[4] = {}, candidate[4] = {};
-    glGetIntegerv(GL_SCISSOR_BOX, original);
+    original_scissor(original);
     finish_master_call(call, [&](Call &) {
         body(&g_shadow_master, call.snapshot[0].data());
         glGetIntegerv(GL_SCISSOR_BOX, candidate);
@@ -2208,14 +2245,57 @@ void shadow_finish_set_scissor(Call &call, Body body, void **, const void *) {
     stop_shadow("resource_divergence", call.site, "scissor box differs from the original");
 }
 
+// A draw has no memory effect of its own, so its render target is compared
+// around the call: a difference before it belongs to an earlier G effect.
+bool read_original_target(Call &call, std::vector<uint8_t> &pixels) {
+    if (read_draw_target(CGLGetCurrentContext(), true, pixels)) return true;
+    stop_shadow("unsupported_observation", call.site,
+                "original render target cannot be observed");
+    return false;
+}
+
+template <typename Body>
+void finish_optional_draw(Call &call, Body body) {
+    std::vector<uint8_t> original, before, after;
+    if (!read_original_target(call, original)) return;
+    bool observed = false;
+    finish_master_call(call, [&](Call &) {
+        observed = read_draw_target(g_shadow_context, false, before);
+        body();
+        observed = observed && read_draw_target(g_shadow_context, false, after);
+    });
+    if (g_stopped) return;
+    if (!observed) {
+        stop_shadow("unsupported_observation", call.site,
+                    "shadow render target cannot be observed");
+        return;
+    }
+    const auto differs = [&](const char *what, const std::vector<uint8_t> &o,
+                             const std::vector<uint8_t> &g, const char *reason) {
+        if (o == g) return false;
+        if (o.size() != g.size())
+            record_issue_effect(what, "target extent " + std::to_string(o.size()),
+                                "candidate extent " + std::to_string(g.size()));
+        else
+            record_first_difference(what, o.data(), g.data(), o.size());
+        stop_shadow("resource_divergence", call.site, reason);
+        return true;
+    };
+    if (!differs("render target before draw", call.original_target, before,
+                 "render target differs before this draw"))
+        differs("render target after draw", original, after,
+                "draw result differs from the original");
+}
+
 bool shadow_prepare_draw_indexed_instanced(Call &call, void **handle, std::int32_t count_arg,
                                            std::int32_t) {
-    return shadow_prepare_draw(call, handle, count_arg, 0);
+    return shadow_prepare_draw(call, handle, count_arg, 0) &&
+        read_original_target(call, call.original_target);
 }
 template <typename Body>
 void shadow_finish_draw_indexed_instanced(Call &call, Body body, void **,
                                           std::int32_t count_arg, std::int32_t instances) {
-    finish_master_call(call, [&](Call &) { body(&g_shadow_master, count_arg, instances); });
+    finish_optional_draw(call, [&] { body(&g_shadow_master, count_arg, instances); });
 }
 
 bool shadow_prepare_draw_2d_lines(Call &call, void **handle, std::int32_t count,
@@ -2223,12 +2303,13 @@ bool shadow_prepare_draw_2d_lines(Call &call, void **handle, std::int32_t count,
     const std::size_t bytes = count > 0 ? static_cast<std::size_t>(count) * 8u : 0;
     return snapshot_boundary_input(call, 0, vertices, bytes, "line vertices are unreadable") &&
         snapshot_boundary_input(call, 1, color, 16, "line color is unreadable") &&
-        shadow_prepare_draw(call, handle, count, 0);
+        shadow_prepare_draw(call, handle, count, 0) &&
+        read_original_target(call, call.original_target);
 }
 template <typename Body>
 void shadow_finish_draw_2d_lines(Call &call, Body body, void **, std::int32_t count,
                                  const float *, const float *, float width) {
-    finish_master_call(call, [&](Call &) {
+    finish_optional_draw(call, [&] {
         body(&g_shadow_master, count,
              reinterpret_cast<const float *>(call.snapshot[0].data()),
              reinterpret_cast<const float *>(call.snapshot[1].data()), width);
@@ -2318,6 +2399,54 @@ void shadow_finish_update_vertex_buffer_multiple(Call &call, Body body, void **,
     finish_master(call);
 }
 
+// Without a body the finish rules do not run, so record what they would read
+// from the original for a later replay.
+void observe_destroy_index_buffer(Call &, void *) {}
+void observe_generate_mipmaps(Call &, void **, void *header) {
+    if (header == nullptr) return;
+    const auto *original = static_cast<const uint8_t *>(header);
+    const bool flat = load_u32(original, 0x18) == 0;
+    const CGLContextObj context = CGLGetCurrentContext();
+    const auto face = [&](uint32_t index) -> GLenum {
+        return flat ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X + index;
+    };
+    Eu4GlTextureLevel base = {}, level_description = {};
+    std::vector<uint8_t> pixels;
+    char why[256] = {};
+    if (!read_texture_content(context, original, face(0), 0, base, pixels, why, sizeof why))
+        return;
+    for (uint32_t index = 0; index < (flat ? 1u : 6u); ++index) {
+        uint32_t width = base.width, height = base.height;
+        for (uint32_t level = 1; width > 1 || height > 1; ++level) {
+            width = width > 1 ? width / 2 : 1;
+            height = height > 1 ? height / 2 : 1;
+            if (!read_texture_content(context, original, face(index), level,
+                                      level_description, pixels, why, sizeof why))
+                return;
+        }
+    }
+}
+void observe_set_scissor(Call &, void **, const void *) {
+    GLint box[4] = {};
+    original_scissor(box);
+}
+void observe_draw_indexed_instanced(Call &call, void **, std::int32_t, std::int32_t) {
+    std::vector<uint8_t> pixels;
+    read_original_target(call, pixels);
+}
+void observe_draw_2d_lines(Call &call, void **, std::int32_t, const float *, const float *,
+                           float) {
+    std::vector<uint8_t> pixels;
+    read_original_target(call, pixels);
+}
+void observe_update_vertex_buffer_multiple(Call &, void **, void *buffer, void *const *,
+                                           const std::int32_t *, std::int32_t) {
+    if (load_u32(buffer, kGfxVertexBufferIdentityOffset) == 0) return;
+    std::vector<uint8_t> bytes;
+    read_buffer_content(CGLGetCurrentContext(), GL_ARRAY_BUFFER,
+                        load_u32(buffer, kGfxVertexBufferIdentityOffset), bytes);
+}
+
 }  // namespace eu4::gl_shadow
 
 using namespace eu4::gl_shadow;
@@ -2405,14 +2534,22 @@ extern "C" void sfn params { \
         [&](Call &c) { \
             if (body != nullptr) \
                 return shadow_prepare_##sel(c, EU4_GL_SHADOW_EXPAND args); \
+            /* A recording keeps what the future body's adapter reads. */ \
+            if (g_observer.record != nullptr || g_observer.recall != nullptr) { \
+                if (!shadow_prepare_##sel(c, EU4_GL_SHADOW_EXPAND args)) return false; \
+                for (auto &snapshot : c.snapshot) snapshot.clear(); \
+            } \
             static constexpr Eu4BoundarySpan kSpans[] = spans; \
             return prepare_missing_boundary(c, kSpans, sizeof kSpans / sizeof kSpans[0]); \
         }, \
         [&](Call &c) { \
             if (body != nullptr) \
                 shadow_finish_##sel(c, body, EU4_GL_SHADOW_EXPAND args); \
-            else \
+            else { \
+                if (g_observer.record != nullptr || g_observer.recall != nullptr) \
+                    observe_##sel(c, EU4_GL_SHADOW_EXPAND args); \
                 finish_missing_boundary(c, sym); \
+            } \
         }, \
         original, EU4_GL_SHADOW_EXPAND args); \
 }

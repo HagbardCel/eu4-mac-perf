@@ -8,6 +8,24 @@ failing candidate without starting EU4. Hand the verified scenario to the
 agent with the renderer defect still present. Use this same executor for
 every later correction and regression check.
 
+## Implementation (approved 2027-01-01)
+
+The operator approved these departures from the sections below. Where they
+differ, this list holds; the format and effects are described in the
+[live-seams dossier](../knowledge/renderer/live-seams.md#scenario-record-and-replay).
+
+- Replay maps recorded memory at its original addresses and runs the candidate
+  adapters unchanged. Pointers are not translated.
+- A small separate host replaces the planned entry point in the live host.
+- Recording stops at the first issue. A later missing function is found by the
+  next live run, and the rest of a corrected frame is verified only live.
+- Comparisons stay in the shadow adapters. There is no operation-index
+  attribution or second observation manifest.
+- Constants of the engine image are not recorded. Replay loads the pinned
+  executable's `__TEXT`.
+- A missing or optional draw is checked by comparing the bound render target
+  before and after the call.
+
 ## 1. Complete recording at the live boundary
 
 Start from the settled Phase 0 acquisition. Reopen it through

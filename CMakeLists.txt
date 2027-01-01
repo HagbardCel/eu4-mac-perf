@@ -152,7 +152,7 @@ add_library(eu4-trace-display SHARED validation/trace_display.cpp)
 set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
 
 # Live reconstructed OpenGL entries, the shared patcher and state helpers.
-add_library(eu4-gl-live SHARED
+set(EU4_GL_LIVE_SOURCES
   renderer/live/eu4_gl_live.cpp
   renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
   renderer/live/shadow_core.cpp
@@ -163,13 +163,31 @@ add_library(eu4-gl-live SHARED
   renderer/engine/gfx_set_textures.cpp
   renderer/engine/gfx_set_vertex_buffers.cpp
   renderer/gl/drawable.mm)
-set_target_properties(eu4-gl-live PROPERTIES OSX_ARCHITECTURES x86_64)
-target_include_directories(eu4-gl-live PRIVATE renderer tools)
-target_compile_options(eu4-gl-live PRIVATE
-  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wall -Wno-deprecated-declarations)
+add_library(eu4-gl-live SHARED ${EU4_GL_LIVE_SOURCES})
+# The replay control runs the candidate with one substitute body.
+add_library(eu4-gl-live-control SHARED ${EU4_GL_LIVE_SOURCES}
+  validation/scenario_bodies.cpp)
+foreach(target eu4-gl-live eu4-gl-live-control)
+  set_target_properties(${target} PROPERTIES OSX_ARCHITECTURES x86_64)
+  target_include_directories(${target} PRIVATE renderer tools)
+  target_compile_options(${target} PRIVATE
+    $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wall -Wno-deprecated-declarations)
+  target_link_libraries(${target} PRIVATE
+    "-framework AppKit" "-framework OpenGL" "-framework Foundation")
+endforeach()
 target_link_options(eu4-gl-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-gl-live.map)
-target_link_libraries(eu4-gl-live PRIVATE
+
+# Offline replay of a recorded shadow scenario. Without ASLR its reserve covers
+# the recorded executable's fixed addresses.
+add_executable(eu4-scenario-host validation/scenario_host.mm renderer/gl/drawable.mm)
+set_target_properties(eu4-scenario-host PROPERTIES OSX_ARCHITECTURES x86_64
+  ENABLE_EXPORTS ON)
+target_include_directories(eu4-scenario-host PRIVATE renderer tools)
+target_compile_options(eu4-scenario-host PRIVATE
+  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wall -Wno-deprecated-declarations)
+target_link_options(eu4-scenario-host PRIVATE -Wl,-no_pie)
+target_link_libraries(eu4-scenario-host PRIVATE
   "-framework AppKit" "-framework OpenGL" "-framework Foundation")
 
 foreach(target eu4-metal-live eu4-live-host)

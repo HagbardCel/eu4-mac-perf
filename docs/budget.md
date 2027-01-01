@@ -413,6 +413,24 @@ changes the harness. Census: 101,339 (`95b03d4b`) to 101,624 (**+285**: live
 dropped because each one removed a check or diagnostic; no reduction results.
 The ceiling was unapproved at this point; see the next entry.
 
+### Phase 1 scenario record and replay (2027-01-01, approved)
+
+The operator approved [phase 1](plans/boundary-scenario-replay.md): recording
+the first issue's inputs in a live shadow run and replaying them offline, with a
+ceiling of **103,300 maintained LOC**, an estimate of 1,000 to 1,550 net lines
+and up to three live runs. No consolidation precedes it. Census: **103,200**,
++1,488 over 101,712 and **100 below** the ceiling.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow runtime (record, draw check, bind) | 13,424 | 13,812 | +388 |
+| Acquisition and replay | 13,887 | 14,277 | +390 |
+| Qualification (replay host and controls) | 14,259 | 14,848 | +589 |
+| Tests | 28,409 | 28,512 | +103 |
+| Build | 325 | 343 | +18 |
+
+Nothing is retired: no earlier path reproduces a live issue offline.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This
@@ -2991,7 +3009,7 @@ groups = {
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
         or p.startswith("tools/capture") or p == "tools/candidate.py"
-        or p in ("tools/replay.py", "tools/shadow_loop.py"),
+        or p in ("tools/replay.py", "tools/scenario.py", "tools/shadow_loop.py"),
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",

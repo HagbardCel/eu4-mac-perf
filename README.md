@@ -40,7 +40,7 @@ The arm64 build provides the native development hosts (`eu4-gl-host`,
 and `eu4-window-probe`). The x86-64 build additionally provides the x86-64
 live/capture artifacts (`eu4-live-host`, `eu4-trace-host*`,
 `libeu4-gl-capture.dylib`, `libeu4-gl-live.dylib`,
-`libeu4-metal-live.dylib`, trace fixtures and `eu4-window-probe`). The pinned
+`libeu4-metal-live.dylib`, `eu4-scenario-host`, trace fixtures and `eu4-window-probe`). The pinned
 `1.37.5` original executable is x86-64; architecture-specific controls run on
 their matching host and failures identify the affected architecture.
 

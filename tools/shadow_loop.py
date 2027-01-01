@@ -35,6 +35,7 @@ HARNESS = ("CMakeLists.txt", "renderer/gl/context.h", "renderer/gl/drawable.*",
            "renderer/gl/readback.h", "renderer/engine/gfx_state_contract.h",
            "renderer/live/*shadow*", "renderer/live/gl_live_runtime.h",
            "renderer/live/gl_live_sites.h", "renderer/live/live_patch.*",
+           "validation/scenario_host.mm", "tools/scenario.py", "tools/replay.py",
            "renderer/live/readable_range.h", "renderer/sha256.h",
            "tools/capture/*", "tools/process_identity.h")
 # configuration key -> operator binding role

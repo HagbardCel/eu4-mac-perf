@@ -136,6 +136,7 @@ bool query_drawable(Eu4GlDrawableSpec *drawable) {
     value.valid = 1;
     value.verify_attributes = 1;
     *drawable = value;
+    record_value(EU4_VALUE_DRAWABLE, drawable, sizeof *drawable);
     return true;
 }
 
@@ -258,7 +259,12 @@ bool drawable_attachment_changed() {
 bool require_shadow_drawable(Call &call, bool force) {
     if (g_shadow_drawable != nullptr && !force && !drawable_extent_changed() &&
         !drawable_attachment_changed()) {
-        const bool srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
+        bool srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
+        std::vector<uint8_t> recalled;
+        if (recall_value(EU4_VALUE_SRGB, recalled) && recalled.size() == 1)
+            srgb = recalled[0] != 0;
+        const uint8_t observed = srgb ? 1 : 0;
+        record_value(EU4_VALUE_SRGB, &observed, 1);
         if ((srgb ? 1 : 0) != g_shadow_drawable_spec.framebuffer_srgb) {
             if (!apply_shadow_framebuffer_srgb(call, srgb)) return false;
             g_shadow_drawable_spec.framebuffer_srgb = srgb ? 1 : 0;
@@ -326,6 +332,13 @@ Eu4GlCompressedRead compressed_texture_read_entry() {
 bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
                         std::vector<uint8_t> &out) {
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    const bool original = context == g_original_context;
+    if (original && g_observer.recall != nullptr) {
+        std::vector<uint8_t> recalled;
+        if (!recall_value(EU4_VALUE_BUFFER, recalled) || recalled.empty()) return false;
+        out = std::move(recalled);
+        return true;
+    }
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) return false;
     if (context != previous && !enter_context(context, site, &previous))
@@ -346,6 +359,7 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
     }
     glBindBuffer(target, static_cast<GLuint>(old));
     if (context != previous && !leave_context(previous, site)) return false;
+    if (original) record_value(EU4_VALUE_BUFFER, out.data(), out.size(), ok);
     return ok;
 }
 
@@ -355,6 +369,18 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     if (why != nullptr && why_size != 0) why[0] = '\0';
     descriptor = {};
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    const bool original = context == g_original_context;
+    if (original && g_observer.recall != nullptr) {
+        std::vector<uint8_t> recalled;
+        if (!recall_value(EU4_VALUE_TEXTURE, recalled) ||
+            recalled.size() != sizeof descriptor || !recall_value(EU4_VALUE_TEXTURE, out)) {
+            if (why != nullptr && why_size != 0)
+                std::snprintf(why, why_size, "no recorded original texture level");
+            return false;
+        }
+        std::memcpy(&descriptor, recalled.data(), sizeof descriptor);
+        return true;
+    }
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) {
         if (why != nullptr && why_size != 0)
@@ -398,6 +424,81 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
     if (context != previous && !leave_context(previous, site)) return false;
+    if (original) {
+        record_value(EU4_VALUE_TEXTURE, &descriptor, sizeof descriptor, ok);
+        if (ok) record_value(EU4_VALUE_TEXTURE, out.data(), out.size());
+    }
+    return ok;
+}
+
+static bool read_bound_target(std::vector<uint8_t> &out) {
+    while (glGetError() != GL_NO_ERROR) {}
+    GLint framebuffer = 0, width = 0, height = 0, samples = 0, format = GL_RGBA8;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
+    GLenum read_buffer = GL_BACK;
+    if (framebuffer == 0) {
+        width = static_cast<GLint>(g_shadow_width);
+        height = static_cast<GLint>(g_shadow_height);
+    } else {
+        read_buffer = GL_COLOR_ATTACHMENT0;
+        GLint type = 0, name = 0, level = 0, face = 0, previous = 0;
+        const auto attachment = [](GLenum query, GLint *value) {
+            glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,
+                                                  GL_COLOR_ATTACHMENT0, query, value);
+        };
+        attachment(GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+        attachment(GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
+        if (type == GL_RENDERBUFFER) {
+            glGetIntegerv(GL_RENDERBUFFER_BINDING, &previous);
+            glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(name));
+            glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &width);
+            glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &height);
+            glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_SAMPLES, &samples);
+            glGetRenderbufferParameteriv(GL_RENDERBUFFER,
+                                         GL_RENDERBUFFER_INTERNAL_FORMAT, &format);
+            glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previous));
+        } else if (type == GL_TEXTURE) {
+            attachment(GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL, &level);
+            attachment(GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE, &face);
+            if (face != 0) return false;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(name));
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &width);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &height);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_INTERNAL_FORMAT,
+                                     &format);
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+        } else {
+            return false;
+        }
+    }
+    // Reading through RGBA8 would hide differences in any wider format.
+    if (format != GL_RGBA8 && format != GL_RGB8 && format != GL_SRGB8_ALPHA8 &&
+        format != GL_RGBA && format != GL_RGB)
+        return false;
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 ||
+        glGetError() != GL_NO_ERROR)
+        return false;
+    out.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
+    return eu4_gl_read_framebuffer_color(
+               static_cast<GLuint>(framebuffer), read_buffer, width, height, samples,
+               static_cast<GLenum>(format), out.data()) == GL_NO_ERROR;
+}
+
+bool read_draw_target(CGLContextObj context, bool original, std::vector<uint8_t> &out) {
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    std::vector<uint8_t> recalled;
+    if (original && g_observer.recall != nullptr) {
+        if (!recall_value(EU4_VALUE_TARGET, recalled) || recalled.empty()) return false;
+        out = std::move(recalled);
+        return true;
+    }
+    CGLContextObj previous = CGLGetCurrentContext();
+    if (previous == nullptr) return false;
+    if (context != previous && !enter_context(context, site, &previous)) return false;
+    const bool ok = read_bound_target(out);
+    if (context != previous && !leave_context(previous, site)) return false;
+    if (original) record_value(EU4_VALUE_TARGET, out.data(), out.size(), ok);
     return ok;
 }
 
@@ -555,14 +656,14 @@ extern char eu4_gl_live_installed[8192];
 extern char eu4_gl_live_shadow_installed[8192];
 }
 
-extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
-                                               const Eu4LiveSite *sites,
-                                               int count, uint8_t *image_base) {
+// Site table, adapter state and observer. Live installation and offline replay
+// differ only in where the originals and the observations come from.
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_shadow_bind(const Eu4LiveSite *sites, void *const *originals, int count) {
     if (count != SITE_COUNT) {
         std::fprintf(stderr, "eu4_gl_shadow: unexpected site count %d\n", count);
         std::_Exit(3);
     }
-    g_image_base = reinterpret_cast<uint64_t>(image_base);
     g_sites.clear();
     g_sites.resize(static_cast<std::size_t>(count));
     g_index_state = {&g_index_count, &g_index_top, g_index_cache,
@@ -577,8 +678,7 @@ extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
         }
         entry.entry_rva = sites[i].entry_rva;
         entry.hook_rva = sites[i].rva;
-        entry.original = eu4_patch_original(tx, reinterpret_cast<uintptr_t>(
-            image_base + sites[i].rva));
+        entry.original = originals[i];
         if (entry.original == nullptr) {
             std::fprintf(stderr, "eu4_gl_shadow: missing original trampoline for %s\n",
                          entry.selector);
@@ -586,8 +686,6 @@ extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
         }
     }
     auto resolve = [](const char *name) { return dlsym(RTLD_DEFAULT, name); };
-    g_observer.started = reinterpret_cast<decltype(g_observer.started)>(
-        resolve("eu4_gl_capture_shadow_start"));
     g_observer.entered = reinterpret_cast<decltype(g_observer.entered)>(
         resolve("eu4_gl_capture_shadow_entered"));
     g_observer.left = reinterpret_cast<decltype(g_observer.left)>(
@@ -604,9 +702,35 @@ extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
         resolve("eu4_gl_capture_shadow_drawable"));
     g_observer.incomplete = reinterpret_cast<decltype(g_observer.incomplete)>(
         resolve("eu4_gl_capture_shadow_incomplete"));
-    if (!g_observer.started || !g_observer.entered || !g_observer.left ||
-        !g_observer.outcome || !g_observer.issue || !g_observer.presented ||
-        !g_observer.context || !g_shadow_drawable_observer || !g_observer.incomplete) {
+    if (!g_observer.entered || !g_observer.left || !g_observer.outcome ||
+        !g_observer.issue || !g_observer.presented || !g_observer.context ||
+        !g_shadow_drawable_observer || !g_observer.incomplete) {
+        std::fprintf(stderr, "eu4_gl_shadow: observer shadow contract is unavailable\n");
+        std::_Exit(3);
+    }
+}
+
+// Replay answers recorded original observations instead of querying them.
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_shadow_replay(int (*recall)(int, const void **, std::size_t *)) {
+    g_observer.recall = recall;
+}
+
+extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
+                                               const Eu4LiveSite *sites,
+                                               int count, uint8_t *image_base) {
+    g_image_base = reinterpret_cast<uint64_t>(image_base);
+    std::vector<void *> originals;
+    for (int i = 0; i < count; ++i)
+        originals.push_back(eu4_patch_original(
+            tx, reinterpret_cast<uintptr_t>(image_base + sites[i].rva)));
+    eu4_gl_shadow_bind(sites, originals.data(), count);
+    auto resolve = [](const char *name) { return dlsym(RTLD_DEFAULT, name); };
+    g_observer.started = reinterpret_cast<decltype(g_observer.started)>(
+        resolve("eu4_gl_capture_shadow_start"));
+    g_observer.record = reinterpret_cast<decltype(g_observer.record)>(
+        resolve("eu4_gl_capture_shadow_record"));
+    if (!g_observer.started || !g_observer.record) {
         std::fprintf(stderr, "eu4_gl_shadow: observer shadow contract is unavailable\n");
         std::_Exit(3);
     }
