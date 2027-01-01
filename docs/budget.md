@@ -51,10 +51,6 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 ### Growth approval request fields
 
-Before the work begins, record the immediate need, existing owners, reuse and consolidation options, external tools considered, the simplest alternative and its omissions, estimated added/removed/net scientific, enabling and test LOC, retired implementations and the verification plan. Report actuals and deviations afterward.
-
-### Growth approval request fields
-
 Before work requiring approval begins, document the immediate need, existing owners, reuse and consolidation options, external tools considered, simplest alternative and omissions, estimated added/removed/net scientific, enabling and test LOC, retired implementations and verification plan. Report actuals and deviations afterward. Never split work to evade cumulative rules. Approval covers only the specified scope. Continue independent authorized work while waiting.
 
 ### Live shadow outer loop, Phase 0 candidate (2026-12-31, approval requested)

@@ -255,5 +255,5 @@ under its [existing owner](../architecture.md#qualification).
 Start the refactor with the [infrastructure boundary](../architecture.md#infrastructure-and-domain-data)
 and the typed wrapper and registration changes. Review resource families and
 evidence consolidation as separate changes with measurable survivors for every
-retired check. Use the [existing approval rules](../../AGENTS.md#8-growth-approval)
+retired check. Use the [existing approval rules](../../AGENTS.md#4-budget-and-approval)
 for any change to a protected observation or verification contract.
