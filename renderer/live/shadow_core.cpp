@@ -105,7 +105,8 @@ void observer_emit_issue(const char *kind, int site, const char *reason) {
         detail += ";actual=";
         detail += g_issue_actual;
     }
-    if (detail.size() > 4096) detail.resize(4096);
+    // A cut record could pass for a complete one; the reader rejects an empty one.
+    if (detail.size() > 4096) detail.clear();
     g_observer.issue(kind, selector, entry_rva, invocation, parent, g_thread_token,
                      caller, reason != nullptr ? reason : "shadow issue",
                      detail.c_str());
