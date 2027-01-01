@@ -2199,10 +2199,8 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
             counterpart = pair_by_key.get(other)
             if role == "O" and counterpart is None:
                 record = by_id.get(invocation)
-                selector = record["selector"] if record is not None else None
                 if event.get("post_issue") is True or \
                         (event.get("startup_path") is not None and invocation == 0) or \
-                        (selector is not None and selector.startswith("missing_")) or \
                         (record is not None and record["outcome"] != "dispatched"):
                     continue
                 integrity.append("an owned O effect has no corresponding G effect")

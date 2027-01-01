@@ -59,7 +59,11 @@ Use exact symbol matches to open the function that owns the current effect. For 
   G-site selection derived from `renderer/live/gl_live_sites.h`. `tools/shadow_loop.py` binds the launch and
   refuses a candidate whose harness sources differ from its own checkout (the
   adapters compile from the candidate, so this protects only when the two are
-  separate directories; G bodies and engine rules stay editable); the launcher sets
+  separate directories; G bodies and engine rules stay editable). The guard
+  does not cover `eu4_gl_live.cpp`, which also installs and reports the hooks, so
+  Phase 0 runs a pinned, reviewed build. A frame is folded only if the reader
+  would accept its discarded rows; otherwise every row stays and the run is
+  incomplete; the launcher sets
   `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`. DSH has no shadow route. The request, candidate snapshot,
   selection limits (`duration_ms`, `max_bytes`) and launch receipt retain the
   mode, inventory, candidate identity and observer identity.

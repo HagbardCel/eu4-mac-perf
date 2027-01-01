@@ -1121,6 +1121,44 @@ static void shadow_drop_rows(NSMutableArray *rows, NSString *order,
     [rows setArray:kept];
 }
 
+// Folding discards rows, so whatever the reader would reject on them is decided
+// here first: a row made for a call outside the engine context or on a startup
+// path, an original effect the candidate did not repeat, and a top-level call
+// without a caller.
+static NSString *shadow_frame_problem(Transaction &tx) {
+    NSString *engine = [NSString stringWithFormat:@"%p", tx.context];
+    NSMutableSet<NSNumber *> *dispatched = [NSMutableSet set];
+    for (NSDictionary *record in g_shadow_invocations) {
+        if ([record[@"parent"] unsignedLongLongValue] != 0) continue;
+        if ([record[@"caller_rva"] isEqual:@"0x0"]) return @"shadow_call_without_caller";
+        [dispatched addObject:record[@"id"]];
+    }
+    for (NSArray *rows in @[tx.submissions, tx.lifecycle, tx.shadow_effects])
+        for (NSDictionary *row in rows) {
+            if ([row[@"invocation"] unsignedLongLongValue] == 0 ||
+                [row[@"role"] isEqual:@"G"])
+                continue;
+            if (![row[@"context"] isEqual:engine] || row[@"startup_path"] != nil)
+                return @"shadow_row_outside_engine_context";
+        }
+    for (NSDictionary *effect in tx.shadow_effects) {
+        if (![effect[@"role"] isEqual:@"O"] ||
+            ![dispatched containsObject:effect[@"invocation"]])
+            continue;
+        bool repeated = false;
+        for (NSDictionary *other in tx.shadow_effects)
+            if ([other[@"role"] isEqual:@"G"] &&
+                [other[@"invocation"] isEqual:effect[@"invocation"]] &&
+                [other[@"kind"] isEqual:effect[@"kind"]] &&
+                [other[@"occurrence"] isEqual:effect[@"occurrence"]]) {
+                repeated = true;
+                break;
+            }
+        if (!repeated) return @"shadow_effect_missing";
+    }
+    return nil;
+}
+
 // A clean matched frame keeps its presentation record; every other record
 // becomes a per-site counter, with its GL rows. Anything unclean keeps the
 // complete records.
@@ -1132,6 +1170,11 @@ static void shadow_compact(Transaction &tx) {
         if (![record[@"outcome"] isEqual:nested ? @"nested" : @"dispatched"] ||
             (present && ![record[@"comparison"] isEqual:@"matched"]))
             return;
+    }
+    NSString *problem = shadow_frame_problem(tx);
+    if (problem != nil) {
+        shadow_mark_incomplete(&tx, problem);
+        return;
     }
     NSMutableSet<NSNumber *> *folded = [NSMutableSet set];
     for (NSMutableDictionary *record in g_shadow_invocations) {
@@ -3536,16 +3579,24 @@ extern "C" int eu4_gl_capture_shadow_probe_open(void) {
     return g_acquisition.load() != nullptr;
 }
 
-// One submission, effect and lifecycle row owned by the invocation.
-extern "C" void eu4_gl_capture_shadow_probe_rows(uint64_t invocation) {
+// One submission, lifecycle row and matched effect pair owned by the invocation.
+// `defect` makes one of them something the reader would reject.
+extern "C" void eu4_gl_capture_shadow_probe_rows(uint64_t invocation, int defect) {
     Transaction *tx = g_acquisition.load();
     if (tx == nullptr) return;
+    NSString *engine = [NSString stringWithFormat:@"%p", tx->context];
     retain_metadata(*tx, tx->lifecycle, @{@"invocation": @(invocation),
+        @"context": defect == 2 ? @"0x1" : engine,
         @"order": @(tx->lifecycle.count), @"before_submission": @(tx->submissions.count)});
-    retain_metadata(*tx, tx->submissions, @{@"invocation": @(invocation),
-        @"sequence": @(tx->submissions.count)});
-    [tx->shadow_effects addObject:@{@"invocation": @(invocation),
-        @"order": @(tx->shadow_effects.count)}];
+    NSMutableDictionary *submission = [@{@"invocation": @(invocation),
+        @"context": engine, @"sequence": @(tx->submissions.count)} mutableCopy];
+    if (defect == 3) submission[@"startup_path"] = @"sdl_gl_splash";
+    retain_metadata(*tx, tx->submissions, submission);
+    for (NSString *role in defect == 1 ? @[@"O"] : @[@"O", @"G"])
+        [tx->shadow_effects addObject:@{@"invocation": @(invocation), @"role": role,
+            @"kind": @"clear", @"occurrence": @0, @"context": engine,
+            @"order": @(tx->shadow_effects.count)}];
+    if (defect == 4) shadow_sequence_record(invocation)[@"caller_rva"] = @"0x0";
 }
 
 extern "C" void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation) {

@@ -29,6 +29,8 @@ LIBRARY = Path(".build/x86_64/libeu4-gl-live.dylib")
 TRUSTED = Path(__file__).resolve().parents[1]
 # What observes and judges the candidate is compiled from its checkout, so it
 # must equal the trusted one. Reconstructed bodies and engine rules may differ.
+# eu4_gl_live.cpp holds those bodies and also installs and reports the hooks, so
+# this does not cover installation: run a pinned, reviewed build.
 HARNESS = ("CMakeLists.txt", "renderer/gl/context.h", "renderer/gl/drawable.*",
            "renderer/gl/readback.h", "renderer/engine/gfx_state_contract.h",
            "renderer/live/*shadow*", "renderer/live/gl_live_runtime.h",

@@ -19,6 +19,8 @@ and [evidence rules](evidence.md); the plan is
   (acquisition `dsh-gl-dshxsry0`): 72 of 72 presentations matched, 35 entries
   reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
   invocation 48,049. Process reaped and display settings restored.
+- The harness guard does not cover hook installation in `eu4_gl_live.cpp`; use
+  a pinned, reviewed build.
 - The loop stops at the first discrepancy. Offline replay and the inner loop are
   not built.
 

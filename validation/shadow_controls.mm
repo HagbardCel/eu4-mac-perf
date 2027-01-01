@@ -1100,7 +1100,7 @@ int eu4_gl_capture_shadow_probe_enter(int site, uint64_t *invocation);
 void eu4_gl_capture_shadow_probe_deadline(void);
 int eu4_gl_capture_shadow_probe_pending(void);
 int eu4_gl_capture_shadow_probe_open(void);
-void eu4_gl_capture_shadow_probe_rows(uint64_t invocation);
+void eu4_gl_capture_shadow_probe_rows(uint64_t invocation, int defect);
 void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation);
 }
 
@@ -1154,7 +1154,7 @@ extern "C" int eu4_gl_capture_shadow_test_compaction(const char *directory) {
         const int sites[] = {1, 1, 0, 1, 0};
         for (const int site : sites) {
             if (!eu4_gl_capture_shadow_probe_enter(site, &invocation)) return 0;
-            eu4_gl_capture_shadow_probe_rows(invocation);
+            eu4_gl_capture_shadow_probe_rows(invocation, 0);
             eu4_gl_capture_shadow_probe_settle(site, invocation);
         }
         if (!eu4_gl_capture_shadow_probe_enter(0, &invocation)) return 0;
@@ -1175,13 +1175,46 @@ extern "C" int eu4_gl_capture_shadow_test_compaction(const char *directory) {
             [[report[@"submissions"] valueForKey:@"sequence"] isEqual:@[@0, @1]] &&
             [[report[@"lifecycle"] valueForKey:@"order"] isEqual:@[@0, @1]] &&
             [[report[@"lifecycle"] valueForKey:@"before_submission"] isEqual:@[@0, @1]] &&
-            [[effects[@"rows"] valueForKey:@"order"] isEqual:@[@0, @1]];
+            [[effects[@"rows"] valueForKey:@"order"] isEqual:@[@0, @1, @2, @3]];
         return rows && invocation == 6 && [ids isEqual:@[@3, @5, @6]] &&
                [shadow[@"outcome"] isEqual:@"clean_coverage"] &&
                [shadow[@"compacted"][@"count"] isEqual:@3] &&
                [site[@"site"] isEqual:@1] && [site[@"reached"] isEqual:@3] &&
                [site[@"first_invocation"] isEqual:@1];
     }
+}
+
+// A frame the reader would reject is never folded away.
+extern "C" int eu4_gl_capture_shadow_test_unfoldable(const char *directory) {
+    if (directory == nullptr) return 0;
+    NSString *observation = [[NSString stringWithUTF8String:directory]
+        stringByAppendingPathComponent:@"observation.json"];
+    for (int defect = 1; defect <= 4; ++defect) {
+        @autoreleasepool {
+            [[NSFileManager defaultManager] removeItemAtPath:observation error:NULL];
+            if (!eu4_gl_capture_shadow_probe_setup(directory)) return 0;
+            uint64_t invocation = 0;
+            for (const int site : {1, 0}) {
+                if (!eu4_gl_capture_shadow_probe_enter(site, &invocation)) return 0;
+                if (site == 1) eu4_gl_capture_shadow_probe_rows(invocation, defect);
+                eu4_gl_capture_shadow_probe_settle(site, invocation);
+            }
+            if (!eu4_gl_capture_shadow_probe_enter(0, &invocation)) return 0;
+            eu4_gl_capture_shadow_probe_deadline();
+            eu4_gl_capture_shadow_probe_settle(0, invocation);
+            NSData *data = [NSData dataWithContentsOfFile:observation];
+            NSDictionary *report = data == nil ? nil :
+                [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            NSDictionary *shadow = report[@"gl_shadow"];
+            if (![shadow[@"outcome"] isEqual:@"incomplete"] ||
+                shadow[@"compacted"] != nil ||
+                [shadow[@"invocations"] count] != 3) {
+                fprintf(stderr, "defect %d was folded\n", defect);
+                return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 extern "C" void eu4_gl_capture_shadow_test_cleanup(void) {
