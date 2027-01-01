@@ -108,19 +108,16 @@ struct ObserverApi {
     void (*incomplete)(const char *reason) = nullptr;
 };
 
-/* Backend-owned operations used by the shared lifecycle. */
-struct ShadowBackendOps {
-    bool (*begin_scope)(Call &call, void **saved) = nullptr;
-    bool (*end_scope)(Call &call, void *saved) = nullptr;
-    void (*arm_reconstruction)(Call &call) = nullptr;
-    void (*disarm_reconstruction)(Call &call) = nullptr;
-    const char *(*reconstruction_reason)(Call &call) = nullptr;
-    bool (*build_initial_master)(Call &call, const uint8_t *original,
-                                 uint32_t *missing, uint8_t *&master) = nullptr;
-    bool (*owns_object)(uint32_t kind) = nullptr;
-    void (*on_release)(void *object, uint32_t kind, void *shadow) = nullptr;
-    std::size_t master_extent = 0;
-};
+// Implemented by the one graphics backend linked with this core.
+struct Call;
+extern const std::size_t kBackendMasterExtent;
+bool backend_begin_scope(void **saved);
+bool backend_end_scope(void *saved);
+void backend_arm_reconstruction();
+void backend_disarm_reconstruction();
+const char *backend_reconstruction_reason();
+bool backend_owns_object(uint32_t kind);
+void backend_on_release(void *object, uint32_t kind, void *shadow);
 
 extern std::vector<Site> g_sites;
 extern ObserverApi g_observer;
@@ -133,7 +130,6 @@ extern std::vector<ReleasedObject> g_released;
 extern std::vector<StaleBinding> g_stale_bindings;
 extern std::vector<uint8_t> g_master;
 extern void *g_shadow_master;
-extern ShadowBackendOps g_backend;
 
 extern thread_local int g_shadow_phase;
 extern thread_local uint64_t g_shadow_parent;
@@ -340,14 +336,11 @@ template <typename Body>
 bool run_reconstructed(Call &call, const char *kind, Body body, bool graphics = true) {
     if (g_stopped) return false;
     void *saved = nullptr;
-    if (graphics && (g_backend.begin_scope == nullptr ||
-                     !g_backend.begin_scope(call, &saved)))
-        return false;
+    if (graphics && !backend_begin_scope(&saved)) return false;
     call.dispatched = true;
-    if (g_backend.arm_reconstruction != nullptr)
-        g_backend.arm_reconstruction(call);
+    backend_arm_reconstruction();
     const std::size_t master_size = call.original_master_size != 0
-        ? call.original_master_size : g_backend.master_extent;
+        ? call.original_master_size : kBackendMasterExtent;
     std::vector<uint8_t> original_master_before;
     if (call.original_master != nullptr && master_size != 0 &&
         eu4_live_range_readable(call.original_master, master_size))
@@ -366,16 +359,13 @@ bool run_reconstructed(Call &call, const char *kind, Body body, bool graphics = 
                                    "reconstructed execution modified the original master");
         ok = !g_stopped;
     } catch (...) {
-        const char *reason = g_backend.reconstruction_reason != nullptr
-            ? g_backend.reconstruction_reason(call) : nullptr;
+        const char *reason = backend_reconstruction_reason();
         stop_shadow(kind, call.site,
                     reason != nullptr && reason[0] != '\0'
                         ? reason : "reconstructed entry refused");
     }
-    if (g_backend.disarm_reconstruction != nullptr)
-        g_backend.disarm_reconstruction(call);
-    if (graphics && (g_backend.end_scope == nullptr ||
-                     !g_backend.end_scope(call, saved))) {
+    backend_disarm_reconstruction();
+    if (graphics && !backend_end_scope(saved)) {
         call.dispatch_failure = true;
         ok = false;
     }

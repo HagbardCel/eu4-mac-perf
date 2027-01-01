@@ -263,6 +263,13 @@ static constexpr std::uint8_t kGenerateMipMapsEntryPrologue[5] = {0x48, 0x85, 0x
       "_GfxGetTextureBuffer", kPrologue_55_48_89_e5_41_57,                                     \
       eu4_gl_shadow_uncertain_get_texture_buffer)
 
+// Engine addresses the shadow calls directly: _GfxInit's initial-context queries
+// and the GLEW compressed-image entry.
+constexpr std::uint64_t kRvaGetOpenGLContextRasterizerState = 0x15e9dfa;
+constexpr std::uint64_t kRvaGetOpenGLContextDepthStencilState = 0x15e9e8e;
+constexpr std::uint64_t kRvaGetOpenGLContextBlendState = 0x15e9f78;
+constexpr std::uint64_t kRvaGlewGetCompressedTexImage = 0x2251ed0;
+
 // Observed startup ranges and the parent-owned delegation routes. The native
 // interposer and the trusted Python reader both expand these declarations.
 #define EU4_GL_SHADOW_APPKIT_STARTUP "appkit_independent_context"

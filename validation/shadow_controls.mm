@@ -230,8 +230,7 @@ int test_drawable(Eu4GlDrawableSpec *out) {
 
 void test_reset_shadow(void) {
     for (auto &entry : g_objects) {
-        if (entry.shadow != nullptr && g_backend.owns_object != nullptr &&
-            g_backend.owns_object(entry.kind))
+        if (entry.shadow != nullptr && backend_owns_object(entry.kind))
             ::operator delete(entry.shadow);
         if (entry.aux != nullptr && entry.destroy_aux != nullptr)
             entry.destroy_aux(entry.aux);
@@ -270,7 +269,6 @@ void test_reset_shadow(void) {
     // Controls must not depend on which optional bodies the candidate exports.
     g_optional_body = [](const char *) -> void * { return nullptr; };
     g_observer = {};
-    install_backend_ops();
     g_observer.started = test_started;
     g_observer.entered = test_entered;
     g_observer.left = test_left;

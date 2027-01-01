@@ -25,7 +25,6 @@ std::vector<ReleasedObject> g_released;
 std::vector<StaleBinding> g_stale_bindings;
 std::vector<uint8_t> g_master;
 void *g_shadow_master = nullptr;
-ShadowBackendOps g_backend;
 
 thread_local int g_shadow_phase = 0;
 thread_local uint64_t g_shadow_parent = 0;
@@ -197,8 +196,7 @@ MappedObject *replace_mapping(void *object, uint32_t kind, void *shadow,
     for (auto &entry : g_objects) {
         if (entry.object == object) {
             if (entry.shadow != nullptr && entry.shadow != shadow &&
-                g_backend.owns_object != nullptr &&
-                g_backend.owns_object(entry.kind))
+                backend_owns_object(entry.kind))
                 ::operator delete(entry.shadow);
             destroy_mapping_aux(entry);
             entry.kind = kind;
@@ -234,8 +232,7 @@ void remove_mapping(void *object) {
 void destroy_mapping_object(void *object, bool free_shadow) {
     for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
         if (it->object != object) continue;
-        if (free_shadow && it->shadow != nullptr && g_backend.owns_object != nullptr &&
-            g_backend.owns_object(it->kind))
+        if (free_shadow && it->shadow != nullptr && backend_owns_object(it->kind))
             ::operator delete(it->shadow);
         destroy_mapping_aux(*it);
         g_objects.erase(it);
@@ -249,11 +246,9 @@ void destroy_mapping_object(void *object, bool free_shadow) {
 void release_mapping(void *object, bool free_shadow) {
     for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
         if (it->object != object) continue;
-        if (g_backend.on_release != nullptr)
-            g_backend.on_release(object, it->kind, it->shadow);
+        backend_on_release(object, it->kind, it->shadow);
         g_released.push_back({object, it->kind, it->shadow});
-        if (free_shadow && it->shadow != nullptr && g_backend.owns_object != nullptr &&
-            g_backend.owns_object(it->kind))
+        if (free_shadow && it->shadow != nullptr && backend_owns_object(it->kind))
             ::operator delete(it->shadow);
         destroy_mapping_aux(*it);
         g_objects.erase(it);
@@ -440,9 +435,8 @@ void snapshot_bytes(Call &call, int index, const void *data, std::size_t size) {
 }
 
 void snapshot_master_input(Call &call, int index, const void *master) {
-    if (master != nullptr && g_backend.master_extent != 0 &&
-        eu4_live_range_readable(master, g_backend.master_extent))
-        snapshot_bytes(call, index, master, g_backend.master_extent);
+    if (master != nullptr && eu4_live_range_readable(master, kBackendMasterExtent))
+        snapshot_bytes(call, index, master, kBackendMasterExtent);
 }
 bool snapshot_boundary_input(Call &call, int index, const void *data,
                              std::size_t bytes, const char *what) {
