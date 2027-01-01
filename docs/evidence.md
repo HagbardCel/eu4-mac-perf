@@ -466,27 +466,53 @@ layout with `observation.json` carrying the observer-owned `gl_shadow` report:
 compiled-index committed hook coverage and the authoritative registration
 inventory parsed from `renderer/live/gl_live_sites.h`; one bounded, contiguous
 `invocations` sequence through the first issue whose records store only a site
-ID tied to the committed hook table, parent, thread, caller, disposition and an
-optional per-present comparison result (`matched`, `mismatched` or `missing`);
-invocation IDs and outcomes follow array position, and the reader derives
-selector totals and presentation counts from the sequence rather than trusting
-native aggregates. Separate post-issue O coverage records use the same compact
-site identity without outcomes. The report also carries explicit duration/byte
-limits and elapsed/retained totals with exact artifact-byte accounting; the
-earliest issue with typed full-width arguments (`arg_types` distinguishes
-pointer, integer and IEEE float bits), consumed input digests and
-expected/actual effects; and an optional retained O frame. A frame discrepancy
-also retains the paired G frame for `compare_pixels`. It has no `workload.json`
-or `observations.json` and its projection is `not_requested`; it is candidate
-shadow evidence, not original qualification evidence. The inner observer keeps
-bounded O submission summaries while excluding shadow-context GL calls from O's
-stream and blocks clean attribution on consequential unsupported or
-immediate-mode operations, except that unsupported work inside an active
-callable missing boundary is recorded as expected and bound to that boundary's
-first-issue invocation. Pre-engine startup work is admitted only when its
-caller lies in the pinned SDL splash or graphics-settings probe range and its
-context differs from the engine context; shadow mode never performs workload
-projection or acquisition operation limits.
+ID tied to the committed hook table, parent, thread, caller, `disposition`
+(`independent` or `delegated`) and an optional per-present comparison result
+(`matched`, `mismatched` or `missing`); invocation IDs and outcomes follow array
+position, and the reader derives selector totals and presentation counts from
+the sequence rather than trusting native aggregates. Parent-owned child records
+also carry `parent_owned` and `delegated` markers, count delegated calls
+separately, and are accepted only on the recorded parent routes; any other
+nested call stops incomplete. Separate post-issue O coverage records use the
+same compact site identity without outcomes.
+
+O submissions and lifecycle resource mutations are tagged with invocation,
+context, thread and pre-issue order. Pre-issue work is admitted only with an
+active invocation in the engine context or an explicitly documented independent
+startup path. The documented paths are the pinned SDL renderer-create
+(`0x12e15c0..0x12e18e0`), GL texture-create (`0x12eb420..0x12ec4d0`), GL
+texture-update (`0x12ec4d0..0x12eca30`), SDL splash (`0x12ed010..0x12ef7f0`)
+and graphics-settings probe (`0x15ed388..0x15ed9fc`) ranges in the admitted
+executable, plus AppKit-owned independent contexts identified by their
+`AppKit.framework` caller image. Any other unowned pre-issue effect makes the
+transaction incomplete.
+
+The report also carries explicit duration/byte limits and retained bytes
+computed from the serialized observation plus retained artifact payloads, with
+receipt space reserved inside the byte limit; the earliest issue with typed
+full-width arguments (`arg_types` distinguishes pointer, integer and IEEE float
+bits), consumed named input digests and expected/actual effects; optional
+render-target and upload contract projections validated against their shared
+`validation/function_compare.py` contracts; and matched O/G clear and transfer
+witnesses that pair each dispatched effect with its G counterpart. Callable
+missing-boundary evidence retains its complete typed direct inputs, bounded
+`_GfxDraw2dLines` vertices, color and width, and the glEnd witness; unsupported
+or immediate-mode work is admitted inside that active boundary or on a
+documented independent startup path. Each established
+missing implementation remains a callable G body returning the
+missing-implementation outcome, so the trusted hook and verifier do not change
+when the body is filled. A frame discrepancy retains the paired G frame for
+`compare_pixels`. For a non-present first issue, the retained O frame is the
+next completed post-issue presentation and remains O-only. The acquisition has
+no `workload.json` or `observations.json` and its projection is
+`not_requested`; it is candidate shadow evidence, not original qualification
+evidence. The inner observer keeps bounded O submission summaries while
+excluding shadow-context GL calls from O's stream and blocks clean attribution
+on consequential unsupported or immediate-mode operations, except that work
+inside an active callable missing boundary is recorded as expected and bound to
+that boundary's first-issue invocation, and documented independent startup work
+is admitted by its path. Shadow mode never performs workload projection or
+acquisition operation limits.
 
 **Shadow presentation identity.** The only presentation identity is the active
 engine `_GfxPresent` invocation number. G uses the shared invisible native
