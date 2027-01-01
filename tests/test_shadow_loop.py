@@ -44,6 +44,27 @@ class ShadowLoopTests(unittest.TestCase):
             self.assertEqual(set(bindings[0]["files"]),
                              set(shadow_loop.FILES.values()))
 
+    def test_candidate_may_change_bodies_but_not_the_harness(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            trusted, candidate = Path(scratch, "trusted"), Path(scratch, "candidate")
+            harness = "renderer/live/gl_shadow_sites.cpp"
+            body = "renderer/live/eu4_gl_live.cpp"
+            for root in (trusted, candidate):
+                for name in (harness, body):
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text("original")
+            (candidate / body).write_text("new body")
+            shadow_loop.check_harness(candidate, trusted)
+            for name in (harness, "tools/capture/added.mm"):
+                (candidate / name).parent.mkdir(parents=True, exist_ok=True)
+                (candidate / name).write_text("always matched")
+                with self.assertRaisesRegex(ValueError, Path(name).name):
+                    shadow_loop.check_harness(candidate, trusted)
+                (candidate / name).write_text("original")
+        # every pattern names a real file, so a rename cannot empty the guard
+        for pattern in shadow_loop.HARNESS:
+            self.assertTrue(list(shadow_loop.TRUSTED.glob(pattern)), pattern)
+
     def test_refused_run_and_exhausted_deadline_are_not_coverage(self):
         with tempfile.TemporaryDirectory() as scratch:
             settings = config(Path(scratch).resolve(), 1)

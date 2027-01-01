@@ -11,7 +11,8 @@ loop.json names executable, capture_library, placement_library, isolate_library,
 window_probe and candidate (the checkout to build), deadline_seconds and a list
 of situations, each with name, duration_ms, max_bytes and limit_seconds (15..120)
 and optionally continue_save and game_arguments. The launch needs the same
-display isolation and settings as every live acquisition.
+display isolation and settings as every live acquisition. A candidate checkout
+that differs from this one in a harness source is refused before it is built.
 """
 from __future__ import annotations
 
@@ -25,6 +26,15 @@ from tools import candidate as artifacts, capture, live_session, original_proces
 from tools.evidence import sha256_file
 
 LIBRARY = Path(".build/x86_64/libeu4-gl-live.dylib")
+TRUSTED = Path(__file__).resolve().parents[1]
+# What observes and judges the candidate is compiled from its checkout, so it
+# must equal the trusted one. Reconstructed bodies and engine rules may differ.
+HARNESS = ("CMakeLists.txt", "renderer/gl/context.h", "renderer/gl/drawable.*",
+           "renderer/gl/readback.h", "renderer/engine/gfx_state_contract.h",
+           "renderer/live/*shadow*", "renderer/live/gl_live_runtime.h",
+           "renderer/live/gl_live_sites.h", "renderer/live/live_patch.*",
+           "renderer/live/readable_range.h", "renderer/sha256.h",
+           "tools/capture/*", "tools/process_identity.h")
 # configuration key -> operator binding role
 FILES = {"executable": "exe", "capture_library": "library",
          "placement_library": "placement", "isolate_library": "isolate",
@@ -44,6 +54,18 @@ def load(path: Path) -> dict:
                     "continue_save", "game_arguments"}:
             raise ValueError("a situation names unknown or missing fields")
     return config
+
+
+def check_harness(candidate: Path, trusted: Path = TRUSTED) -> None:
+    """Refuse a candidate whose harness sources differ from the trusted ones."""
+    names = {path.relative_to(root) for root in (trusted, candidate)
+             for pattern in HARNESS for path in root.glob(pattern) if path.is_file()}
+    changed = sorted(
+        str(name) for name in names
+        if not (trusted / name).is_file() or not (candidate / name).is_file()
+        or (trusted / name).read_bytes() != (candidate / name).read_bytes())
+    if changed:
+        raise ValueError(f"the candidate changes the harness: {', '.join(changed)}")
 
 
 def build(candidate: Path, deadline: float) -> None:
@@ -103,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the executable is not the pinned original")
         live_session.require_settings()
         deadline = time.time() + config["deadline_seconds"]
+        check_harness(Path(config["candidate"]).resolve())
         build(Path(config["candidate"]), deadline)
         outcome, results = run(config, deadline)
     except (OSError, ValueError, RuntimeError, artifacts.InspectionError,
