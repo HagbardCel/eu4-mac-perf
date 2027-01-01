@@ -136,6 +136,7 @@ Apply the [verification matrix](docs/assessment/component-audit-and-consolidatio
 - Retire obsolete obligations without replacement or per-case approval. Retire redundant regressions only after naming the surviving control. Preserve unique observations and failures. Retire secrecy-only controls while preserving host, data, executable and evidence write protection. Observe §8.
 - Reach and detect negative cases. Test determinism with independently retained outputs and access denial against existing protected artifacts. Missing, stale or self-compared data prove nothing. Distinguish build failure, unsupported platform, skip, missing evidence and success. Mocked GPU execution cannot establish native correctness.
 - Tests and candidates write only to owned output directories, never protected evidence. `workload_view.prepare()` may return the original path. Verify an independent scratch copy of input and resources before mutation.
+- Each test should check against a real and existing risk. We aim for the lowest sensible number of tests.
 
 ## 12. Agent integration and autonomy
 
