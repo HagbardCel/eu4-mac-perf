@@ -160,8 +160,6 @@ void report_unimplemented(Call &call);
 void notify_left(Call &call);
 
 MappedObject *find_mapping(void *object);
-MappedObject *replace_mapping(void *object, uint32_t kind, void *shadow,
-                              std::vector<uint8_t> auxiliary = {});
 MappedObject *add_mapping(void *object, uint32_t kind, void *shadow,
                           std::vector<uint8_t> auxiliary = {});
 void remove_mapping(void *object);

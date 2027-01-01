@@ -34,7 +34,10 @@
 #include "process_identity.h"
 #include "workload_io.h"
 
+#ifdef EU4_LIVE_TESTING
+// The test host omits the interpose table that references these replacements.
 #pragma clang diagnostic ignored "-Wunused-function"
+#endif
 
 #if defined(__x86_64__)
 #define EU4_PROCESS_ARCHITECTURE "x86_64"
@@ -3421,6 +3424,7 @@ __attribute__((used)) static const struct {
 #undef EU4_REFUSE_IMMEDIATE_PAIR
 #undef EU4_REFUSE_IMMEDIATE
 
+#ifdef EU4_LIVE_TESTING
 // Small native-test helpers for the shadow observer deadline settlement. The
 // validation checks and assertions live in validation/shadow_controls.mm.
 static void shadow_probe_clear_state(void) {
@@ -3528,3 +3532,4 @@ extern "C" void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation
     shadow_outcome_impl(invocation, EU4_SHADOW_OUTCOME_DISPATCHED);
     shadow_left_impl(site == 0 ? "present" : "draw", invocation);
 }
+#endif  // EU4_LIVE_TESTING

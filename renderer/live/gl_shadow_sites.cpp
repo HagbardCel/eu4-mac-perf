@@ -2007,8 +2007,6 @@ void shadow_finish_reset(Call &call, int result, void *) {
     finish_master(call);
 }
 
-bool g_shadow_context_restore_failed = false;
-
 void shadow_delete_context(void *) {
     if (g_shadow_drawable != nullptr) {
         eu4_gl_native_drawable_close(&g_shadow_drawable);
@@ -2038,8 +2036,6 @@ void shadow_finish_shutdown(Call &call, void *) {
     if (g_stopped) return;
     // O's shutdown destroys the original context; G still owns its independent
     // context until the reconstructed shutdown disposes it.
-    bool ok = false;
-    g_shadow_context_restore_failed = false;
     eu4_gl_live_shadow_trap = true;
     eu4_gl_live_shadow_reason[0] = '\0';
     bool activated = false;
@@ -2053,7 +2049,6 @@ void shadow_finish_shutdown(Call &call, void *) {
         try {
             eu4_gl_live_shutdown_body(g_master.data(), shadow_delete_context,
                                       shadow_free_master, &g_shadow_master);
-            ok = true;
         } catch (const Eu4GlLiveFailure &) {
             stop_shadow("candidate_refusal", call.site, eu4_gl_live_shadow_reason[0]
                         ? eu4_gl_live_shadow_reason : "shutdown entry refused");
@@ -2066,9 +2061,8 @@ void shadow_finish_shutdown(Call &call, void *) {
         stop_shadow("missing_harness_input", call.site,
                     "shadow context is unavailable for shutdown");
     }
-    (void)ok;
     eu4_gl_live_shadow_trap = false;
-    if (CGLSetCurrentContext(nullptr) != kCGLNoError || g_shadow_context_restore_failed)
+    if (CGLSetCurrentContext(nullptr) != kCGLNoError)
         stop_restoration_failure(call.site, "shadow shutdown context restoration failed");
 }
 

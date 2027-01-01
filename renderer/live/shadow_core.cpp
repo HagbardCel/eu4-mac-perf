@@ -186,7 +186,7 @@ void destroy_mapping_aux(MappedObject &entry) {
     entry.destroy_aux = nullptr;
 }
 
-MappedObject *replace_mapping(void *object, uint32_t kind, void *shadow,
+MappedObject *add_mapping(void *object, uint32_t kind, void *shadow,
                               std::vector<uint8_t> auxiliary) {
     g_released.erase(std::remove_if(g_released.begin(), g_released.end(),
                                     [&](const ReleasedObject &entry) {
@@ -215,10 +215,6 @@ MappedObject *replace_mapping(void *object, uint32_t kind, void *shadow,
     return &g_objects.back();
 }
 
-MappedObject *add_mapping(void *object, uint32_t kind, void *shadow,
-                          std::vector<uint8_t> auxiliary) {
-    return replace_mapping(object, kind, shadow, std::move(auxiliary));
-}
 
 void remove_mapping(void *object) {
     for (auto it = g_objects.begin(); it != g_objects.end(); ++it) {
