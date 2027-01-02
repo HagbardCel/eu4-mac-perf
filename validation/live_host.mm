@@ -776,14 +776,31 @@ void control_default_target_and_resource_registries() {
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
                                         &texture_index, reason, sizeof reason) == EU4_OK &&
               texture_index != EU4_NO_TEXTURE_INDEX &&
               eu4_live_metal_lookup_texture(adapter, texture_header) == texture_index,
           c, "texture creation and lookup failed");
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
                                         &texture_index, reason, sizeof reason) != EU4_OK,
           c, "a duplicate engine texture header must be refused");
+    // A level that does not halve, and a level below 1x1, never reach the upload.
+    Eu4TextureLevel chain[3] = {level, level, level};
+    chain[1].level = 1;
+    chain[2].level = 2;
+    chain[2].width = chain[2].height = 1;
+    Eu4Texture broken = texture;
+    broken.levels = chain;
+    for (const int32_t deepest : {1, 2}) {
+        uint8_t broken_header[0x44] = {};
+        broken.max_level = deepest;
+        broken.level_count = static_cast<size_t>(deepest) + 1u;
+        if (deepest == 2) chain[1].width = chain[1].height = 1;
+        check(eu4_live_metal_create_texture(adapter, broken_header, &broken,
+                                            &texture_index, reason, sizeof reason) == EU4_UNSUPPORTED &&
+                  eu4_live_metal_lookup_texture(adapter, broken_header) == EU4_NO_TEXTURE_INDEX,
+              c, "a texture level outside one halving chain must be refused");
+    }
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear the adapter");
     if (g_failures == base) pass(c);
@@ -1076,7 +1093,7 @@ void control_native_presentation_refusals(uint32_t samples) {
         work_texture.level_count = 1;
         uint32_t work_texture_index = EU4_NO_TEXTURE_INDEX;
         check(eu4_live_metal_create_texture(
-                  work_adapter, texture_header, &work_texture, false,
+                  work_adapter, texture_header, &work_texture,
                   &work_texture_index, reason, sizeof reason) == EU4_OK,
               c, "workload texture creation failed");
         Eu4SamplerState work_sampler = {};
@@ -1178,7 +1195,7 @@ void control_native_presentation_refusals(uint32_t samples) {
         destination_texture.level_count = 1;
         uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
         check(eu4_live_metal_create_texture(
-                  work_adapter, destination_header, &destination_texture, false,
+                  work_adapter, destination_header, &destination_texture,
                   &destination_index, reason, sizeof reason) == EU4_OK,
               c, "workload resolve destination creation failed");
         submit_clear(offscreen_target, 8, 4, 0.0f, 0.0f, 1.0f, "workload offscreen clear failed");
@@ -1496,7 +1513,7 @@ void control_engine_resource_creation() {
     uint32_t mip_description[5] = {2, 2, 1, 11, 0};
     uint8_t mip_images[2 * 0x20] = {};
     uint8_t mip_payload0[16] = {};
-    uint8_t mip_payload1[4] = {};
+    uint8_t mip_payload1[4] = {9, 70, 140, 211};
     void *mip_ptr0 = mip_payload0;
     void *mip_ptr1 = mip_payload1;
     store_u32(mip_images, 0, 0);
@@ -1659,12 +1676,15 @@ void control_engine_resource_creation() {
                       read_u32(mip_texture, 4) &&
                   read_u32(mip_texture, 0x1c) == 0x8058u &&
                   read_u32(mip_texture, 0x34) == 4 &&
-                  eu4_live_metal_texture_is_projected(adapter, mip_texture) &&
-                  eu4_live_metal_lookup_texture(adapter, mip_texture) ==
-                      read_u32(mip_texture, 4) &&
-                  eu4_live_metal_lookup_sampleable_texture(adapter, mip_texture) ==
-                      read_u32(mip_texture, 4),
-              c, "mipmapped texture projection or base-level sampleability mismatch");
+                  metal_texture(eu4_live_metal_resources(adapter),
+                                read_u32(mip_texture, 4)).mipmapLevelCount == 2,
+              c, "mipmapped texture must keep both of its levels");
+        uint8_t level_one[4] = {};
+        [metal_texture(eu4_live_metal_resources(adapter), read_u32(mip_texture, 4))
+              getBytes:level_one bytesPerRow:4
+            fromRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:1];
+        check(std::memcmp(level_one, mip_payload1, sizeof level_one) == 0, c,
+              "the second mip level must hold its own bytes");
         ::operator delete(mip_texture);
         uint32_t luminance_description[5] = {2, 2, 1, 16, 0};
         uint8_t luminance_pixels[4] = {12, 85, 170, 255};
@@ -1727,10 +1747,9 @@ void control_engine_resource_creation() {
                   read_u32(bc1_texture, 0x34) == 0 &&
                   read_u32(bc1_texture, 0x38) == 4 &&
                   read_u32(bc1_texture, 0x3c) == 4 &&
-                  eu4_live_metal_texture_is_projected(adapter, bc1_texture) &&
-                  eu4_live_metal_lookup_sampleable_texture(
-                      adapter, bc1_texture) == bc1_index,
-              c, "BC1 mip-chain mapping or projection mismatch");
+                  metal_texture(eu4_live_metal_resources(adapter), bc1_index)
+                          .mipmapLevelCount == 3,
+              c, "BC1 mip-chain mapping or level count mismatch");
         uint8_t compressed_headers[5][0x44] = {};
         const uint32_t compressed_internal[6] = {
             0x83f1u, 0x8c4du, 0x83f2u, 0x8c4eu, 0x83f3u, 0x8c4fu};
@@ -1758,9 +1777,7 @@ void control_engine_resource_creation() {
                           compressed_internal[fmt - 1] &&
                       read_u32(compressed_header, 0x30) == fmt &&
                       read_u32(compressed_header, 0x34) ==
-                          (fmt <= 2 ? 0u : 1u) &&
-                      eu4_live_metal_lookup_sampleable_texture(
-                          adapter, compressed_header) == compressed_index,
+                          (fmt <= 2 ? 0u : 1u),
                   c, "compressed S3TC texture format mapping mismatch");
         }
         uint32_t cube_description[5] = {4, 4, 2, 1, 1};
@@ -1798,10 +1815,9 @@ void control_engine_resource_creation() {
                   read_u32(cube_texture, 0x38) == 4 &&
                   read_u32(cube_texture, 0x3c) == 4 &&
                   read_u32(cube_texture, 0x40) == 2 &&
-                  eu4_live_metal_texture_is_projected(adapter, cube_texture) &&
-                  eu4_live_metal_lookup_sampleable_texture(
-                      adapter, cube_texture) == cube_index,
-              c, "projected BC1 cube texture mapping mismatch");
+                  metal_texture(eu4_live_metal_resources(adapter), cube_index)
+                          .mipmapLevelCount == 2,
+              c, "mipmapped BC1 cube texture mapping mismatch");
         uint32_t cube_rgba_description[5] = {2, 2, 1, 11, 1};
         uint8_t cube_rgba_payload[6][16] = {};
         uint8_t cube_rgba_images[6 * 0x20] = {};
@@ -1828,11 +1844,7 @@ void control_engine_resource_creation() {
                   read_u32(cube_rgba_texture, 0x24) == 0x1401u &&
                   read_u32(cube_rgba_texture, 0x30) == 11 &&
                   read_u32(cube_rgba_texture, 0x34) == 4 &&
-                  read_u32(cube_rgba_texture, 0x40) == 1 &&
-                  !eu4_live_metal_texture_is_projected(adapter,
-                                                       cube_rgba_texture) &&
-                  eu4_live_metal_lookup_sampleable_texture(
-                      adapter, cube_rgba_texture) == cube_rgba_index,
+                  read_u32(cube_rgba_texture, 0x40) == 1,
               c, "single-level BGRA cube texture mapping mismatch");
 
         check(create_depth != nullptr && destroy_depth != nullptr,
@@ -2418,12 +2430,9 @@ void control_shader_registry_and_projection() {
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
-                                         &texture_index, reason, sizeof reason) == EU4_OK &&
-              !eu4_live_metal_texture_is_projected(adapter, texture_header),
-          c, "a single-level texture must not be reported as projected");
-    check(!eu4_live_metal_texture_is_projected(adapter, texture_header),
-          c, "an ordinary texture must remain sampleable storage");
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+                                         &texture_index, reason, sizeof reason) == EU4_OK,
+          c, "texture creation failed");
     eu4_live_metal_shutdown(&adapter);
     if (g_failures == base) pass(c);
 }
@@ -2667,7 +2676,7 @@ void control_first_engine_clear_checkpoint() {
         uint32_t r32f_tex = EU4_NO_TEXTURE_INDEX;
         uint32_t r32f_target = EU4_NO_TARGET;
         check(eu4_live_metal_create_texture(
-                  adapter, plain_header, &plain_tex, false, &plain_tex_idx,
+                  adapter, plain_header, &plain_tex, &plain_tex_idx,
                   reason, sizeof reason) == EU4_OK &&
                   eu4_live_metal_create_render_target_texture(
                       adapter, r32f_header, 4, 2, 0x822Eu, 0, &r32f_tex,
@@ -4273,7 +4282,7 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
         big_tex.level_count = 1;
         uint8_t big_tex_header[0x44] = {};
         uint32_t big_tex_index = EU4_NO_TEXTURE_INDEX;
-        if (eu4_live_metal_create_texture(adapter, big_tex_header, &big_tex, false,
+        if (eu4_live_metal_create_texture(adapter, big_tex_header, &big_tex,
                                           &big_tex_index, reason, sizeof reason) != EU4_OK)
             return fail(6);
     }
@@ -4400,8 +4409,7 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
             status = eu4_live_metal_present(adapter, caller, reason, sizeof reason);
         } else if (op == 'R') {
             if (destination_index == EU4_NO_TEXTURE_INDEX &&
-                eu4_live_metal_create_texture(adapter, destination_header, &destination_texture,
-                    false, &destination_index, reason, sizeof reason) != EU4_OK)
+                eu4_live_metal_create_texture(adapter, destination_header, &destination_texture, &destination_index, reason, sizeof reason) != EU4_OK)
                 status = EU4_EXECUTION_ERROR;
             if (status == EU4_OK) {
                 bool observed = false;
@@ -4535,7 +4543,7 @@ static int run_simple_resolve_fixture(const char *out_dir) {
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
-    if (eu4_live_metal_create_texture(adapter, destination_header, &texture, false,
+    if (eu4_live_metal_create_texture(adapter, destination_header, &texture,
                                       &destination_index, reason, sizeof reason) != EU4_OK) {
         eu4_live_metal_shutdown(&adapter);
         return 1;

@@ -120,13 +120,6 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
                                    char *reason, size_t reason_size);
 uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr);
-/* A texture whose mip chain was projected to its base level for the bounded
- * clear-only experiment. Any later sampling path must refuse this resource. */
-/* Ordinary sampleable lookup; projected textures are refused. */
-uint32_t eu4_live_metal_lookup_sampleable_texture(
-    const Eu4LiveMetalAdapter *adapter, const void *engine_ptr);
-bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
-                                         const void *engine_ptr);
 /* Whether a canonical texture index is backed by a live render target. */
 bool eu4_live_metal_texture_is_target_backed(const Eu4LiveMetalAdapter *adapter,
                                              uint32_t texture_index);
@@ -170,7 +163,7 @@ uint32_t eu4_live_metal_bound_index_buffer(const Eu4LiveMetalAdapter *adapter);
 Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const void *engine_ptr,
                                         const Eu4Texture *texture,
-                                        bool projected, uint32_t *out_index,
+                                        uint32_t *out_index,
                                         char *reason, size_t reason_size);
 Eu4Status eu4_live_metal_destroy_texture(Eu4LiveMetalAdapter *adapter,
                                          const void *engine_ptr, char *reason,

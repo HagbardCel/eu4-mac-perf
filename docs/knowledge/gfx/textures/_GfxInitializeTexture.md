@@ -123,6 +123,11 @@ or implement the full chain before accepting that scope.
 
 ### Format-family and cube completion (2026-12-20)
 
+Superseded 2027-01-02: Metal now uploads every 2-D and cube mip level. The
+base-level projection described below, its flag and the
+`texture_mips_projected` event are gone, and texture admission requires one
+halving chain from level zero.
+
 - **Admitted format table and GL/Metal mappings:** Incremental G/M texture
   initialization now covers formats 1..6 (BC1/DXT1 linear/sRGB, BC2/DXT3
   linear/sRGB, BC3/DXT5 linear/sRGB) using the verified original internal
