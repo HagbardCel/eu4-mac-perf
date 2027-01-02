@@ -31,4 +31,5 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 
 - `static-verified`: 55 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `/usr/lib/libc++.1.dylib::operator.new[]` at instruction `0x00000000015ed2af`. Non-logging calls, in first-seen order: `/usr/lib/libc++.1.dylib::operator.new[]`, `_glBindTexture`, `_glGetTexImage`, `GfxWriteBufferAsTGA`, `/usr/lib/libc++.1.dylib::operator.delete[]`.
 - `inferred`: Allocates a CPU buffer, binds the texture, glGetTexImage into it, and writes a file. Returns 1 on the path that completes and 0 when the object is missing. The TGA header layout is not fully recovered.
+- `runtime-observed`: Called from `0xef61ba` during startup when the user directory has no `gfx/flags` cache (`dsh-gl-iedldn53`, call 7,498). With the cache it was not reached (`dsh-gl-wny5v050`).
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
