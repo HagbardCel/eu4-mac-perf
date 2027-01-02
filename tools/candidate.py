@@ -153,6 +153,7 @@ def gl_live_registration_inventory() -> dict[str, dict]:
             "entry": int(fields[2], 16), "hook": int(fields[3], 16),
             "symbol": _gl_quoted(fields[4]), "live_wrapper": fields[8],
             "shadow_wrapper": fields[9], "arguments": _gl_argument_types(fields[10]),
+            "declaration": " ".join(f"{fields[7]} {fields[8]}{fields[10]}".split()),
         }
     boundaries = {}
     for macro, columns, kind in (("EU4_GL_OPTIONAL_SITES", 12, "missing"),
@@ -167,12 +168,19 @@ def gl_live_registration_inventory() -> dict[str, dict]:
                    "symbol": _gl_quoted(fields[4]), "kind": kind}
             if kind == "missing":
                 row.update(body=fields[7], wrapper=fields[8],
+                           declaration=" ".join(f"void {fields[7]}{fields[9]}".split()),
                            arguments=_gl_argument_types(fields[9]),
                            spans=_gl_boundary_spans(fields[11]))
             else:
                 row.update(wrapper=fields[6], arguments=["none"] * 6, spans=[])
             boundaries[selector] = row
     return {"live": live, "boundaries": boundaries}
+
+
+def gl_live_selectors() -> list[str]:
+    """Selector names in the order a scenario numbers its sites."""
+    inventory = gl_live_registration_inventory()
+    return [*inventory["live"], *inventory["boundaries"]]
 
 
 @cache

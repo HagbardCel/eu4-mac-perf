@@ -361,6 +361,8 @@ def _search_text(connection: sqlite3.Connection, document: dict, query: str,
         "ON f.entry_rva = pseudocode_fts.entry_rva "
         "WHERE pseudocode_fts MATCH ? "
         "ORDER BY bm25(pseudocode_fts), f.entry_rva_int LIMIT ? OFFSET ?")
+    if "::" in query and '"' not in query:
+        query = f'"{query}"'  # a qualified name, not a column filter
     params = (MAX_EXCERPT_CHARS, query, limit + 1, offset)
     try:
         rows = list(connection.execute(statement, params))

@@ -37,7 +37,9 @@ and [evidence rules](evidence.md); the plan is
   end to end on a recorded control fixture. In the
   [live exercise](plans/live-shadow-replay-loop.md) the coding assistant that
   developed the harness answered the assignments by hand. The inner loop's own
-  agent has not yet corrected an authentic discrepancy.
+  agent has since corrected the recorded discrepancies of that exercise
+  [offline](plans/autonomous-inner-loop.md#runs-with-the-real-agent), on sample
+  branches that are not part of any candidate.
 - Clean live coverage on 2027-01-02 with that branch, in one loop run: the
   Venice save running at speed 3 (`dsh-gl-ptogidzz`, 218,405 calls), Lübeck
   paused (`dsh-gl-88cm_awa`) and Venice paused (`dsh-gl-npp9xmjj`). The running

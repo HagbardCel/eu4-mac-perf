@@ -166,6 +166,10 @@ exec "{self.dsh}" "$@"
         checks = [json.loads((path.parent / f"checks/{n}.json").read_text()) for n in (1, 2)]
 
         self.assertEqual({tool["function"]["name"] for tool in requests[0]["tools"]}, TOOLS)
+        task = json.dumps(requests[0]["messages"])
+        for stated in ("void eu4_gl_live_draw_2d_lines(void **handle",
+                       "docs/knowledge/gfx/draw/_GfxDraw2dLines.md", "missing_implementation"):
+            self.assertIn(stated, task)
         results = {message["tool_call_id"]: message["content"]
                    for message in requests[-1]["messages"] if message["role"] == "tool"}
         self.assertIn("inside the assignment view", results["call-2"])

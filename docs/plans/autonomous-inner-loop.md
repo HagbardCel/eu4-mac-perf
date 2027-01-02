@@ -181,3 +181,40 @@ Choices that differ from the text above:
 - No live tools are mounted. The plan permits them; the outer loop performs
   every live run, and no assignment has yet needed another observation.
 - Only G assignments exist.
+
+### Runs with the real agent
+
+On 2027-01-02 `opencode-go/deepseek-v4.1-flash` worked on four recordings: the
+two authentic discrepancies of Phase 3 and two seeded defects whose effect
+surfaces far from its cause. All 20 runs passed, 19 on their first check and one
+on its second after a failed build. Time includes replay, build and check. The samples are
+small and vary a lot between runs.
+
+| Recording | First version | Final version |
+| --- | --- | --- |
+| Seeded: vertex colors not normalized, seen at a presentation | 313 s, 4.1 M tokens | 58 and 60 s, 0.5 and 0.7 M |
+| Seeded: wrong filter for textures with mips, seen at a resolve | 121 s, 1.3 M | 92 and 96 s, 0.3 and 0.1 M |
+| Authentic: `_GfxSetScissorRectangle` missing | 81 s, 0.3 M | 90 s, 0.3 M |
+| Authentic: `_GfxDraw2dLines` missing | 238 s, 1.9 M | 125 s, 0.6 M |
+
+The first version of the two seeded runs also had a hint: the candidate's path
+named the seed. Versions in between took up to 438 s on the second row.
+
+What made the difference, and what did not:
+
+- The dedicated home's key was never read, because the shipped headless template
+  disables the credentials plugin. The overlay enables it.
+- Naming the differing pixels, their first drawing call or the candidate's GL
+  state at that call did not help reliably: the agent compared each value with
+  memory that looked right (a `min_filter` that equals the sampler's other
+  filter word) and re-derived state that the recording had already confirmed.
+  These views were removed again.
+- Comparing with the original's own functions did: the agent starts from
+  `min_filter: candidate 0x2601, original 0x2701` and needs to find one body.
+- The issue, the exported declaration and the function's dossier are part of the
+  first message, and recorded memory reads as 32-bit words. Both save steps.
+
+A third seed, a body that ignores the separate alpha blend factors, ran clean
+live. That was correct: in the recordings of that situation no drawing call uses
+such factors (0 of 9,232, in the original's run as well). Clean coverage says
+nothing about paths that a situation does not take.

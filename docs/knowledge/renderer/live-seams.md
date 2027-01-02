@@ -114,6 +114,18 @@ when it ends in an issue. The record format is declared in
   tried again in up to eight new processes under one deadline and then reported
   `incomplete`. Every other exit, including the library's own exit 3 after an
   isolation or restoration failure, ends the replay.
+- **The original as reference.** A wrong GL call has no recorded effect until a
+  resolve or presentation. After a `frame_divergence` or `resource_divergence`
+  the checker therefore replays the recording once more with the host's
+  `original` argument. The host then maps the executable's data and code as
+  well, binds its imports and GLEW's function pointers, and redirects 14 bodies
+  (state setters, shader, texture, buffer, viewport and scissor binding, clear
+  and draws) to the original functions, which run on the candidate's objects in
+  its context. Both runs note the GL state after every drawing call, and in the
+  last frame a digest of the changed pixels; the first difference and a count
+  per value become `draws`. The second run serves as reference only if it
+  reproduces the whole recording, otherwise `draws` says why not. It is a
+  diagnosis and never part of a result. Both runs are confined like any other.
 - **Results.** `reproduced` (same kind, selector, invocation and detail after
   the same matched presentations), `passed` (every recorded call is clean and
   every recorded presentation matches), `different` or `incomplete`. The first

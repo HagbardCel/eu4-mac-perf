@@ -17,7 +17,7 @@ import shutil
 import sys
 import time
 
-from tools import assignment as assignments, evidence, process
+from tools import assignment as assignments, evidence, process, scenario_check
 
 ROOT = Path(__file__).resolve().parent.parent
 DSH, PROFILE, PLUGIN = "0.2.2-rc.5", "eu4-inner", ROOT / "dsh/plugin"
@@ -121,9 +121,7 @@ def run(path: Path, *, invocations: int = INVOCATIONS, dsh: str | None = None,
     compose(home, dsh, environment)
     task = (BRIEF.read_text(encoding="utf-8")
             + f"\nEditable: {', '.join(document['editable'])}\n"
-            + f"The recorded first issue: {json.dumps(document['active']['issue'])[:2000]}\n"
-            + f"Check budget: {document['checks']}. "
-            + f"Time limit: {max(0, int(document['deadline'] - time.time()) // 60)} minutes.\n")
+            + f"The issue: {json.dumps(scenario_check.inspect(path, {}))}\n")
     session, stopped = None, finished(document)
     for number in range(1, invocations + 1):
         if stopped is not None:

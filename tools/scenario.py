@@ -18,7 +18,7 @@ _RECORDS = {_CALL: (10, False), _END: (1, False), _VALUE: (1, True),
 # Eu4ScenarioValue kinds (renderer/live/shadow_contract.h).
 _VALUES = {1: "drawable", 2: "srgb", 3: "engine_state", 4: "buffer", 5: "texture",
            6: "scissor", 7: "target", 8: "present"}
-_PAGE, _PREVIEW, _MAX_PREVIEW = 50, 64, 16_384
+_PAGE, _PREVIEW, _MAX_PREVIEW = 50, 512, 16_384
 
 
 class Call(NamedTuple):
@@ -109,7 +109,8 @@ def problem(calls: list[Call], shadow: dict) -> str | None:
 
 
 def _payload(chunks: tuple, limit: int) -> dict:
-    """Digest, size and the first bytes: as text when they are text, else as hex."""
+    """Digest, size and the first bytes: as text when they are text, else as
+    little-endian 32-bit words, four to a row that names its offset."""
     digest, size, head = hashlib.sha256(), 0, b""
     for chunk in chunks:
         digest.update(chunk)
@@ -120,7 +121,9 @@ def _payload(chunks: tuple, limit: int) -> dict:
     text = head.split(b"\0", 1)[0]
     if len(text) >= 8 and all(32 <= byte < 127 or byte in (9, 10, 13) for byte in text):
         return {**record, "text": text.decode("ascii")}
-    return {**record, "hex": head.hex()}
+    words = [f"{word:x}" for word, in struct.iter_unpack("<I", head + bytes(-len(head) % 4))]
+    return {**record, "words": {f"{row * 4:#x}": " ".join(words[row:row + 4])
+                                for row in range(0, len(words), 4)}}
 
 
 def _summary(index: int, call: Call, sites: list[str]) -> dict:

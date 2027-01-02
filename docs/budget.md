@@ -204,6 +204,25 @@ Nothing is retired. The change itself is six lines; the rest is the
 [native control](../validation/shadow_controls.mm), which keeps the refusal of an
 instanced draw outside every hooked call.
 
+### Inner loop tuning (2027-01-02)
+
+Census: **96,761**, +392 against 96,369 and **739 below** the unchanged ceiling.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (comparison of drawing calls, prompt, views) | 14,653 | 14,732 | +79 |
+| Live runtime (read a draw's target during replay) | 13,865 | 13,888 | +23 |
+| Qualification (replay host: state per draw, original functions) | 14,933 | 15,182 | +249 |
+| Agent, build, research | 5,183 | 5,187 | +4 |
+| Tests | 24,933 | 24,970 | +37 |
+
+The growth pays for one thing: an assignment names the first drawing call whose
+GL state or pixels left the original, with both values. Without it the agent
+inferred the cause of a wrong frame from recorded memory
+([measurements](plans/autonomous-inner-loop.md#runs-with-the-real-agent)). The
+recording alone cannot supply it, because it holds no GL state, and the original
+functions are the only reference that needs no expectation of our own.
+
 ### Reproducing the census
 
 The census script below is the working-tree census: it enumerates tracked paths

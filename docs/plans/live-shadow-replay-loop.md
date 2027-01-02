@@ -194,8 +194,8 @@ situations, fail-closed evidence controls and bounded operational recovery.
 
 **Delivered.** Live runs on 2027-01-02 drove the changes. In them the coding
 assistant that developed the harness took the agent's place at each assignment,
-through the same view, check and receipt. The inner loop's own agent has not run
-on authentic work yet.
+through the same view, check and receipt. The inner loop's own agent ran
+[afterwards](autonomous-inner-loop.md#runs-with-the-real-agent).
 
 | Observed | Change |
 | --- | --- |

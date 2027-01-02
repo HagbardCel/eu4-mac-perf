@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import process, replay, scenario, scenario_check, shadow_evidence
+from tools import candidate, process, replay, scenario, shadow_evidence
 from tools.evidence import EvidenceError
 
 
@@ -165,14 +165,14 @@ class ScenarioReplayTests(unittest.TestCase):
                          ("incomplete", "a recorded draw target is malformed"))
 
     def test_recorded_calls_are_inspected_in_bounded_views(self):
-        sites = scenario_check.sites()
+        sites = candidate.gl_live_selectors()
         calls = scenario.view(self.calls, sites, {"view": "calls", "limit": 2})
         self.assertEqual((calls["total"], len(calls["calls"])), (len(self.calls), 2))
         issue = scenario.view(self.calls, sites, {
             "view": "call", "invocation": self.issue["invocation"], "bytes": 4})["call"]
         self.assertEqual(issue["selector"], self.issue["selector"])
         self.assertTrue(issue["pre"])
-        self.assertTrue(all(len(item["hex"]) <= 8 for item in issue["pre"] if "hex" in item))
+        self.assertTrue(all(len(item["words"]) <= 1 for item in issue["pre"] if "words" in item))
         handle = issue["args"][0]
         users = scenario.view(self.calls, sites, {"view": "object", "address": handle})["calls"]
         self.assertIn(issue["invocation"], [call["invocation"] for call in users])
@@ -180,6 +180,38 @@ class ScenarioReplayTests(unittest.TestCase):
                         {"view": "object", "address": "handle"}, {"view": "memory"}):
             with self.subTest(request), self.assertRaises(ValueError):
                 scenario.view(self.calls, sites, request)
+
+    def test_a_divergence_names_the_first_draw_that_left_the_original(self):
+        # The host runs the candidate, then the original's own drawing functions.
+        source, host = self.acquired("drawn"), self.scratch / "drawing-host"
+        verdict = {"status": "issue", "replayed": len(self.calls), "matched_presents": 0,
+                   "issue": {**self.issue, "kind": "frame_divergence"}}
+        first, second = (call.invocation for call in self.calls[:2])
+        drawn = {str(first): {"gl": {"viewport": [0, 0, 4, 4]}, "changed": 3, "digest": "a"},
+                 str(second): {"gl": {"viewport": [0, 0, 4, 4]}, "changed": 3, "digest": "b"}}
+        wrong = json.loads(json.dumps(drawn))
+        wrong[str(second)] = {"gl": {"viewport": [0, 0, 4, 2]}, "changed": 2, "digest": "c"}
+        for name, reference, expected in (
+                ("clean", "clean", {"viewport": 1, "pixels_changed": 1}),
+                ("unusable", "incomplete", None)):
+            with self.subTest(name):
+                host.write_text(f"""#!/bin/sh
+if [ "$5" = original ]; then
+  echo '{json.dumps(drawn)}' > "$4"; echo '{{"status": "{reference}", "reason": ""}}'
+else
+  echo '{json.dumps(wrong)}' > "$4"; echo '{json.dumps(verdict)}'
+fi
+""")
+                host.chmod(0o755)
+                scratch = self.scratch / f"{name}-scratch"
+                scratch.mkdir()
+                report = self.run_replay(name + "-drawn", source, self.library, binary=host,
+                                         scratch=scratch)
+                if expected is None:
+                    self.assertEqual(report["draws"]["unavailable"]["status"], reference)
+                    continue
+                self.assertEqual(report["draws"]["first"]["invocation"], second)
+                self.assertEqual(report["draws"]["differing"], expected)
 
     def test_damaged_or_unplaceable_input_is_not_a_result(self):
         self.assertEqual(self.calls[-1].invocation, self.issue["invocation"])
