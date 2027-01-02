@@ -13,27 +13,44 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from typing import NamedTuple
 import uuid
 
 from tools import evidence
 
-# Reconstructed G bodies and the recovered engine rules they share. The same
-# files are the only candidate content the checker builds.
-EDITABLE = ("renderer/live/eu4_gl_live.cpp", "renderer/engine/gfx_*.cpp",
-            "renderer/engine/gfx_*.hpp")
-# The ABI and backend declarations those bodies compile against, and what is
-# already known about the original functions.
-READABLE = ("renderer/engine/gfx_state_contract.h", "renderer/live/gl_live_sites.h",
-            "renderer/live/gl_live_runtime.h", "renderer/live/gl_shadow_sites.h",
-            "renderer/live/readable_range.h", "renderer/live/shadow_contract.h",
-            "renderer/gl/*.h", "docs/knowledge/gfx/*/*.md", "docs/knowledge/gfx/types.md",
-            "docs/knowledge/gfx/e0a-draw-abi.md", "docs/knowledge/functions/*/contract.md",
-            "docs/knowledge/renderer/e0b-shader-discovery.md",
-            "docs/knowledge/renderer/compressed_textures.md",
-            "docs/knowledge/renderer/live-seams.md")
-# Metal sources are hidden from a G assignment.
-HIDDEN = ("renderer/engine/gfx_init_metal.*",)
-MODE = "g"  # M assignments open only after the G completion review.
+# What both modes may read: the ABI and contracts the bodies compile against, and
+# what is already known about the original functions.
+_READABLE = ("renderer/engine/gfx_state_contract.h", "renderer/live/gl_live_sites.h",
+             "renderer/live/gl_live_runtime.h", "renderer/live/gl_shadow_sites.h",
+             "renderer/live/readable_range.h", "renderer/live/shadow_contract.h",
+             "renderer/gl/*.h", "docs/knowledge/gfx/*/*.md", "docs/knowledge/gfx/types.md",
+             "docs/knowledge/gfx/e0a-draw-abi.md", "docs/knowledge/functions/*/contract.md",
+             "docs/knowledge/renderer/e0b-shader-discovery.md",
+             "docs/knowledge/renderer/compressed_textures.md",
+             "docs/knowledge/renderer/live-seams.md")
+_G_BODIES = ("renderer/live/eu4_gl_live.cpp", "renderer/engine/gfx_*.cpp",
+             "renderer/engine/gfx_*.hpp")
+
+
+class Mode(NamedTuple):
+    """What belongs to the candidate. The checker builds its `editable` files only."""
+    editable: tuple[str, ...]
+    readable: tuple[str, ...]
+    hidden: tuple[str, ...] = ()
+
+
+MODES = {
+    # Reconstructed G bodies and the recovered engine rules they share. Metal is hidden.
+    "g": Mode(_G_BODIES, _READABLE, ("renderer/engine/gfx_init_metal.*",)),
+    # Metal bodies, adapter, backend and translation. G and every file it compiles are
+    # the reference and stay read-only.
+    "m": Mode(("renderer/live/eu4_metal_live.mm", "renderer/live/metal_live_adapter.*",
+               "renderer/metal/*", "renderer/adapter_metal_common.*", "renderer/workload.mm",
+               "renderer/engine/gfx_init_metal.*", "renderer/engine/gfx_clear.*",
+               "renderer/engine/gfx_draw.cpp", "renderer/engine/gfx_set_constant_buffer.*"),
+              (*_READABLE, *_G_BODIES, "renderer/*.h", "renderer/live/eu4_metal_live.h",
+               "renderer/live/live_patch.h")),
+}
 
 
 class AssignmentError(RuntimeError):
@@ -45,16 +62,16 @@ def _matching(workspace: Path, patterns: tuple[str, ...]) -> set[str]:
             for path in workspace.glob(pattern) if path.is_file() and not path.is_symlink()}
 
 
-def access(workspace: Path) -> dict[str, list[str]]:
-    """The workspace-relative files one G assignment may edit and only read."""
-    hidden = _matching(workspace, HIDDEN)
-    editable = _matching(workspace, EDITABLE) - hidden
+def access(workspace: Path, mode: str) -> dict[str, list[str]]:
+    """The workspace-relative files one assignment may edit and only read."""
+    hidden = _matching(workspace, MODES[mode].hidden)
+    editable = _matching(workspace, MODES[mode].editable) - hidden
     return {"editable": sorted(editable),
-            "readable": sorted(_matching(workspace, READABLE) - editable - hidden)}
+            "readable": sorted(_matching(workspace, MODES[mode].readable) - editable - hidden)}
 
 
-def loop_root() -> Path:
-    return evidence.root() / "loop" / MODE
+def loop_root(mode: str) -> Path:
+    return evidence.root() / "loop" / mode
 
 
 def scenario_identity(acquisition: Path) -> dict:
@@ -70,35 +87,41 @@ def scenario_identity(acquisition: Path) -> dict:
             f"the acquisition holds no replay scenario: {acquisition}: {error}") from None
 
 
-def passed(excluding: str | None = None) -> list[dict]:
-    """Every scenario a trusted check has passed before, once per recording."""
+def passed(mode: str, excluding: str | None = None) -> list[dict]:
+    """Every scenario a trusted check has passed before, once per recording.
+
+    The newest receipt of a recording reaches furthest.
+    """
     found: dict[str, dict] = {}
-    for path in sorted(loop_root().glob("*/receipt.json")):
+    for path in sorted(loop_root(mode).glob("*/receipt.json")):
         try:
-            receipt = json.loads(path.read_text())
-            active = receipt["active"]
-            digest = active["scenario_sha256"]
+            active = json.loads(path.read_text())["active"]
+            scenario = {key: active[key] for key in ("acquisition", "scenario_sha256", "issue")}
         except (OSError, KeyError, TypeError, ValueError) as error:
             raise AssignmentError(f"unreadable trusted receipt: {path}: {error}") from None
-        if digest != excluding:
-            found[digest] = {"acquisition": active["acquisition"], "scenario_sha256": digest,
-                             "issue": active["issue"], "receipt": str(path)}
+        if scenario["scenario_sha256"] != excluding:
+            found[scenario["scenario_sha256"]] = {
+                **scenario, "until": active.get("until"), "receipt": str(path)}
     return list(found.values())
 
 
-def create(workspace: Path, acquisition: Path, *, deadline: float, checks: int,
-           trusted: Path, draws: dict | None = None) -> Path:
+def create(workspace: Path, acquisition: Path, *, mode: str, deadline: float, checks: int,
+           trusted: Path, draws: dict | None = None, issue: dict | None = None,
+           until: int | None = None) -> Path:
     """Bind one failing scenario, its view and the fixed regression set.
 
-    `draws` is how its replay drew differently from the original's own functions.
+    `draws` is how its replay drew differently from the reference. An `issue` found
+    only offline replaces the recorded one, and the recording counts `until` that call.
     """
-    active = {**scenario_identity(acquisition.resolve()), "draws": draws}
+    active = {**scenario_identity(acquisition.resolve()), "until": until, "draws": draws}
+    active["issue"] = issue or active["issue"]
     name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:8]}"
-    directory = loop_root() / name
+    directory = loop_root(mode) / name
     directory.mkdir(parents=True)
     workspace = workspace.resolve()
     view = workspace / ".build/inner" / name
-    files = {"editable": access(workspace)["editable"], "readable": access(trusted)["readable"]}
+    files = {"editable": access(workspace, mode)["editable"],
+             "readable": access(trusted, mode)["readable"]}
     for kind, root in (("editable", workspace), ("readable", trusted)):
         for relative in files[kind]:
             target = view / relative
@@ -107,17 +130,17 @@ def create(workspace: Path, acquisition: Path, *, deadline: float, checks: int,
             if kind == "readable":
                 target.chmod(0o444)
     write(directory / "assignment.json", {
-        "format": 1, "mode": MODE, "candidate": str(workspace), "view": str(view),
+        "format": 1, "mode": mode, "candidate": str(workspace), "view": str(view),
         "head": git(workspace, "rev-parse", "HEAD").strip(),
         "deadline": deadline, "checks": checks, "active": active,
-        "regressions": passed(excluding=active["scenario_sha256"]), **files})
+        "regressions": passed(mode, excluding=active["scenario_sha256"]), **files})
     return directory / "assignment.json"
 
 
 def load(path: Path) -> dict:
     try:
         document = json.loads(path.read_text())
-        if document["format"] != 1 or document["mode"] != MODE:
+        if document["format"] != 1 or document["mode"] not in MODES:
             raise AssignmentError(f"unsupported assignment: {path}")
         document["directory"] = str(path.parent)
         return document

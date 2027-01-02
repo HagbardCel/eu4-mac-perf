@@ -223,6 +223,25 @@ inferred the cause of a wrong frame from recorded memory
 recording alone cannot supply it, because it holds no GL state, and the original
 functions are the only reference that needs no expectation of our own.
 
+### Metal mode of the shadow loop (2027-01-02)
+
+Census: **98,283**, +630 over the inner loop tuning, within the approved
+103,450. The ceiling can then fall to **98,600** instead of 98,000.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (mode in assignment, check and loop; replay up to a call; image comparison; live evidence) | 14,721 | 14,876 | +155 |
+| Live runtime (Metal candidate of the shadow, sample count of the window) | 13,888 | 14,203 | +315 |
+| Metal and engine (resolve like GL, buffer access) | 10,194 | 10,222 | +28 |
+| Qualification (replay host: last call, image output) | 15,133 | 15,144 | +11 |
+| Agent, build | 669 | 683 | +14 |
+| Tests | 25,423 | 25,530 | +107 |
+
+Installer, adapters, comparison, recording, replay, assignment, checker, agent
+session and outer loop are shared with G. The largest item is the Metal side of
+the candidate interface, which replaces nothing because exclusive Metal never ran
+beside the original before.
+
 ### Reproducing the census
 
 The census script below is the working-tree census: it enumerates tracked paths

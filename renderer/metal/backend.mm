@@ -183,6 +183,7 @@ struct Eu4MetalClearPipelineEntry {
 
 struct Eu4MetalCopyPipelineEntry {
     MTLPixelFormat format = MTLPixelFormatInvalid;
+    bool resolve = false;
     __strong id<MTLRenderPipelineState> state = nil;
 };
 
@@ -1591,7 +1592,7 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
     if (multisample) {
         descriptor.textureType = MTLTextureType2DMultisample;
         descriptor.sampleCount = (NSUInteger)definition->samples;
-        descriptor.usage = MTLTextureUsageRenderTarget;
+        descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         descriptor.storageMode = MTLStorageModePrivate;
     } else {
         descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -2340,10 +2341,11 @@ static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
 }
 
 static Eu4Status ensure_copy_pipeline(Eu4MetalResources *resources,
-                                      MTLPixelFormat format, uint32_t *out,
+                                      MTLPixelFormat format, bool resolve, uint32_t *out,
                                       char *reason, size_t reason_size) {
     for (size_t i = 0; i < resources->copy_pipelines.size(); i++) {
-        if (resources->copy_pipelines[i].format == format) {
+        if (resources->copy_pipelines[i].format == format &&
+            resources->copy_pipelines[i].resolve == resolve) {
             *out = (uint32_t)i;
             return EU4_OK;
         }
@@ -2359,7 +2361,8 @@ static Eu4Status ensure_copy_pipeline(Eu4MetalResources *resources,
     status = library_function(library, "eu4_copy_vertex", "copy", &vertex,
                               reason, reason_size);
     if (status != EU4_OK) return status;
-    status = library_function(library, "eu4_copy_fragment", "copy", &fragment,
+    status = library_function(library, resolve ? "eu4_resolve_fragment" : "eu4_copy_fragment",
+                              "copy", &fragment,
                               reason, reason_size);
     if (status != EU4_OK) return status;
     MTLRenderPipelineDescriptor *descriptor =
@@ -2381,6 +2384,7 @@ static Eu4Status ensure_copy_pipeline(Eu4MetalResources *resources,
     }
     Eu4MetalCopyPipelineEntry entry;
     entry.format = format;
+    entry.resolve = resolve;
     entry.state = prepared;
     resources->copy_pipelines.push_back(entry);
     *out = (uint32_t)(resources->copy_pipelines.size() - 1);
@@ -3148,9 +3152,7 @@ static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-/* Resolve one MSAA colour attachment into its single-sample cache. A resolve
- * pass loads the multisample tile and stores both the multisample contents
- * (for later rendering) and the resolved single-sample texture. */
+/* Resolve one MSAA colour attachment into its single-sample cache, as GL does. */
 static Eu4Status resolve_multisample_target(Eu4MetalResources *resources,
                                             uint32_t target_index,
                                             id<MTLCommandBuffer> command,
@@ -3173,21 +3175,24 @@ static Eu4Status resolve_multisample_target(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "multisample resolve requires defined colour contents");
     }
+    uint32_t pipeline = 0;
+    status = ensure_copy_pipeline(resources, entry.color_format, true, &pipeline, reason,
+                                  reason_size);
+    if (status != EU4_OK) return status;
     MTLRenderPassDescriptor *pass =
         [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = entry.color;
-    pass.colorAttachments[0].resolveTexture = entry.resolve;
-    pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-    pass.colorAttachments[0].storeAction =
-        MTLStoreActionStoreAndMultisampleResolve;
-    pass.colorAttachments[0].resolveLevel = 0;
-    pass.colorAttachments[0].resolveSlice = 0;
+    pass.colorAttachments[0].texture = entry.resolve;
+    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder =
         [command renderCommandEncoderWithDescriptor:pass];
     if (encoder == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the multisample resolve encoder could not be created");
     }
+    [encoder setRenderPipelineState:resources->copy_pipelines[pipeline].state];
+    [encoder setFragmentTexture:entry.color atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding];
     return EU4_OK;
 }
@@ -3791,7 +3796,7 @@ static Eu4Status encode_target_to_standalone(
                           "the standalone transfer destination is unavailable");
     }
     uint32_t copy_pipeline = 0;
-    status = ensure_copy_pipeline(resources, destination.pixelFormat,
+    status = ensure_copy_pipeline(resources, destination.pixelFormat, false,
                                   &copy_pipeline, reason, reason_size);
     if (status != EU4_OK) return status;
     status = ensure_copy_sampler(resources, reason, reason_size);
@@ -4870,6 +4875,11 @@ bool metal_target_drawable(Eu4MetalResources *resources, uint32_t target_index) 
         target_index >= resources->target_descriptors.size())
         return false;
     return resources->target_descriptors[target_index].drawable;
+}
+
+id<MTLBuffer> metal_buffer(const Eu4MetalResources *resources, uint32_t index) {
+    return resources != nullptr && index < resources->buffers.size() ? resources->buffers[index]
+                                                                     : nil;
 }
 
 int metal_buffer_liveness(const Eu4MetalResources *resources, uint32_t index) {

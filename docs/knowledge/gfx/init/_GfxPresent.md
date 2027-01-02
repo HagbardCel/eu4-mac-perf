@@ -976,7 +976,8 @@ root cause of the map residual.
 reachable and development-visible, but exactness is blocked by single-sample
 legacy-GL vs Metal rasterization/vertex-interpolation and sampler tie/filter
 precision, accumulated over 503 overlapping draws; matching it would require a
-general shared compatibility emulation, not a digest-specific shader path. The
+general shared compatibility emulation, not a digest-specific shader path
+(superseded: [row order and resolve](#row-order-and-resolve-rounding-explain-the-residual-2027-01-02)). The
 new question `e0235c0c` is deferred with this dossier at the deadline; next
 comparison should feed a synthetic UV/single-triangle tie fixture through both
 backends to separate vertex interpolation from sampler rounding and assess
@@ -1082,6 +1083,40 @@ Generalized OpenGL rasterizer emulation is **not recommended at this stage**:
 keep these precision diagnostics available when investigating concrete
 discrepancies rather than introducing complex, performance-costly GL rasterizer
 emulation into the native Metal renderer.
+
+### Row order and resolve rounding explain the residual (2027-01-02)
+
+Two causes, both measured on an Apple M5 Max with macOS 27, replace the
+explanation above by interpolation precision that only an emulated rasterizer
+could match:
+
+- **Row order.** Apple's GL renders a framebuffer object bottom-up. Metal
+  interpolates and covers pixels identically only if it renders in the same
+  order. One 1728x1117 triangle with a varying written as `fract(uv)`, GL
+  framebuffer object against Metal:
+
+  | Triangle | Samples | Metal top-down | Metal bottom-up |
+  | --- | ---: | ---: | ---: |
+  | Full screen | 1 | 11,712 differing | 0 |
+  | Skewed | 1 | 3,166 | 0 |
+  | Skewed | 4 | 4,162 | 144, by one level |
+
+  The backend renders every target top-down. That is right for the window: in the
+  loading screens of `dsh-gl-ys1pruvt` top-down agrees with the original, and
+  bottom-up changes 239 pixels of the first frame.
+- **Resolve.** Those 144 pixels vanish if the resolve averages the samples in a
+  shader instead of using Metal's fixed-function resolve, which rounds ties
+  differently. With the shader, 70 of 70 presentations that Metal reaches in
+  `dsh-gl-ys1pruvt` equal the original. Before it, 68 of them differed in two
+  pixels by one level. The backend now resolves this way; the 4x control in
+  `tests/test_rendering.py` fails with the former resolve.
+
+**Open:** rendering framebuffer objects in GL's row order. It should remove the
+residual of the offscreen scene and, because their rows then lie as GL reads
+them, the mirroring of sampled targets in both translators. Not implemented and not
+verified on authentic work: in `dsh-gl-ys1pruvt` the first drawing call into a
+framebuffer object (call 12,957) differs in five pixels by one level, which fits
+but does not prove it.
 
 ### Retained replay after the wrapped-coordinate correction
 

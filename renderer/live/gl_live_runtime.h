@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-/* One shared failure transport for reconstructed G bodies. The replacement
+/* One shared failure transport for reconstructed bodies. The replacement
  * ABI wrappers convert a failure to their established process exit. The
  * in-process shadow catches it after restoring the original context. */
 struct Eu4GlLiveFailure final {
@@ -15,7 +15,7 @@ inline thread_local bool eu4_gl_live_shadow_trap = false;
 inline thread_local char eu4_gl_live_shadow_reason[192] = {};
 
 inline void eu4_gl_live_record_shadow_failure(const char *reason) {
-    if (reason == nullptr) reason = "reconstructed GL refusal";
+    if (reason == nullptr) reason = "candidate refusal";
     std::size_t used = 0;
     while (used + 1 < sizeof eu4_gl_live_shadow_reason && reason[used] != '\0') {
         eu4_gl_live_shadow_reason[used] = reason[used];

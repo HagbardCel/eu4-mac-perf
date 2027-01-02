@@ -628,6 +628,12 @@ the evidence and return to G in a separate session. Correct and revalidate
 G, review the affected completion evidence and refresh dependent comparisons
 before resuming. Each session has one fixed mode.
 
+[M mode](../dsh/README.md#metal-mode) starts from the recordings that G has
+passed, so most M work needs no launch. The comparison with O is the same code
+for both candidates; only the file that opens, initializes and reads the
+candidate differs (`renderer/live/gl_shadow_candidate.cpp`,
+`metal_shadow_candidate.mm`).
+
 #### Live discovery and offline correction
 
 The outer loop is a deterministic program in the trusted checkout. It owns

@@ -133,6 +133,17 @@ int gfx_apply_raster(void *master, const void *state, int force) noexcept {
     return 0;
 }
 
+bool gfx_init_capabilities(void *master, Eu4LiveMetalAdapter *ctx) noexcept {
+    const std::uint32_t max_texture = eu4_live_metal_max_texture(ctx);
+    if (max_texture == 0) return false;
+    store_u32(master, kGfxInitCapsOffset, max_texture);
+    auto *caps = static_cast<std::uint8_t *>(master) + kGfxInitCapsOffset;
+    caps[4] = 1;  // ARB_texture_non_power_of_two
+    caps[5] = 1;  // unconditional flag at 0x1015e9855
+    caps[6] = 1;  // ARB_shader_texture_lod (prevents NO_SHADER_TEXTURE_LOD)
+    return true;
+}
+
 int gfx_init_fill(const void *handle, GfxInitMetalState *state,
                   char *reason, std::size_t reason_size) noexcept {
     if (state == nullptr || state->master == nullptr || state->window == nullptr ||
@@ -196,20 +207,14 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
         return abort_fill(fb_reason[0] ? fb_reason : "fallback texture creation failed");
     }
     store_u32(fallback, 4, fb_index);
-    const std::uint32_t max_tex = eu4_live_metal_max_texture(state->ctx);
-    if (max_tex == 0) return abort_fill("max texture dimension unavailable");
-
     gfx_master_initialize(master, blend, depth, raster, fallback);
     // Documented engine init inputs and independently observed capabilities.
     store_u32(master, kGfxInitWindowSizeOffset, static_cast<std::uint32_t>(state->width));
     store_u32(master, kGfxInitWindowSizeOffset + 4, static_cast<std::uint32_t>(state->height));
     store_u32(master, kGfxInitSourceOffset, field != 0 ? field : 1);
     store_ptr(master, kGfxInitWindowOffset, state->window);
-    store_u32(master, kGfxInitCapsOffset, max_tex);
-    auto *caps = static_cast<std::uint8_t *>(master) + kGfxInitCapsOffset;
-    caps[4] = 1;  // ARB_texture_non_power_of_two
-    caps[5] = 1;  // unconditional flag at 0x1015e9855
-    caps[6] = 1;  // ARB_shader_texture_lod (prevents NO_SHADER_TEXTURE_LOD)
+    if (!gfx_init_capabilities(master, state->ctx))
+        return abort_fill("max texture dimension unavailable");
     store_ptr(master, kGfxInitBackendContextOffset, state->ctx);
     return 0;
 }

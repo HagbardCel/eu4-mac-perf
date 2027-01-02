@@ -1,8 +1,8 @@
 // In-process reconstructed-OpenGL shadow.
 //
-// O runs once through the relocated original body. G then executes the same
-// reconstructed entry against its own state, object allocations and CGL
-// context. A missing producer, CPU/state divergence or candidate refusal
+// O runs once through the relocated original body. The candidate then executes the
+// same reconstructed entry against its own state, object allocations and CGL context
+// or Metal device. A missing producer, CPU/state divergence or candidate refusal
 // records the earliest issue and stops further shadow work while O continues
 // to the observation boundary. The shadow never presents to the SDL window.
 
@@ -36,86 +36,11 @@ namespace eu4::gl_shadow {
 using namespace eu4::shadow;
 using namespace eu4::re::gfx;
 
-CGLContextObj g_shadow_context = nullptr;
-Eu4GlNativeDrawable *g_shadow_drawable = nullptr;
 Eu4GlDrawableSpec g_shadow_drawable_spec = {};
 CGLContextObj g_original_context = nullptr;
 uint32_t g_shadow_width = 0;
 uint32_t g_shadow_height = 0;
 int (*g_shadow_drawable_observer)(Eu4GlDrawableSpec *drawable) = nullptr;
-
-bool set_current_context(CGLContextObj target);
-bool ensure_shadow_drawable();
-
-bool enter_context(CGLContextObj target, int site, CGLContextObj *previous) {
-    if (previous == nullptr) return false;
-    *previous = CGLGetCurrentContext();
-    if (*previous == nullptr) {
-        stop_restoration_failure(site, "original context unavailable");
-        return false;
-    }
-    if (target == nullptr) {
-        stop_restoration_failure(site, "target context unavailable");
-        return false;
-    }
-    if (*previous != target && !set_current_context(target)) {
-        stop_restoration_failure(site, "context activation failed");
-        return false;
-    }
-    return true;
-}
-
-bool leave_context(CGLContextObj previous, int site) {
-    if (!set_current_context(previous)) {
-        stop_restoration_failure(site, "context restoration failed");
-        return false;
-    }
-    return true;
-}
-
-bool extension_listed(const char *extensions, const char *name) {
-    if (extensions == nullptr || name == nullptr) return false;
-    const std::size_t length = std::strlen(name);
-    const char *cursor = extensions;
-    while ((cursor = std::strstr(cursor, name)) != nullptr) {
-        if ((cursor == extensions || cursor[-1] == ' ') &&
-            (cursor[length] == '\0' || cursor[length] == ' '))
-            return true;
-        cursor += length;
-    }
-    return false;
-}
-
-bool query_shadow_capabilities(uint8_t *caps) {
-    GLint max_texture = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
-    if (max_texture <= 0) return false;
-    const char *extensions = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
-    const bool non_power_of_two = extension_listed(extensions, "GL_ARB_texture_non_power_of_two");
-    const bool shader_texture_lod = extension_listed(extensions, "GL_ARB_shader_texture_lod");
-    const bool draw_instanced = extension_listed(extensions, "GL_ARB_draw_instanced");
-    const bool base_vertex = extension_listed(extensions, "GL_ARB_draw_elements_base_vertex");
-    const bool instanced_arrays = extension_listed(extensions, "GL_ARB_instanced_arrays");
-    const bool multisample = extension_listed(extensions, "GL_EXT_framebuffer_multisample");
-    const bool blit = extension_listed(extensions, "GL_EXT_framebuffer_blit");
-    const std::uint32_t maximum = static_cast<std::uint32_t>(max_texture);
-    std::memcpy(caps, &maximum, sizeof maximum);
-    caps[4] = non_power_of_two ? 1 : 0;
-    caps[5] = 1;
-    caps[6] = shader_texture_lod ? 1 : 0;
-    caps[7] = draw_instanced ? 1 : 0;
-    caps[8] = base_vertex ? 1 : 0;
-    caps[9] = instanced_arrays ? 1 : 0;
-    caps[10] = multisample && blit ? 1 : 0;
-    return true;
-}
-
-bool set_current_context(CGLContextObj target) {
-    if (target == nullptr) return CGLSetCurrentContext(nullptr) == kCGLNoError;
-    if (g_shadow_drawable != nullptr && target == g_shadow_context)
-        return eu4_gl_native_drawable_make_current(g_shadow_drawable) != 0;
-    return CGLSetCurrentContext(target) == kCGLNoError;
-}
 
 bool query_drawable(Eu4GlDrawableSpec *drawable) {
     if (g_shadow_drawable_observer == nullptr) return false;
@@ -154,58 +79,29 @@ bool same_drawable_configuration(const Eu4GlDrawableSpec &a,
     return true;
 }
 
-bool apply_shadow_framebuffer_srgb(Call &call, bool enabled) {
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (previous == nullptr)
-        stop_isolation_failure("isolation_failure", call.site,
-                               "original context unavailable for drawable state");
-    if (!set_current_context(g_shadow_context))
-        stop_restoration_failure(call.site, "shadow context activation failed");
-    if (enabled) glEnable(GL_FRAMEBUFFER_SRGB);
-    else glDisable(GL_FRAMEBUFFER_SRGB);
-    if (!set_current_context(previous))
-        stop_restoration_failure(call.site, "original context restoration failed");
-    return true;
-}
-
-bool open_shadow_drawable(const Eu4GlDrawableSpec &drawable) {
+static bool open_shadow_drawable(Eu4GlDrawableSpec drawable) {
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    if (g_shadow_drawable != nullptr) {
-        stop_shadow("unsupported_observation", site,
-                    "shadow drawable replacement is not supported after context creation");
-        return false;
-    }
     const CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr)
         stop_isolation_failure("isolation_failure", site, "original context unavailable");
-    Eu4GlDrawableSpec desired = drawable;
-    Eu4GlNativeDrawable *opened = nullptr;
     char reason[512] = {};
-    const Eu4Status status = eu4_gl_native_drawable_open(
-        &desired, &opened, reason, sizeof reason);
-    if (status != EU4_OK || opened == nullptr) {
-        if (opened != nullptr) eu4_gl_native_drawable_close(&opened);
-        if (!set_current_context(previous))
-            stop_restoration_failure(site, "original context restoration failed");
+    const bool opened = candidate_open(drawable, reason, sizeof reason);
+    if (CGLSetCurrentContext(previous) != kCGLNoError)
+        stop_restoration_failure(site, "original context restoration failed");
+    if (!opened) {
         stop_shadow("unsupported_observation", site,
                     reason[0] ? reason : "original drawable configuration could not be shadowed");
         return false;
     }
-    if (!set_current_context(previous)) {
-        eu4_gl_native_drawable_close(&opened);
-        stop_restoration_failure(site, "original context restoration failed");
-    }
-    g_shadow_drawable = opened;
-    g_shadow_context = static_cast<CGLContextObj>(eu4_gl_native_drawable_context(opened));
-    g_shadow_drawable_spec = desired;
-    g_shadow_width = static_cast<uint32_t>(desired.width);
-    g_shadow_height = static_cast<uint32_t>(desired.height);
-    if (g_observer.context != nullptr) g_observer.context(g_shadow_context);
+    g_original_context = previous;
+    g_shadow_drawable_spec = drawable;
+    g_shadow_width = static_cast<uint32_t>(drawable.width);
+    g_shadow_height = static_cast<uint32_t>(drawable.height);
     return true;
 }
 
 bool ensure_shadow_drawable() {
-    if (g_shadow_drawable != nullptr && g_shadow_context != nullptr) return true;
+    if (candidate_opened()) return true;
     Eu4GlDrawableSpec drawable = {};
     if (!query_drawable(&drawable)) {
         stop_shadow("unsupported_observation",
@@ -228,7 +124,6 @@ bool drawable_extent_changed() {
 }
 
 bool drawable_attachment_changed() {
-    if (g_shadow_drawable == nullptr) return true;
     GLint samples = 0;
     glGetIntegerv(GL_SAMPLES, &samples);
     const int normalized_samples = samples > 1 ? samples : 1;
@@ -256,19 +151,27 @@ bool drawable_attachment_changed() {
     return false;
 }
 
+static bool apply_framebuffer_srgb(Call &call, int srgb) {
+    if (!candidate_set_srgb(srgb != 0)) {
+        stop_shadow("candidate_refusal", call.site, "framebuffer sRGB encoding is unsupported");
+        return false;
+    }
+    g_shadow_drawable_spec.framebuffer_srgb = srgb;
+    return true;
+}
+
 bool require_shadow_drawable(Call &call, bool force) {
     // Whether the original's drawable changed is an observation too: a replay
     // follows the recording, never its stand-in context.
     std::vector<uint8_t> recalled;
-    if (g_shadow_drawable != nullptr && !force &&
+    if (candidate_opened() && !force &&
         (g_observer.recall != nullptr
              ? recall_value(EU4_VALUE_SRGB, recalled, 1)
              : !drawable_extent_changed() && !drawable_attachment_changed())) {
         const uint8_t srgb = recalled.empty() ? glIsEnabled(GL_FRAMEBUFFER_SRGB) : recalled[0];
         record_value(EU4_VALUE_SRGB, &srgb, 1);
         if (srgb != g_shadow_drawable_spec.framebuffer_srgb) {
-            if (!apply_shadow_framebuffer_srgb(call, srgb != 0)) return false;
-            g_shadow_drawable_spec.framebuffer_srgb = srgb;
+            if (!apply_framebuffer_srgb(call, srgb)) return false;
         }
         return true;
     }
@@ -278,43 +181,16 @@ bool require_shadow_drawable(Call &call, bool force) {
                     "original drawable configuration could not be observed");
         return false;
     }
-    const Eu4GlDrawableSpec &wanted = drawable;
-    if (g_shadow_drawable == nullptr) return open_shadow_drawable(drawable);
-    if (!same_drawable_configuration(wanted, g_shadow_drawable_spec)) {
+    if (!candidate_opened()) return open_shadow_drawable(drawable);
+    if (!same_drawable_configuration(drawable, g_shadow_drawable_spec)) {
         stop_shadow("unsupported_observation", call.site,
                     "original drawable extent or attachment format changed; "
-                    "G context resources cannot be preserved by in-place update");
+                    "candidate resources cannot be preserved by in-place update");
         return false;
     }
-    if (wanted.framebuffer_srgb != g_shadow_drawable_spec.framebuffer_srgb) {
-        if (!apply_shadow_framebuffer_srgb(call, wanted.framebuffer_srgb != 0))
-            return false;
-        g_shadow_drawable_spec.framebuffer_srgb = wanted.framebuffer_srgb;
-    }
-    return true;
+    return drawable.framebuffer_srgb == g_shadow_drawable_spec.framebuffer_srgb ||
+        apply_framebuffer_srgb(call, drawable.framebuffer_srgb);
 }
-
-bool begin_shadow_scope(CGLContextObj *saved) {
-    const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    if (saved == nullptr) return false;
-    *saved = CGLGetCurrentContext();
-    if (*saved == nullptr)
-        stop_isolation_failure("isolation_failure", site, "original context unavailable");
-    g_original_context = *saved;
-    if (!ensure_shadow_drawable()) return false;
-    return enter_context(g_shadow_context, site, saved);
-}
-
-bool end_shadow_scope(CGLContextObj saved) {
-    const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    return leave_context(saved, site);
-}
-
-}  // namespace eu4::gl_shadow
-
-using namespace eu4::gl_shadow;
-
-namespace eu4::gl_shadow {
 
 Eu4GlCompressedRead compressed_texture_read_entry() {
     if (g_image_base != 0) {
@@ -330,15 +206,7 @@ Eu4GlCompressedRead compressed_texture_read_entry() {
     return reinterpret_cast<Eu4GlCompressedRead>(&glGetCompressedTexImage);
 }
 
-bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
-                        std::vector<uint8_t> &out) {
-    const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    const bool original = context == g_original_context;
-    if (original && g_observer.recall != nullptr) return recall_value(EU4_VALUE_BUFFER, out);
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (previous == nullptr) return false;
-    if (context != previous && !enter_context(context, site, &previous))
-        return false;
+bool read_gl_buffer(GLenum target, GLuint name, std::vector<uint8_t> &out) {
     const GLenum binding = target == GL_ARRAY_BUFFER
         ? GL_ARRAY_BUFFER_BINDING : GL_ELEMENT_ARRAY_BUFFER_BINDING;
     GLint old = 0;
@@ -354,31 +222,11 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
         if (glGetError() != GL_NO_ERROR) ok = false;
     }
     glBindBuffer(target, static_cast<GLuint>(old));
-    if (context != previous && !leave_context(previous, site)) return false;
-    if (original && ok) record_value(EU4_VALUE_BUFFER, out.data(), out.size());
     return ok;
 }
 
-bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum target,
-                          uint32_t level, Eu4GlTextureLevel &descriptor,
-                          std::vector<uint8_t> &out, char *why, size_t why_size) {
-    if (why != nullptr && why_size != 0) why[0] = '\0';
-    descriptor = {};
-    const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    const bool original = context == g_original_context;
-    if (original && g_observer.recall != nullptr) {
-        std::vector<uint8_t> recalled;
-        if (!recall_value(EU4_VALUE_TEXTURE, recalled, sizeof descriptor)) return false;
-        std::memcpy(&descriptor, recalled.data(), sizeof descriptor);
-        return recall_value(EU4_VALUE_TEXTURE, out, descriptor.payload);
-    }
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (previous == nullptr) {
-        if (why != nullptr && why_size != 0)
-            std::snprintf(why, why_size, "texture context is unavailable");
-        return false;
-    }
-    if (context != previous && !enter_context(context, site, &previous)) return false;
+bool read_gl_texture(GLuint name, GLenum target, uint32_t level, Eu4GlTextureLevel &descriptor,
+                     std::vector<uint8_t> &out, char *why, size_t why_size) {
     GLint active = 0, old = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
     glActiveTexture(GL_TEXTURE0);
@@ -386,18 +234,14 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
                                                        : GL_TEXTURE_CUBE_MAP;
     glGetIntegerv(bind_target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D
                                                : GL_TEXTURE_BINDING_CUBE_MAP, &old);
-    glBindTexture(bind_target, load_u32(header, 4));
+    glBindTexture(bind_target, name);
     char detail[256] = {};
     Eu4Status status = eu4_gl_query_texture_level(
         target, static_cast<GLint>(level), &descriptor, detail, sizeof detail);
     bool ok = status == EU4_OK && descriptor.width > 0 && descriptor.height > 0;
     if (!ok) {
-        if (why != nullptr && why_size != 0) {
-            if (status == EU4_OK)
-                std::snprintf(why, why_size, "texture level is unallocated");
-            else
-                std::snprintf(why, why_size, "%s", detail);
-        }
+        std::snprintf(why, why_size, "%s",
+                      status == EU4_OK ? "texture level is unallocated" : detail);
         descriptor = {};
     } else {
         out.resize(static_cast<std::size_t>(descriptor.payload));
@@ -408,21 +252,15 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
             out.clear();
             descriptor = {};
             ok = false;
-            if (why != nullptr && why_size != 0)
-                std::snprintf(why, why_size, "%s", detail);
+            std::snprintf(why, why_size, "%s", detail);
         }
     }
     glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
-    if (context != previous && !leave_context(previous, site)) return false;
-    if (original && ok) {
-        record_value(EU4_VALUE_TEXTURE, &descriptor, sizeof descriptor);
-        record_value(EU4_VALUE_TEXTURE, out.data(), out.size());
-    }
     return ok;
 }
 
-static bool read_bound_target(std::vector<uint8_t> &out) {
+bool read_gl_target(std::vector<uint8_t> &out) {
     while (glGetError() != GL_NO_ERROR) {}
     GLint framebuffer = 0, width = 0, height = 0, samples = 0, format = GL_RGBA8;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
@@ -490,16 +328,41 @@ static bool read_bound_target(std::vector<uint8_t> &out) {
                static_cast<GLenum>(format), out.data()) == GL_NO_ERROR;
 }
 
-bool read_draw_target(CGLContextObj context, bool original, std::vector<uint8_t> &out) {
-    const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    if (original && g_observer.recall != nullptr) return recall_value(EU4_VALUE_TARGET, out);
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (previous == nullptr) return false;
-    if (context != previous && !enter_context(context, site, &previous)) return false;
-    const bool ok = read_bound_target(out);
-    if (context != previous && !leave_context(previous, site)) return false;
-    if (original && ok) record_value(EU4_VALUE_TARGET, out.data(), out.size());
-    return ok;
+// Only the original's own context holds the original's objects.
+static bool original_current() {
+    return g_original_context != nullptr && CGLGetCurrentContext() == g_original_context;
+}
+
+bool read_original_buffer(GLenum target, GLuint name, std::vector<uint8_t> &out) {
+    if (g_observer.recall != nullptr) return recall_value(EU4_VALUE_BUFFER, out);
+    if (!original_current() || !read_gl_buffer(target, name, out)) return false;
+    record_value(EU4_VALUE_BUFFER, out.data(), out.size());
+    return true;
+}
+
+bool read_original_texture(const uint8_t *header, GLenum target, uint32_t level,
+                           Eu4GlTextureLevel &descriptor, std::vector<uint8_t> &out, char *why,
+                           size_t why_size) {
+    descriptor = {};
+    if (g_observer.recall != nullptr) {
+        std::vector<uint8_t> recalled;
+        if (!recall_value(EU4_VALUE_TEXTURE, recalled, sizeof descriptor)) return false;
+        std::memcpy(&descriptor, recalled.data(), sizeof descriptor);
+        return recall_value(EU4_VALUE_TEXTURE, out, descriptor.payload);
+    }
+    if (!original_current() ||
+        !read_gl_texture(load_u32(header, 4), target, level, descriptor, out, why, why_size))
+        return false;
+    record_value(EU4_VALUE_TEXTURE, &descriptor, sizeof descriptor);
+    record_value(EU4_VALUE_TEXTURE, out.data(), out.size());
+    return true;
+}
+
+bool read_original_target(std::vector<uint8_t> &out) {
+    if (g_observer.recall != nullptr) return recall_value(EU4_VALUE_TARGET, out);
+    if (!read_gl_target(out)) return false;
+    record_value(EU4_VALUE_TARGET, out.data(), out.size());
+    return true;
 }
 
 bool compare_texture_level(Call &call, const uint8_t *o_header, const uint8_t *g_header,
@@ -508,12 +371,10 @@ bool compare_texture_level(Call &call, const uint8_t *o_header, const uint8_t *g
     std::vector<uint8_t> o_pixels, g_pixels;
     Eu4GlTextureLevel o_level = {}, g_level = {};
     char o_why[256] = {}, g_why[256] = {};
-    const bool o_ok = read_texture_content(g_original_context, o_header, target, level,
-                                           o_level, o_pixels, o_why, sizeof o_why);
-    const bool g_ok = o_ok
-        ? read_texture_content(g_shadow_context, g_header, target, level, g_level,
-                               g_pixels, g_why, sizeof g_why)
-        : false;
+    const bool o_ok = read_original_texture(o_header, target, level, o_level, o_pixels, o_why,
+                                            sizeof o_why);
+    const bool g_ok = o_ok && candidate_texture(g_header, target, level, g_level, g_pixels,
+                                                g_why, sizeof g_why);
     if (!o_ok || !g_ok) {
         char reason[512] = {};
         std::snprintf(reason, sizeof reason,
@@ -573,10 +434,8 @@ bool compare_buffer_contents(Call &call, GLenum target, const void *o_header,
                              bool contents_defined, std::size_t offset,
                              std::size_t length) {
     std::vector<uint8_t> o_bytes, g_bytes;
-    const uint32_t o_name = load_u32(o_header, name_offset);
-    const uint32_t g_name = load_u32(g_header, name_offset);
-    if (!read_buffer_content(g_original_context, target, o_name, o_bytes) ||
-        !read_buffer_content(g_shadow_context, target, g_name, g_bytes)) {
+    if (!read_original_buffer(target, load_u32(o_header, name_offset), o_bytes) ||
+        !candidate_buffer(g_header, name_offset, target, o_bytes.size(), g_bytes)) {
         if (!g_stopped)
             stop_shadow("unsupported_observation", call.site,
                         "buffer readback is unsupported for this observation");
@@ -618,14 +477,22 @@ using namespace eu4::gl_shadow;
 const std::size_t kBackendMasterExtent = kMasterExtent;
 
 bool backend_begin_scope(void **saved) {
-    CGLContextObj context = nullptr;
-    if (!begin_shadow_scope(&context)) return false;
-    *saved = context;
+    const int site = g_active_call != nullptr ? g_active_call->site : -1;
+    const CGLContextObj original = CGLGetCurrentContext();
+    if (original == nullptr)
+        stop_isolation_failure("isolation_failure", site, "original context unavailable");
+    if (!ensure_shadow_drawable()) return false;
+    g_original_context = original;
+    *saved = original;
+    if (!candidate_activate()) stop_restoration_failure(site, "context activation failed");
     return true;
 }
 
 bool backend_end_scope(void *saved) {
-    return end_shadow_scope(static_cast<CGLContextObj>(saved));
+    if (CGLSetCurrentContext(static_cast<CGLContextObj>(saved)) == kCGLNoError) return true;
+    stop_restoration_failure(g_active_call != nullptr ? g_active_call->site : -1,
+                             "context restoration failed");
+    return false;
 }
 
 void backend_arm_reconstruction() {
@@ -714,29 +581,6 @@ void eu4_gl_shadow_bind(const Eu4LiveSite *sites, void *const *originals, int co
 extern "C" __attribute__((visibility("default")))
 void eu4_gl_shadow_replay(decltype(ObserverApi::recall) recall) {
     g_observer.recall = recall;
-}
-
-// Replay diagnosis after a drawing call: `visit` runs in the candidate's context, and
-// `pixels`, unless null, receives the bound color target, known by its framebuffer
-// and attachment and valid until the next call. It stays null if it cannot be read.
-extern "C" __attribute__((visibility("default")))
-int eu4_gl_shadow_target(uint64_t *identity, const uint8_t **pixels, std::size_t *size,
-                         void (*visit)(void)) {
-    static std::vector<uint8_t> target;
-    CGLContextObj previous = nullptr;
-    if (g_shadow_context == nullptr || !enter_context(g_shadow_context, -1, &previous)) return 0;
-    visit();
-    GLint framebuffer = 0, attached = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
-    if (framebuffer != 0)
-        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                              GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &attached);
-    *identity = static_cast<uint64_t>(framebuffer) << 32 | static_cast<uint32_t>(attached);
-    if (pixels != nullptr && read_bound_target(target)) {
-        *pixels = target.data();
-        *size = target.size();
-    }
-    return leave_context(previous, -1);
 }
 
 extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,

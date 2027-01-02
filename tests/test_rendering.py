@@ -2591,23 +2591,27 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
 
     def test_w10_msaa_partial_clear_standalone_copy_and_l8_rgb8_uploads(self):
         support.hosts(self)
-        # C1: 4x MSAA scissored partial clear must match GL (clear pipeline sampleCount=4).
+        # C1: 4x MSAA scissored partial clear must match GL (clear pipeline sampleCount=4),
+        # and so must the rounding of a resolve: half covered pixels average 100 and 255.
         d1, doc1 = support.ordered_fixture(support.scratch(self))
-        doc1["programs"] = []
+        support.fill_program(d1, doc1)
+        support.add_resource(d1, doc1, "q-half", support.quad_geometry(x1=0.25))
+        support.add_resource(d1, doc1, "u-blue", struct.pack("<4f", 0, 0, 100 / 255, 1))
         doc1["targets"] = [support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=4)]
         doc1["output"] = "ms"
         doc1["operations"] = [{
             "kind": "clear", "target": "ms", "mask": 0x4000,
             "color": [1.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
             "state": support.render_state(scissor=[0, 0, 2, 2]),
-        }]
-        support.write_workload(d1, doc1)
-        g1, _, mg1 = support.replay_run(self, "gl", d1, observations=[(0, 0)])
-        m1, _, mm1 = support.replay_run(self, "metal", d1, observations=[(0, 0)])
-        self.assertEqual(
-            compare_observations(mg1, mm1, reference_dir=g1, candidate_dir=m1,
-                                 first_operation=0, operation_count=1)["status"],
-            "exact")
+        }, support.draw_operation("ms", "fill", attributes=[support.attribute(buffer="q-half")],
+                                  uniforms=[support.colour_uniform("u_Color", "u-blue")])]
+        p1 = support.translated(self, d1, doc1)
+        schedule = [(0, 0), (1, 0)]
+        g1, _, mg1 = support.replay_run(self, "gl", d1, observations=schedule)
+        m1, _, mm1 = support.replay_run(self, "metal", d1, p1, observations=schedule)
+        compared = compare_observations(mg1, mm1, reference_dir=g1, candidate_dir=m1,
+                                        first_operation=0, operation_count=2)
+        self.assertEqual(compared["status"], "exact", compared)
 
         # C3: 4x MSAA target -> standalone 2D texture transfer preserves vertical orientation
         # vs GL when sampled by a downstream draw; standalone R32F transfer refuses cleanly.

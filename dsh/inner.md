@@ -1,34 +1,60 @@
 # One offline assignment
 
-A reconstructed OpenGL (G) body is missing or did not reproduce an effect of the
-original call in EU4 1.37.5. The recording of that run replays offline. Implement
-the missing function or correct the existing one so that the recorded calls
-replay with the original's effects.
-The issue below is complete: start from it, not from a survey of the files.
+A replacement body is missing or did not reproduce an effect of the original call
+in EU4 1.37.5. The recording of that run replays offline. Implement the missing
+function or correct the existing one so that the recorded calls replay with the
+original's effects. The issue below is complete: start from it, not from a survey
+of the files.
 
-## How a body is run and judged
+## Mode g
+
+The body is reconstructed OpenGL (G).
 
 - Every original function is replaced at its entry by the exported body in the
   `declaration`. Exporting that declaration activates a missing one; nothing is
   registered elsewhere. Adapter, harness and build are trusted and not in view.
-- Replay maps the recorded memory at its original addresses and calls the body
-  with the original arguments in G's own context. The adapter synchronizes,
-  compares and restores, so a body holds only what the original does. Guard each
-  engine range it reads with `eu4_live_range_readable`; that also records it.
+- Replay calls the body with the original arguments in G's own context.
+- `draws` compares every drawing call with the same replay using the original's own
+  functions for state and drawing. Find the body that issues the differing GL value
+  and correct it. Without a differing value, the drawing call itself is wrong.
+
+## Mode m
+
+The body is exclusive Metal (M). G, the reconstructed OpenGL body of the same
+function in `renderer/live/eu4_gl_live.cpp`, replays this recording faithfully to
+the end of the issue's frame. It is your reference for the effect, not the code to
+call: M never uses GL.
+
+- Every original function is replaced at its entry by the exported body in the
+  `declaration`. Bodies are in `renderer/live/eu4_metal_live.mm`, tracked objects and
+  passes in `metal_live_adapter.mm`, storage, pipelines and encoding in
+  `renderer/metal/backend.mm`, shaders in `shader_translate.mm`, admission of
+  textures, buffers and draws in `renderer/workload.mm`. A missing effect often
+  crosses several of them: follow the value from the body to Metal before editing.
+- Replay calls the body with the original arguments and no current GL context.
+  Buffers, every texture level and targets are read back from Metal storage in the
+  layout GL returns.
+- `draws` compares every drawing call with the same replay on G: the `first` call
+  that left other pixels, G's GL state there as `reference_state`, and in `pixels`
+  where and by how much both images differ. Translate that state; do not fit the
+  pixels.
+
+## How a body is judged
+
+- Replay maps the recorded memory at its original addresses. The adapter
+  synchronizes, compares and restores, so a body holds only what the original does.
+  Guard each engine range it reads with `eu4_live_range_readable`; that also records it.
 - Compared after each call: the result, the engine state written, created
   objects, buffer and texture contents, resolved targets and presented frames.
   All of it matched up to the issue, so that recorded memory holds no fault.
-- Not compared there: GL state and the pixels of ordinary draws. A body that issues
-  a wrong GL call shows only later, at a resolve or presentation that is itself
-  correct. Its issue then carries `draws`.
+- Not compared there: graphics state and the pixels of ordinary draws. A wrong one
+  shows only later, at a resolve or presentation that is itself correct. Its issue
+  then carries `draws`: the `first` call that differs, the values on both sides and
+  how often each is `differing`.
 
 ## Working
 
-1. `draws` compares every drawing call with the same replay using the original's own
-   functions for state and drawing: the `first` call that differs, the GL values
-   and number of changed pixels on both sides, and how often each value is
-   `differing`. Find the body that issues that value and correct it. Without a
-   differing value, the drawing call itself is wrong.
+1. Start from `draws` if the issue carries it, otherwise from the function named.
 2. Read the original function with `eu4_research`. Operands in a disassembly show
    the constants they load; pseudocode loses argument order. What is already known
    is in `docs/knowledge/gfx/*/SYMBOL.md`, often at length, so grep it. The original

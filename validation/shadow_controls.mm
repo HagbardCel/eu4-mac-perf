@@ -455,13 +455,13 @@ void test_mapped_object(ObjectKind kind, std::uint8_t *o_header, std::size_t ext
     (kind == ObjectKind::Texture ? glGenTextures : glGenBuffers)(1, &name);
     create(name);
     std::memcpy(o_header + name_offset, &name, sizeof name);
-    set_current_context(g_shadow_context);
+    candidate_activate();
     (kind == ObjectKind::Texture ? glGenTextures : glGenBuffers)(1, &name);
     create(name);
     auto *shadow = static_cast<std::uint8_t *>(::operator new(extent));
     std::memcpy(shadow, o_header, extent);
     std::memcpy(shadow + name_offset, &name, sizeof name);
-    set_current_context(original);
+    CGLSetCurrentContext(original);
     add_mapping(o_header, kind, shadow);
 }
 
@@ -590,14 +590,13 @@ extern "C" int eu4_gl_shadow_test_draw_target(void) {
                                   GL_RENDERBUFFER, colors[i]);
     }
     std::vector<uint8_t> pixels;
-    const CGLContextObj context = CGLGetCurrentContext();
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    bool ok = read_draw_target(context, false, pixels) && pixels.size() == 72;
+    bool ok = read_gl_target(pixels) && pixels.size() == 72;
     glDrawBuffer(GL_COLOR_ATTACHMENT1);
-    ok = ok && !read_draw_target(context, false, pixels);
+    ok = ok && !read_gl_target(pixels);
     const GLenum both[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
     glDrawBuffers(2, both);
-    ok = ok && !read_draw_target(context, false, pixels);
+    ok = ok && !read_gl_target(pixels);
     // Equal pixel bytes at another extent are another target.
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glClearColor(1, 0, 0, 1);
@@ -608,7 +607,7 @@ extern "C" int eu4_gl_shadow_test_draw_target(void) {
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
                                   GL_RENDERBUFFER, 0);
         glClear(GL_COLOR_BUFFER_BIT);
-        ok = ok && read_draw_target(context, false, extents[i]) && extents[i].size() == 40;
+        ok = ok && read_gl_target(extents[i]) && extents[i].size() == 40;
     }
     ok = ok && extents[0] != extents[1] &&
         std::equal(extents[0].begin(), extents[0].begin() + 32, extents[1].begin());
@@ -621,7 +620,7 @@ extern "C" int eu4_gl_shadow_test_draw_target(void) {
 // control. The recorded issue is written beside it.
 extern "C" int eu4_gl_shadow_test_record_scenario(const char *directory) {
     test_reset_shadow();
-    static float viewport[6] = {4.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    static std::int32_t viewport[6] = {4, 4, 0, 0, 0, 0};
     static float clear_color[4] = {1.0f, 0.0f, 0.0f, 1.0f};
     static float line_color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
     static float vertices[4] = {0.0f, 0.0f, 1.0f, 1.0f};
@@ -639,8 +638,9 @@ extern "C" int eu4_gl_shadow_test_record_scenario(const char *directory) {
                       reinterpret_cast<void *>(fake_o_create_index_buffer));
     static std::vector<uint8_t> master;
     if (!test_initialize_o_master(master)) return 0;
-    static void *handle;
+    static void *handle, *window = &window;
     handle = master.data();
+    std::memcpy(master.data() + kGfxMasterWindowOffset, &window, sizeof window);
     eu4_gl_shadow_set_viewport(master.data(), viewport);
     (void)eu4_gl_shadow_create_index_buffer(nullptr, indices, 3000);
     eu4_gl_shadow_clear(&handle, 1u, clear_color);
@@ -881,7 +881,7 @@ extern "C" int eu4_gl_shadow_test_drawable_change(void) {
     CGLContextObj g_context = g_shadow_context;
     bool ok = true;
     GLuint texture = 0, program = 0;
-    if (!set_current_context(g_context)) {
+    if (!candidate_activate()) {
         ok = false;
     } else {
         glGenTextures(1, &texture);
@@ -896,7 +896,7 @@ extern "C" int eu4_gl_shadow_test_drawable_change(void) {
         program = glCreateProgram();
         ok = texture != 0 && program != 0;
     }
-    if (!set_current_context(original)) {
+    if (CGLSetCurrentContext(original) != kCGLNoError) {
         g_active_call = nullptr;
         CGLSetCurrentContext(nullptr);
         eu4_gl_context_close_impl(context, format);
@@ -907,12 +907,12 @@ extern "C" int eu4_gl_shadow_test_drawable_change(void) {
          g_shadow_context == g_context;
     if (ok) {
         CGLContextObj restore = CGLGetCurrentContext();
-        if (!set_current_context(g_context)) {
+        if (!candidate_activate()) {
             ok = false;
         } else {
             ok = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE &&
                  glIsTexture(texture) == GL_TRUE && glIsProgram(program) == GL_TRUE;
-            if (!set_current_context(restore)) ok = false;
+            if (CGLSetCurrentContext(restore) != kCGLNoError) ok = false;
         }
     }
     g_test_capture.drawable.width = 8;
@@ -923,7 +923,7 @@ extern "C" int eu4_gl_shadow_test_drawable_change(void) {
          std::strstr(g_test_capture.reason, "drawable") != nullptr;
     if (texture != 0 || program != 0) {
         CGLContextObj restore = CGLGetCurrentContext();
-        if (!set_current_context(g_context)) {
+        if (!candidate_activate()) {
             ok = false;
         } else {
             if (texture != 0 && glIsTexture(texture) != GL_TRUE) ok = false;
@@ -931,7 +931,7 @@ extern "C" int eu4_gl_shadow_test_drawable_change(void) {
             if (texture != 0) glDeleteTextures(1, &texture);
             if (program != 0) glDeleteProgram(program);
             glDisable(GL_FRAMEBUFFER_SRGB);
-            if (!set_current_context(restore)) ok = false;
+            if (CGLSetCurrentContext(restore) != kCGLNoError) ok = false;
         }
     }
     g_shadow_drawable_spec.framebuffer_srgb = 0;

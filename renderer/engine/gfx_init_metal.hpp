@@ -69,6 +69,8 @@ inline void *gfx_load_pointer(const void *base, std::size_t offset = 0) noexcept
 void *gfx_init_begin(GfxInitMetalState *state) noexcept;
 int gfx_init_fill(const void *handle, GfxInitMetalState *state,
                   char *reason, std::size_t reason_size) noexcept;
+// The device capabilities that retained engine code reads from the master.
+bool gfx_init_capabilities(void *master, Eu4LiveMetalAdapter *ctx) noexcept;
 void gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
 
 int gfx_apply_blend(void *master, const void *state, int force) noexcept;

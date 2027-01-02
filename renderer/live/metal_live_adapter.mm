@@ -154,6 +154,7 @@ struct Eu4LiveMetalAdapter {
     uint32_t default_target = EU4_NO_TARGET;
     uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t bound_index_buffer = EU4_NO_BUFFER;
+    uint32_t backbuffer_samples = 1;
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
     char checkpoint_dir[1024] = "";
@@ -544,7 +545,7 @@ Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
     target.width = adapter->backbuffer_width;
     target.height = adapter->backbuffer_height;
     target.internal_format = kGLFormatRGBA8;
-    target.samples = 1;
+    target.samples = (int32_t)adapter->backbuffer_samples;
     target.drawable = true;
     target.depth_bits = kBackbufferDepthBits;
     target.stencil_bits = kBackbufferStencilBits;
@@ -1022,9 +1023,10 @@ int eu4_live_metal_settings_walk(int count, void *settings) {
     return 0;
 }
 
-void eu4_live_metal_set_backbuffer_size(Eu4LiveMetalAdapter *adapter,
-                                        uint32_t width, uint32_t height) {
+void eu4_live_metal_set_backbuffer(Eu4LiveMetalAdapter *adapter, uint32_t width,
+                                   uint32_t height, uint32_t samples) {
     if (adapter == nullptr) return;
+    adapter->backbuffer_samples = samples;
     adapter->backbuffer_width = width;
     adapter->backbuffer_height = height;
 }
@@ -1085,13 +1087,20 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
         return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                                "the default colour texture does not match the drawable");
     }
-    if (adapter->command == nil) {
+    bool pending = adapter->command != nil;
+    if (!pending) {
         adapter->command = [adapter->queue commandBuffer];
         if (adapter->command == nil) {
             adapter->report.terminal_failure = true;
             return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                    "no Metal command buffer is available");
         }
+    }
+    if (adapter->backbuffer_samples > 1) {
+        status = metal_prepare_readback(adapter->resources, target, adapter->command, &color,
+                                        reason, reason_size);
+        if (status != EU4_OK) return status;
+        pending = true;
     }
     const uint32_t ordinal = adapter->report.present_count + 1;
     const uint32_t next = adapter->report.frame_count;
@@ -1146,7 +1155,7 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
             adapter->checkpoint_dir, frame.file, frame.sha256, nullptr, reason, reason_size);
     } else {
         status = eu4_metal_submit_command(adapter->command, reason, reason_size);
-        if (status == EU4_OK) {
+        if (status == EU4_OK && pending) {
             status = metal_incremental_complete(adapter->resources, adapter->command,
                                                 reason, reason_size);
         }
@@ -2427,9 +2436,10 @@ Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *adapter,
     return status;
 }
 
-bool eu4_live_metal_direct_capture(const Eu4LiveMetalAdapter *adapter) {
-    return adapter != nullptr &&
-           adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT;
+bool eu4_live_metal_checkpoint_due(const Eu4LiveMetalAdapter *adapter) {
+    return adapter != nullptr && adapter->checkpoint_dir[0] != '\0' &&
+           adapter->experiment != EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+           !adapter->report.checkpoint_reached;
 }
 
 bool eu4_live_metal_take_direct_transition(Eu4LiveMetalAdapter *adapter) {

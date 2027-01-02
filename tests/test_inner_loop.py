@@ -67,7 +67,7 @@ def candidate_checkout() -> Path:
     candidate = support.REPO_ROOT / ".build/inner-test/candidate"
     for stale in ("renderer", ".git", ".build/inner"):
         shutil.rmtree(candidate / stale, ignore_errors=True)
-    for name in assignment.access(support.REPO_ROOT)["editable"]:
+    for name in assignment.access(support.REPO_ROOT, "g")["editable"]:
         (candidate / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(support.REPO_ROOT / name, candidate / name)
     (candidate / ".gitignore").write_text(".build/\n")
@@ -127,7 +127,7 @@ exec "{self.dsh}" "$@"
         return str(path)
 
     def correct(self, candidate: Path, endpoint: str, minutes: float = 10):
-        config = {"candidate": str(candidate), "situations": [{"limit_seconds": 15}],
+        config = {"mode": "g", "candidate": str(candidate), "situations": [{"limit_seconds": 15}],
                   "inner": {"checks": 3, "minutes": minutes, "corrections": 1}}
         with mock.patch.dict(os.environ, {
                 "EU4_EVIDENCE_ROOT": str(self.scratch / "evidence"),
@@ -135,7 +135,7 @@ exec "{self.dsh}" "$@"
                 "EU4_DSH_PROVIDER": "scripted", "EU4_DSH_MODEL": "scripted",
                 "SCRIPTED_KEY": "unused"}):
             deadline = time.time() + 900
-            shadow_loop.build(candidate, deadline)
+            shadow_loop.build(candidate, "g", deadline)
             return shadow_loop.correct(
                 config, self.acquisition, deadline,
                 inner=lambda path: inner.run(path, dsh=self.wrapper(endpoint), home=self.home))

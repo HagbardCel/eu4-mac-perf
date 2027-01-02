@@ -77,6 +77,27 @@ the game, the agent and a running check are reaped and the private user director
 is removed before it exits. Uncertain cleanup stops the loop and
 is reported; resolve it before launching again.
 
+### Metal mode
+
+`"mode": "m"` runs the same loop for exclusive Metal (M) with G as read-only
+reference. It needs the recorded approval of the
+[G completion review](../docs/architecture.md#complete-g-before-resuming-metal-migration)
+before its corrections count as migration work.
+
+1. The loop replays every recording that G has passed on the Metal shadow, offline
+   and in order. At the first difference it creates an assignment that ends with
+   the frame of that difference, commits a passing change and replays the same
+   recording again, until M is as far as G. A recording found with G needs no
+   launch to serve M.
+2. Then it runs the configured situations live with the Metal shadow, as for G.
+   `situations` may be empty to stay offline.
+
+Every result is compared with the recorded original. G, built from the trusted
+checkout, replays the same frame: its drawing calls locate a difference, and if G
+does not replay that frame itself the loop stops, because G has to come first.
+An M assignment edits the Metal bodies, adapter, backend, translation and
+`renderer/workload.mm`; every file that G compiles is read-only.
+
 ### The assignment
 
 The agent works in `<candidate>/.build/inner/<assignment>`, which holds the
@@ -88,14 +109,15 @@ else taken from the trusted checkout, inside a Seatbelt profile without network,
 then runs the native controls, the active scenario and every previously passed
 one.
 
-The agent starts with the recorded issue. A difference in contents or a frame
+The agent starts with the issue. A difference in contents or a frame
 surfaces at a resolve or presentation that is usually correct itself, so its
 issue also carries `draws`: the recording is replayed a second time with the
 original's own state and drawing functions, and the first drawing call that left
-another GL state or other pixels is named with both values
+another GL state or other pixels is named with both values, and with where and by
+how much both images differ
 ([how](../docs/knowledge/renderer/live-seams.md#scenario-record-and-replay)).
 
-Records are under `<evidence root>/loop/g/<assignment>/`: `assignment.json`,
+Records are under `<evidence root>/loop/<mode>/<assignment>/`: `assignment.json`,
 `checks/`, `receipt.json` or `escalation.json`, and `session-<n>.jsonl`, the full
 session. The trusted parts also run by hand:
 
@@ -310,7 +332,11 @@ stencil contents.
   `SIGKILL`, are outside the cancellation guarantee.
 - The candidate snapshot identifies what ran. It does not prove that the artifact
   was built from a recorded commit.
-- The loop covers G. Exclusive Metal has no automated assignment yet.
+- The Metal shadow follows the original's route, so it also meets calls that
+  exclusive Metal avoids by advertising fewer
+  [capabilities](../docs/knowledge/gfx/init/_GfxInit.md#open-capability-parity-gap-caps710-2026-12-22).
+  It shows agreement with the original, not that Metal starts, presents and shuts
+  down without GL.
 
 ## Verification
 

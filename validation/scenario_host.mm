@@ -569,6 +569,7 @@ std::string describe_state() {
 
 // Every target drawn since the last presentation, as its latest drawing call left it.
 std::map<uint64_t, std::vector<uint8_t>> g_targets;
+uint64_t g_drawn = 0;  // the latest of them
 std::string g_draws;
 
 void observe_draw(void *library, uint64_t invocation, bool pixels) {
@@ -582,9 +583,10 @@ void observe_draw(void *library, uint64_t invocation, bool pixels) {
     if (read == nullptr ||
         !read(&identity, pixels ? &data : nullptr, &size, [] { state = describe_state(); }))
         return;
-    g_draws += (g_draws.empty() ? "{\"" : ",\n\"") + std::to_string(invocation) +
-               "\":{\"gl\":" + state;
+    g_draws += (g_draws.empty() ? "{\"" : ",\n\"") + std::to_string(invocation) + "\":{";
+    if (!state.empty()) g_draws += "\"gl\":" + state;  // a Metal candidate has none
     if (data != nullptr) {
+        g_drawn = identity;
         std::vector<uint8_t> &before = g_targets[identity];
         if (before.size() != size) before.assign(size, 0);
         uint64_t changed = 0, digest = 0;
@@ -598,8 +600,8 @@ void observe_draw(void *library, uint64_t invocation, bool pixels) {
             digest ^= digest >> 29;
         }
         char text[80];
-        std::snprintf(text, sizeof text, ",\"changed\":%llu,\"digest\":\"%016llx\"", changed,
-                      digest);
+        std::snprintf(text, sizeof text, "%s\"changed\":%llu,\"digest\":\"%016llx\"",
+                      state.empty() ? "" : ",", changed, digest);
         g_draws += text;
     }
     g_draws += "}";
@@ -631,10 +633,14 @@ void *required(void *library, const std::string &name) {
 }  // namespace
 
 int main(int argc, char **argv) {
-    const bool runs = argc == 6;
-    if (argc != 4 && argc != 5 && !runs)
-        refuse(2, "usage: eu4-scenario-host SCENARIO LIBRARY EXECUTABLE [DRAWS [original]]");
+    const bool runs = argc == 7;
+    if (argc < 5 || argc > 7)
+        refuse(2, "usage: eu4-scenario-host SCENARIO LIBRARY EXECUTABLE LAST_CALL "
+                  "[DRAWS [original]]");
     parse(argv[1]);
+    const uint64_t last = std::strtoull(argv[4], nullptr, 10);
+    while (!g_calls.empty() && g_calls.back().invocation != last) g_calls.pop_back();
+    if (g_calls.empty()) refuse(2, "the scenario holds no such last call");
     map_recorded_memory();
     load_image(argv[3], runs);
 
@@ -695,7 +701,7 @@ int main(int argc, char **argv) {
                            std::strncmp(kRows[call.site].selector, "draw", 4) == 0;
         apply(call.pre);
         kRows[call.site].invoke(entry, call.args);
-        if (argc >= 5 && draws) observe_draw(library, call.invocation, index >= frame);
+        if (argc >= 6 && draws) observe_draw(library, call.invocation, index >= frame);
         ++replayed;
         if (!g_incomplete.empty()) break;
         for (const auto &values : call.values)
@@ -718,12 +724,17 @@ int main(int argc, char **argv) {
                     quoted(g_issue.reason).c_str(), quoted(g_issue.detail).c_str());
     std::printf("}\n");
     std::fflush(stdout);
-    if (argc >= 5) {
-        FILE *file = std::fopen(argv[4], "w");
-        if (file == nullptr ||
-            std::fprintf(file, "%s}\n", g_draws.empty() ? "{" : g_draws.c_str()) < 0 ||
-            std::fclose(file) != 0)
-            refuse(2, "the drawing calls cannot be written");
+    if (argc >= 6) {
+        const std::vector<uint8_t> &target = g_targets[g_drawn];
+        const auto write = [](const std::string &path, const void *data, std::size_t size) {
+            FILE *file = std::fopen(path.c_str(), "w");
+            if (file == nullptr || std::fwrite(data, 1, size, file) != size ||
+                std::fclose(file) != 0)
+                refuse(2, "the drawing calls cannot be written");
+        };
+        g_draws += g_draws.empty() ? "{}\n" : "}\n";
+        write(argv[5], g_draws.data(), g_draws.size());
+        write(std::string(argv[5]) + ".pixels", target.data(), target.size());
     }
     // The candidate's contexts and mappings end with the process.
     std::_Exit(0);
