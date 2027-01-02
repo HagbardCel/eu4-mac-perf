@@ -4,8 +4,8 @@
 // dereference them unchanged. The host stands in for the observer and for the
 // original functions; it owns no rendering rule and no comparison.
 //
-// Exit codes: 0 report written, 2 unusable input, 3 an address is occupied
-// (a fresh process may succeed).
+// Exit codes: 0 report written, 2 unusable input, 75 an address is occupied (a
+// fresh process may succeed). The candidate library exits with its own codes.
 
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
@@ -63,7 +63,6 @@ struct Recorded {
 std::vector<uint8_t> g_file;
 std::deque<Blob> g_blobs;
 std::vector<Recorded> g_calls;
-Values g_prelude;
 Recorded *g_call;
 
 struct Issue {
@@ -102,7 +101,6 @@ void parse(const char *path) {
     };
     std::vector<std::pair<const uint8_t *, uint32_t>> chunks;
     Recorded call;
-    bool open = false;
     while (at < g_file.size()) {
         const uint8_t tag = *take(1);
         if (tag == EU4_SCENARIO_CHUNK) {
@@ -141,9 +139,8 @@ void parse(const char *path) {
             call.invocation = words[0];
             call.site = static_cast<int>(words[1]);
             std::memcpy(call.args, words + 4, sizeof call.args);
-            open = true;
         } else if (tag == EU4_SCENARIO_VALUE) {
-            (open ? call.values : g_prelude)[static_cast<int>(words[0])].push_back(blob);
+            call.values[static_cast<int>(words[0])].push_back(blob);
         } else if (tag == EU4_SCENARIO_PRE) {
             call.pre.push_back({words[0], blob});
         } else if (tag == EU4_SCENARIO_POST) {
@@ -152,7 +149,6 @@ void parse(const char *path) {
             call.result = words[0];
         } else if (tag == EU4_SCENARIO_END) {
             g_calls.push_back(std::move(call));
-            open = false;
         } else {
             refuse(2, "scenario record is unknown");
         }
@@ -232,11 +228,9 @@ void map_recorded_memory() {
             end = std::max(end, pages[i].second);
         if (mach_vm_allocate(mach_task_self(), &begin, end - begin, VM_FLAGS_FIXED) !=
             KERN_SUCCESS) {
-            std::fprintf(stderr, "eu4-scenario-host: reserve 0x%llx-0x%llx, range 0x%llx-0x%llx\n",
-                         low, high, pages[0].first, end);
             std::fprintf(stderr, "eu4-scenario-host: 0x%llx-0x%llx\n",
                          static_cast<uint64_t>(begin), end);
-            refuse(3, "a recorded address is occupied");
+            refuse(75, "a recorded address is occupied");
         }
     }
 }
@@ -305,16 +299,19 @@ const Row kRows[] = {
 };
 static_assert(sizeof kRows / sizeof kRows[0] == SITE_COUNT);
 
-const Blob *next_value(int kind) {
-    for (Values *values : {g_call != nullptr ? &g_call->values : nullptr, &g_prelude}) {
-        if (values == nullptr) continue;
-        auto &queue = (*values)[kind];
-        if (queue.empty()) continue;
-        const Blob *value = queue.front();
-        queue.pop_front();
-        return value;
+// Adapters ask for exactly what they compare, so a missing or misshapen
+// observation ends the replay. Only an sRGB state may be absent: the original's
+// drawable was then queried again.
+const Blob *next_value(int kind, std::size_t expected) {
+    auto &queue = g_call->values[kind];
+    if (queue.empty() && kind == EU4_VALUE_SRGB) return nullptr;
+    if (queue.empty() || (expected != 0 && queue.front()->size != expected)) {
+        g_incomplete = "a recorded original observation is missing or malformed";
+        return nullptr;
     }
-    return nullptr;
+    const Blob *value = queue.front();
+    queue.pop_front();
+    return value;
 }
 
 std::string quoted(const std::string &text) {
@@ -353,8 +350,8 @@ EU4_OBSERVER void eu4_gl_capture_shadow_issue(const char *kind, const char *sele
                invocation};
 }
 EU4_OBSERVER int eu4_gl_capture_shadow_drawable(Eu4GlDrawableSpec *out) {
-    const Blob *value = next_value(EU4_VALUE_DRAWABLE);
-    if (value == nullptr || value->size != sizeof *out) return 1;
+    const Blob *value = next_value(EU4_VALUE_DRAWABLE, sizeof *out);
+    if (value == nullptr) return 1;
     value->copy_to(reinterpret_cast<uint8_t *>(out));
     return 0;
 }
@@ -362,12 +359,9 @@ EU4_OBSERVER int eu4_gl_capture_shadow_presented(
     const void *, size_t, uint32_t width, uint32_t height, const char *digest,
     uint64_t, char *o_digest, size_t o_digest_size, uint32_t *o_width,
     uint32_t *o_height) {
-    const Blob *value = next_value(EU4_VALUE_PRESENT);
     Eu4ScenarioPresent original = {};
-    if (value == nullptr || value->size != sizeof original || digest == nullptr) {
-        g_incomplete = "no recorded original presentation";
-        return -1;
-    }
+    const Blob *value = next_value(EU4_VALUE_PRESENT, sizeof original);
+    if (value == nullptr) return -1;
     value->copy_to(reinterpret_cast<uint8_t *>(&original));
     const std::string sha256(original.sha256, sizeof original.sha256);
     if (o_digest != nullptr) std::snprintf(o_digest, o_digest_size, "%s", sha256.c_str());
@@ -380,21 +374,15 @@ EU4_OBSERVER int eu4_gl_capture_shadow_presented(
 
 namespace {
 
-int recall(int kind, const void **data, std::size_t *size) {
-    const Blob *value = next_value(kind);
-    if (value == nullptr) {
-        // These observations exist only where an adapter reads the original.
-        if (kind == EU4_VALUE_BUFFER || kind == EU4_VALUE_TEXTURE ||
-            kind == EU4_VALUE_TARGET || kind == EU4_VALUE_SCISSOR)
-            g_incomplete = "the candidate needs an observation that was not recorded";
-        return 0;
-    }
+int recall(int kind, std::size_t expected, const void **data, std::size_t *size) {
+    const Blob *value = next_value(kind, expected);
+    if (value == nullptr) return 0;
     // The caller copies before it asks again; one spare byte keeps data non-null.
     static std::vector<uint8_t> assembled;
     assembled.resize(value->size + 1);
     value->copy_to(assembled.data());
-    // Candidates read the extent from the end of a target; empty means unreadable.
-    if (kind == EU4_VALUE_TARGET && value->size != 0) {
+    // Candidates read the extent from the end of a target.
+    if (kind == EU4_VALUE_TARGET) {
         uint32_t extent[2] = {};
         if (value->size >= sizeof extent)
             std::memcpy(extent, assembled.data() + value->size - sizeof extent, sizeof extent);
@@ -418,23 +406,18 @@ void *required(void *library, const std::string &name) {
 }  // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 4)
-        refuse(2, "usage: eu4-scenario-host SCENARIO LIBRARY [EXECUTABLE]");
+    if (argc != 4) refuse(2, "usage: eu4-scenario-host SCENARIO LIBRARY EXECUTABLE");
     parse(argv[1]);
     map_recorded_memory();
-    if (argc == 4) load_image_text(argv[3]);
+    load_image_text(argv[3]);
 
     void *library = dlopen(argv[2], RTLD_NOW | RTLD_GLOBAL);
     if (library == nullptr) refuse(2, dlerror());
 
     const Blob *first = nullptr;
-    for (Recorded &call : g_calls) {
-        auto found = call.values.find(EU4_VALUE_DRAWABLE);
-        if (found != call.values.end() && !found->second.empty()) {
-            first = found->second.front();
-            break;
-        }
-    }
+    for (Recorded &call : g_calls)
+        if (first == nullptr && !call.values[EU4_VALUE_DRAWABLE].empty())
+            first = call.values[EU4_VALUE_DRAWABLE].front();
     Eu4GlDrawableSpec spec = {};
     if (first == nullptr || first->size != sizeof spec)
         refuse(2, "scenario records no original drawable");
@@ -457,7 +440,7 @@ int main(int argc, char **argv) {
     reinterpret_cast<void (*)(const Eu4LiveSite *, void *const *, int)>(
         required(library, "eu4_gl_shadow_bind"))(sites.data(), originals.data(), SITE_COUNT);
     // The one observer entry without a live counterpart.
-    reinterpret_cast<void (*)(int (*)(int, const void **, std::size_t *))>(
+    reinterpret_cast<void (*)(decltype(&recall))>(
         required(library, "eu4_gl_shadow_replay"))(recall);
 
     uint64_t replayed = 0;
@@ -472,12 +455,15 @@ int main(int argc, char **argv) {
         kRows[call.site].invoke(entry, call.args);
         ++replayed;
         if (g_issue.set || !g_incomplete.empty()) break;
+        for (const auto &values : call.values)
+            if (!values.second.empty())
+                g_incomplete = "the candidate left a recorded observation unused";
     }
 
     const char *status = !g_incomplete.empty() ? "incomplete" : g_issue.set ? "issue" : "clean";
-    std::printf("{\"status\": \"%s\", \"reason\": %s, \"calls\": %zu, \"replayed\": %llu, "
+    std::printf("{\"status\": \"%s\", \"reason\": %s, \"replayed\": %llu, "
                 "\"matched_presents\": %llu",
-                status, quoted(g_incomplete).c_str(), g_calls.size(),
+                status, quoted(g_incomplete).c_str(),
                 static_cast<unsigned long long>(replayed),
                 static_cast<unsigned long long>(g_matched_presents));
     if (g_issue.set)

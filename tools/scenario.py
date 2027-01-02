@@ -68,8 +68,8 @@ def parse(data: bytes) -> list[Call]:
                 raise ValueError("a replay scenario call does not end")
             calls.append(open_call)
             open_call = None
-        elif open_call is None and tag != _VALUE:
-            raise ValueError("a replay scenario effect belongs to no call")
+        elif open_call is None:
+            raise ValueError("a replay scenario record belongs to no call")
     if open_call is not None or not calls:
         raise ValueError("the replay scenario is incomplete")
     return calls

@@ -290,8 +290,7 @@ bool observe_shadow_capabilities(Call &call, uint8_t *master) {
     constexpr std::size_t kSnapshotBytes = kGfxMasterRasterSnapshotOffset +
         EU4_GFX_RASTER_SNAPSHOT_SIZE - kGfxMasterBlendSnapshotOffset;
     std::vector<uint8_t> recalled;
-    if (ok && recall_value(EU4_VALUE_ENGINE_STATE, recalled) &&
-        recalled.size() == kSnapshotBytes)
+    if (ok && recall_value(EU4_VALUE_ENGINE_STATE, recalled, kSnapshotBytes))
         std::memcpy(master + kGfxMasterBlendSnapshotOffset, recalled.data(),
                     kSnapshotBytes);
     else if (ok && g_image_base != 0) {
@@ -305,9 +304,10 @@ bool observe_shadow_capabilities(Call &call, uint8_t *master) {
         reinterpret_cast<QueryState>(
             g_image_base + kRvaGetOpenGLContextBlendState)(
             master + kGfxMasterBlendSnapshotOffset);
+    }
+    if (ok)
         record_value(EU4_VALUE_ENGINE_STATE, master + kGfxMasterBlendSnapshotOffset,
                      kSnapshotBytes);
-    }
     if (!set_current_context(previous)) {
         stop_restoration_failure(call.site, "original context restoration failed");
         return false;
@@ -2224,7 +2224,7 @@ bool shadow_prepare_set_scissor(Call &call, void **handle, const void *rectangle
 }
 void original_scissor(GLint (&box)[4]) {
     std::vector<uint8_t> recalled;
-    if (recall_value(EU4_VALUE_SCISSOR, recalled) && recalled.size() == sizeof box) {
+    if (recall_value(EU4_VALUE_SCISSOR, recalled, sizeof box)) {
         std::memcpy(box, recalled.data(), sizeof box);
         return;
     }

@@ -215,20 +215,18 @@ void record_end(const Call &call) {
     record_words(EU4_SCENARIO_END, {call.invocation});
 }
 
-void record_value(int kind, const void *data, std::size_t size, bool readable) {
-    if (g_observer.record == nullptr) return;
-    // An empty payload says the original could not be read. Payloads stay
-    // unprefixed so that a readback shares the blob of the input it equals.
-    const bool empty = !readable || size == 0;
+// Payloads stay unprefixed so that a readback shares the blob of the input it
+// equals. An unreadable original records nothing.
+void record_value(int kind, const void *data, std::size_t size) {
     record_words(EU4_SCENARIO_VALUE, {static_cast<uint64_t>(kind)},
-                 empty ? "" : data, empty ? 0 : size);
+                 size == 0 ? "" : data, size);
 }
 
-bool recall_value(int kind, std::vector<uint8_t> &out) {
+bool recall_value(int kind, std::vector<uint8_t> &out, std::size_t expected) {
     const void *data = nullptr;
     std::size_t size = 0;
     out.clear();
-    if (g_observer.recall == nullptr || !g_observer.recall(kind, &data, &size))
+    if (g_observer.recall == nullptr || !g_observer.recall(kind, expected, &data, &size))
         return false;
     const auto *bytes = static_cast<const uint8_t *>(data);
     out.assign(bytes, bytes + size);

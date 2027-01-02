@@ -444,6 +444,12 @@ The third review's fixes (run snapshots, recalled draw target size): census
 **103,439**, +41 (acquisition +6, qualification +11, tests +24), **11 below**
 the ceiling.
 
+The fourth review's fixes (verified copies of every input, strict original
+observations, a separate occupied status with one deadline, role-named copies):
+census **103,447**, +8 (live −15, acquisition +8, qualification −24, tests +39),
+**3 below** the ceiling. Removing value fallbacks that no recording used and
+sharing one drawable setup between the fixtures pays for most of the controls.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This
