@@ -321,7 +321,10 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
                   "placements": placement, "scenario_sha256": row["sha256"],
                   "scenario_bytes": row["bytes"], **provenance, "source": source}
         if drawn and host.get("issue", {}).get("kind") in _CONTENT_ISSUES:
-            _, reference = replayed(drawn[1], "original")
+            try:
+                _, reference = replayed(drawn[1], "original")
+            except TimeoutError as error:  # a diagnosis never costs the verdict
+                reference = {"status": "incomplete", "reason": str(error)}
             selectors = artifacts.gl_live_selectors()
             # Only a run that reproduces the recording can serve as reference.
             report["draws"] = compare_draws(

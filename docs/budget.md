@@ -206,15 +206,15 @@ instanced draw outside every hooked call.
 
 ### Inner loop tuning (2027-01-02)
 
-Census: **96,761**, +392 against 96,369 and **739 below** the unchanged ceiling.
+Census: **96,768**, +399 against 96,369 and **732 below** the unchanged ceiling.
 
 | Responsibility | Before | After | Net |
 | --- | ---: | ---: | ---: |
-| Acquisition (comparison of drawing calls, prompt, views) | 14,653 | 14,732 | +79 |
+| Acquisition (comparison of drawing calls, prompt, views) | 14,653 | 14,735 | +82 |
 | Live runtime (read a draw's target during replay) | 13,865 | 13,888 | +23 |
 | Qualification (replay host: state per draw, original functions) | 14,933 | 15,182 | +249 |
 | Agent, build, research | 5,183 | 5,187 | +4 |
-| Tests | 24,933 | 24,970 | +37 |
+| Tests | 24,933 | 24,974 | +41 |
 
 The growth pays for one thing: an assignment names the first drawing call whose
 GL state or pixels left the original, with both values. Without it the agent

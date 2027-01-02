@@ -191,13 +191,16 @@ class ScenarioReplayTests(unittest.TestCase):
                  str(second): {"gl": {"viewport": [0, 0, 4, 4]}, "changed": 3, "digest": "b"}}
         wrong = json.loads(json.dumps(drawn))
         wrong[str(second)] = {"gl": {"viewport": [0, 0, 4, 2]}, "changed": 2, "digest": "c"}
-        for name, reference, expected in (
-                ("clean", "clean", {"viewport": 1, "pixels_changed": 1}),
-                ("unusable", "incomplete", None)):
+        answer = lambda status: (f"""echo '{json.dumps(drawn)}' > "$4"; """
+                                 f"""echo '{{"status": "{status}", "reason": ""}}'""")
+        for name, original, expected in (
+                ("clean", answer("clean"), {"viewport": 1, "pixels_changed": 1}),
+                ("unusable", answer("incomplete"), None),
+                ("endless", "sleep 60", None)):
             with self.subTest(name):
                 host.write_text(f"""#!/bin/sh
 if [ "$5" = original ]; then
-  echo '{json.dumps(drawn)}' > "$4"; echo '{{"status": "{reference}", "reason": ""}}'
+  {original}
 else
   echo '{json.dumps(wrong)}' > "$4"; echo '{json.dumps(verdict)}'
 fi
@@ -206,9 +209,10 @@ fi
                 scratch = self.scratch / f"{name}-scratch"
                 scratch.mkdir()
                 report = self.run_replay(name + "-drawn", source, self.library, binary=host,
-                                         scratch=scratch)
+                                         scratch=scratch, timeout=10)
+                self.assertEqual(report["replay"], verdict)  # whatever the reference does
                 if expected is None:
-                    self.assertEqual(report["draws"]["unavailable"]["status"], reference)
+                    self.assertEqual(report["draws"]["unavailable"]["status"], "incomplete")
                     continue
                 self.assertEqual(report["draws"]["first"]["invocation"], second)
                 self.assertEqual(report["draws"]["differing"], expected)
