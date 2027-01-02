@@ -1503,8 +1503,10 @@ static void shadow_settle_scenario(Transaction &tx) {
                                   @"sha256": text(digest)}];
     } else {
         unlinkat(tx.directory, EU4_SCENARIO_FILE, 0);
+        // The last batches may pass the limit after the last append.
         if (g_shadow_issue_set)
-            shadow_mark_incomplete(&tx, @"shadow_scenario_unrecorded");
+            shadow_mark_incomplete(&tx, g_scenario.over_limit()
+                ? @"shadow_scenario_byte_limit" : @"shadow_scenario_unrecorded");
     }
 }
 

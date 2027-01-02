@@ -1492,7 +1492,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
 
     def test_running_situation_owns_its_command_file(self):
         def replaced(path):
-            path.write_text("speed 5\n")
+            path.write_bytes(b"speed 5\n\xff")
 
         for name, edit, kept in (("removed", lambda path: None, False),
                                  ("replaced", replaced, True)):
@@ -1518,7 +1518,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
               self.assertRaisesRegex(live_session.SessionError, "scenario_commands_exist"),
               live_session.settings(session)):
             self.fail("the launch proceeded")
-        self.assertEqual(commands.read_text(), "speed 5\n")
+        self.assertEqual(commands.read_bytes(), b"speed 5\n\xff")
 
     def test_direct_launch_forwards_game_arguments(self):
         root = support.scratch(self, prefix="launch-args-").resolve()

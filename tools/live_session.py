@@ -812,19 +812,19 @@ def prepare_commands(user_data: Path, speed: int, *, state: dict) -> None:
 
     `speed` unpauses, so no input is sent to the game.
     """
-    path, payload = user_data / COMMANDS, f"speed {speed}\n"
+    path, payload = user_data / COMMANDS, f"speed {speed}\n".encode()
     try:
-        with path.open("x") as stream:
+        with path.open("xb") as stream:
             state["commands"] = (path, payload)
             stream.write(payload)
     except FileExistsError as error:
         raise SessionError(f"scenario_commands_exist: {path}") from error
 
 
-def remove_commands(path: Path, payload: str) -> dict:
+def remove_commands(path: Path, payload: bytes) -> dict:
     """Remove the owned command file unless something else replaced it."""
     try:
-        if path.is_symlink() or path.read_text() != payload:
+        if path.is_symlink() or path.read_bytes() != payload:
             return {"path": str(path), "restored": False, "conflict": True}
         path.unlink()
     except OSError as error:

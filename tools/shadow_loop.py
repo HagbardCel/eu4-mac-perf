@@ -92,8 +92,8 @@ def verification(former: dict, shadow: dict) -> tuple[str, str | None]:
     """Whether a run shows the former discrepancy corrected, and if not why.
 
     The frame holding the former call has to be presented and match. Until then a
-    correction is pending if the run got past that call to another function's
-    discrepancy, and refused otherwise.
+    correction is pending if its function ran and another function's discrepancy
+    ended that frame first, and refused otherwise.
     """
     selector, issue = former.get("selector"), shadow.get("issue") or {}
     frame = former.get("site_presentation", 0)

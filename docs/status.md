@@ -38,9 +38,10 @@ and [evidence rules](evidence.md); the plan is
   [live exercise](plans/live-shadow-replay-loop.md) the coding assistant that
   developed the harness answered the assignments by hand. The inner loop's own
   agent has not yet corrected an authentic discrepancy.
-- Clean live coverage on 2027-01-02 with that branch: the paused Venice save
-  (`dsh-gl-b811k725`) and the same save running at speed 3 (`dsh-gl-lkogq8nb`,
-  222,223 calls), which needs [equal render
+- Clean live coverage on 2027-01-02 with that branch, in one loop run: the
+  Venice save running at speed 3 (`dsh-gl-ptogidzz`, 218,405 calls), Lübeck
+  paused (`dsh-gl-88cm_awa`) and Venice paused (`dsh-gl-npp9xmjj`). The running
+  game needs [equal render
   passes](knowledge/renderer/live-seams.md#scenario-record-and-replay).
 
 ## Migration orientation

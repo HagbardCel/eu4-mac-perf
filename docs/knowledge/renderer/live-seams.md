@@ -76,9 +76,10 @@ when it ends in an issue. The record format is declared in
   incomplete.
   The game's thread only copies each record; a serial queue, 16 batches of
   16 MB deep, computes the chunk digests in parallel and writes them in order.
-  A paused in-game situation records 1.5–1.9 GB and a running one 3.3 GB in
-  95 s (mostly input ranges and texture readbacks), so both need
-  `duration_ms` 105,000 and a `max_bytes` above that, up to 8 GiB.
+  The in-game situation records 1.5 GB up to its first missing function and
+  2.7–3.3 GB in a full `duration_ms` of 105,000, paused or running (mostly input
+  ranges and texture readbacks), so it needs a `max_bytes` above that, up to
+  8 GiB.
 - **Completeness.** Verification and replay require the recorded calls to end at
   the first issue and to match the observation's `top_level_sha256`, which the
   observer takes over (invocation, site) of every top-level call in order,
@@ -127,9 +128,10 @@ when it ends in an issue. The record format is declared in
   bytes, at most 12 levels). Ending the pass after every reconstructed call
   instead gave the same picture 12 times out of 12, different from the
   unsynchronized one. The clear and draw adapters therefore complete each call
-  with `glFinish` in both contexts. Comparison stays exact. With this, 24 of 24
-  replays of a second recording (205,548 calls) matched, and five live runs of
-  the same situation stayed clean.
+  with `glFinish` in both contexts. Comparison stays exact. With this, six live
+  runs of the same situation stayed clean. A seventh, `dsh-gl-e1b7fm9c`, had one
+  resolve skipped on purpose; 24 of 24 replays of its recording (204,944 calls)
+  with the intact library matched.
   Gameplay reaches about a quarter fewer calls in the same time.
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the
