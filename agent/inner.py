@@ -5,7 +5,7 @@ the same session until the trusted checker writes a receipt, the agent
 escalates, the checks are spent or the deadline passes. DSH owns the model and
 the session; nothing here runs goals or a second agent runtime.
 
-    python3 -m dsh.inner ASSIGNMENT
+    python3 -m agent.inner ASSIGNMENT
 """
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ import time
 from tools import assignment as assignments, evidence, process, scenario_check
 
 ROOT = Path(__file__).resolve().parent.parent
-DSH, PROFILE, PLUGIN = "0.2.2-rc.5", "eu4-inner", ROOT / "dsh/plugin"
-PATCH = ROOT / "dsh/profile/inner.patch.yml"
-BRIEF = ROOT / "dsh/inner.md"
+DSH, PROFILE, PLUGIN = "0.2.2-rc.5", "eu4-inner", ROOT / "agent/plugin"
+PATCH = ROOT / "agent/profile/inner.patch.yml"
+BRIEF = ROOT / "agent/inner.md"
 TOOL_ROWS = {"tool-fs", "tool-fs-search", "tool-executor-native", "tool-result-pruner"}
 INVOCATIONS = 3
 # A tool's worker stops what it runs at the deadline and on SIGTERM. Killing DSH
@@ -53,7 +53,7 @@ def compose(home: Path, dsh: str, environment: dict) -> None:
     profile = home / "profiles" / PROFILE
     link = profile / "node_modules/@eu4/dsh"
     if not link.exists() or link.resolve() != PLUGIN:
-        raise InnerError("the eu4-inner profile is not provisioned; run dsh/provision.sh")
+        raise InnerError("the eu4-inner profile is not provisioned; run agent/provision.sh")
     if _output([dsh, "--version"], environment).strip() != DSH:
         raise InnerError(f"install the pinned DSH {DSH}")
     overlay = PATCH.read_text(encoding="utf-8")
@@ -159,7 +159,7 @@ def run(path: Path, *, invocations: int = INVOCATIONS, dsh: str | None = None,
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
-        print("usage: python -m dsh.inner ASSIGNMENT", file=sys.stderr)
+        print("usage: python -m agent.inner ASSIGNMENT", file=sys.stderr)
         return 2
     try:
         result = run(Path(argv[1]).resolve())

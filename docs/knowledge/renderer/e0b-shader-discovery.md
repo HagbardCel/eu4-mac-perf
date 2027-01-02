@@ -22,7 +22,7 @@ Workload paths below are relative to `$EU4_EVIDENCE_ROOT`.
 | `research/g2/menu-frame/input` | `95710e4aeda7e9d0a67c9e1627e58f484954f7109d4e545f138e36865a273e1e` | 15 programs and 310 draws translated. 2 programs and 7 draws refused. |
 
 Inspect `research/g2/menu-frame/input` under the evidence root with the
-[workload inspection](../../../dsh/README.md#scientific-tools). The old five-program
+[workload inspection](../../operation.md#scientific-tools). The old five-program
 `translation-inventory.json` in that collection predates the current
 translator and is retained for provenance. In the current translator
 `prog-43` succeeds because the reachable uniform accesses fit within the

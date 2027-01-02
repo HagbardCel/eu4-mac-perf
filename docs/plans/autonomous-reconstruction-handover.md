@@ -125,7 +125,7 @@ unverified source context, reuses the bounded process runner, protects the
 retained research destination, and uses one common DSH policy for web and
 headless. The operator binding is `--live-candidate-metal`; per-run snapshot,
 closure, effective request and provenance behaviour are documented in
-[dsh/README.md](../../dsh/README.md#scientific-tools). The acceptance record and
+[docs/operation.md](../operation.md#scientific-tools). The acceptance record and
 the pending source-budget/boundary approval are in
 [status.md](../status-history.md#a1-autonomous-live-execution) and
 [budget.md](../budget-history.md#a1-autonomous-live-execution-census).

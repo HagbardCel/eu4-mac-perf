@@ -2,7 +2,7 @@
 
 Maintain the EU4 macOS harness, scientific tooling and safeguards. Stay within the requested task. Read the [source budget](docs/budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18) and §4 before source changes, verify under §6 and report under §8.
 
-Follow the [architecture](docs/architecture.md), [evidence rules](docs/evidence.md) and [operating guide](dsh/README.md). Inner-loop agents receive only their [brief](dsh/inner.md) and one assignment.
+Follow the [architecture](docs/architecture.md), [evidence rules](docs/evidence.md) and [operating guide](docs/operation.md). Inner-loop agents receive only their [brief](agent/inner.md) and one assignment.
 
 ## 1. Mission and authority
 
@@ -68,7 +68,7 @@ Each test checks a real, existing risk; aim for the fewest sensible tests. Exten
 
 ## 7. Live execution
 
-The outer loop launches EU4. External agents may also launch it, for harness work and evaluation; the offline agent never does. Launches need no approval, authorization or quota and may be repeated after a failure. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](dsh/README.md#background-isolation), which protect the operator's machine.
+The outer loop launches EU4. External agents may also launch it, for harness work and evaluation; the offline agent never does. Launches need no approval, authorization or quota and may be repeated after a failure. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](docs/operation.md#background-isolation), which protect the operator's machine.
 
 - Never bypass isolation: refuse or terminate on failure, never activate EU4, send global input or move unrelated windows. Every launch uses a private user directory; leave the operator's files alone and clean up only owned processes.
 - Never launch EU4 around the live tools. After an isolation failure or a change to the operator's files, stop, report it and do not launch again until the machine is restored.
