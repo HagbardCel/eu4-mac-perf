@@ -136,7 +136,9 @@ when it ends in an issue. The record format is declared in
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the
   call belongs to an earlier G effect. Other target formats are refused, as is
-  any enabled draw buffer other than the one read.
+  any enabled draw buffer other than the one read. In a shadow run the recorder
+  takes an instanced draw (`glDrawElementsInstancedARB`) like any other draw;
+  the other capture modes refuse it, as their workload cannot replay it.
 
 ### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_shadow_sites.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
 

@@ -123,7 +123,7 @@ add_executable(eu4-live-host validation/live_host.mm validation/shadow_controls.
   renderer/live/shadow_core.cpp
   renderer/gl/drawable.mm
   tools/capture/gl_observation.c tools/capture/gl_serialize.mm
-  tools/capture/gl_interpose.mm)
+  validation/recorder_probes.mm)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
 target_compile_options(eu4-live-host PRIVATE -fvisibility=hidden)
 target_link_options(eu4-live-host PRIVATE

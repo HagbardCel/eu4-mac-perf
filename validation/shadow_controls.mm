@@ -1224,6 +1224,7 @@ int eu4_gl_capture_shadow_probe_pending(void);
 int eu4_gl_capture_shadow_probe_open(void);
 void eu4_gl_capture_shadow_probe_rows(uint64_t invocation, int defect);
 void eu4_gl_capture_shadow_probe_settle(int site, uint64_t invocation);
+void eu4_gl_capture_shadow_probe_instanced(void);
 }
 
 extern "C" int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle) {
@@ -1337,6 +1338,33 @@ extern "C" int eu4_gl_capture_shadow_test_unfoldable(const char *directory) {
         }
     }
     return 1;
+}
+
+// A hooked call's instanced draw is recorded like any draw; one outside every
+// hooked call still ends the run.
+extern "C" int eu4_gl_capture_shadow_test_instanced(const char *directory) {
+    if (directory == nullptr || !eu4_gl_capture_shadow_probe_setup(directory))
+        return 0;
+    @autoreleasepool {
+        uint64_t invocation = 0;
+        if (!eu4_gl_capture_shadow_probe_enter(1, &invocation)) return 0;
+        eu4_gl_capture_shadow_probe_instanced();
+        eu4_gl_capture_shadow_probe_settle(1, invocation);
+        if (!eu4_gl_capture_shadow_probe_open()) return 0;
+        eu4_gl_capture_shadow_probe_instanced();
+        if (eu4_gl_capture_shadow_probe_open()) return 0;
+        NSData *data = [NSData dataWithContentsOfFile:
+            [[NSString stringWithUTF8String:directory]
+                stringByAppendingPathComponent:@"observation.json"]];
+        NSDictionary *report = data == nil ? nil :
+            [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        NSArray *submissions = report[@"submissions"];
+        return submissions.count == 2 &&
+            [submissions[0][@"invocation"] isEqual:@(invocation)] &&
+            submissions[0][@"unsupported"] == nil &&
+            [submissions[1][@"unowned"] isEqual:@"glDrawElementsInstancedARB"] &&
+            [report[@"reason"] isEqual:@"unowned_shadow_work"];
+    }
 }
 
 extern "C" void eu4_gl_capture_shadow_test_cleanup(void) {

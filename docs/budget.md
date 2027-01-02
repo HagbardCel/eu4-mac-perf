@@ -190,6 +190,20 @@ nothing to restore. What covers the purpose instead: the
 the game uses it, and the comparison of the operator's two files. The receipt
 keeps its format, so older recordings stay verifiable.
 
+### Instanced draws in shadow runs (2027-01-02, approved by the operator)
+
+The operator approved widening what the recorder accepts: a shadow run no longer
+ends at `glDrawElementsInstancedARB`. Census: **96,369**, +54 against 96,315.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (recorder) | 14,648 | 14,653 | +5 |
+| Qualification (native control and its probe) | 14,884 | 14,933 | +49 |
+
+Nothing is retired. The change itself is six lines; the rest is the
+[native control](../validation/shadow_controls.mm), which keeps the refusal of an
+instanced draw outside every hooked call.
+
 ### Reproducing the census
 
 The census script below is the working-tree census: it enumerates tracked paths
