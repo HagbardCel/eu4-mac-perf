@@ -79,9 +79,12 @@ when it ends in an issue. The record format is declared in
   `duration_ms` 105,000: recording roughly doubles the time to the issue, which
   has taken 85–89 s, and one 90 s run ended 1,880 calls short.
 - **Completeness.** Verification and replay require the recorded calls to end at
-  the first issue and to equal, per site, the observation's top-level calls
-  (folded counters plus kept rows). The presentation record holds the original's
-  width, height and digest.
+  the first issue and to match the observation's `top_level_sha256`, which the
+  observer takes over (invocation, site) of every top-level call in order,
+  including those of folded frames.
+- **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
+  scenario is refused by name. Presentation and draw target records both carry
+  width and height.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
   <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
   `eu4-scenario-host`, which maps the recorded addresses, loads the library,

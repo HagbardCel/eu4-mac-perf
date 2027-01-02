@@ -436,6 +436,10 @@ presentation size, close failure) were approved with one further live run and a
 ceiling of **103,450**. Census: **103,337**, +137 (acquisition +20, live +23,
 qualification +38, tests +56), **113 below** the ceiling.
 
+The second review's fixes (call order digest, draw target extent, `EU4SCN2`):
+census **103,398**, +61 (acquisition +10, live +9, qualification +14, tests +28),
+**52 below** the ceiling.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This
