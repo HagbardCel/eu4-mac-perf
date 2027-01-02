@@ -137,7 +137,7 @@ then ordered its review and merge. **581 below** that ceiling.
 
 ### Consolidation after phase 4 (2027-01-02)
 
-Census: **97,260**, -1,639 against phase 4. The ceiling can fall to **97,500**
+Census: **97,261**, -1,638 against phase 4. The ceiling can fall to **97,500**
 once this is merged. Each removal names what still covers its purpose:
 
 | Removed or reduced | Lines | What covers it now |
