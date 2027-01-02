@@ -968,6 +968,48 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw_indexed(
                               static_cast<GLint>(base_vertex));
 }
 
+// `_GfxDrawIndexedInstanced` (`0x15eac9c`): a nonpositive count selects
+// `master+0x68`; dirty uniforms are uploaded across the six shader slots,
+// dirty attributes are enabled for the current shader, then the 16-bit index
+// buffer is drawn with the given instance count.
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_draw_indexed_instanced(void **handle, std::int32_t count_arg,
+                                   std::int32_t instance_count) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the instanced-draw handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr ||
+        !eu4_live_range_readable(master, kGfxDrawMasterMinSize)) {
+        refuse("the instanced-draw master is null or unreadable");
+    }
+    const auto *bytes = static_cast<const std::uint8_t *>(master);
+    auto *writable = static_cast<std::uint8_t *>(master);
+    const std::int32_t effective_count =
+        gfx_effective_upload_count(load_i32(master, kGfxDrawIndexCountOffset), count_arg);
+    if (bytes[kDirtyOffset] != 0) {
+        const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+        if (shader == nullptr ||
+            !eu4_live_range_readable(shader, kGfxDrawShaderMinSize)) {
+            refuse("the current shader header is null or unreadable");
+        }
+        gl_upload_dirty_uniforms(master, shader);
+    }
+    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+    if (shader != nullptr && bytes[kGfxDrawVertexDirtyOffset] != 0) {
+        if (!eu4_live_range_readable(shader, kGfxDrawShaderMinSize)) {
+            refuse("the current shader header is unreadable");
+        }
+        gl_enable_vertex_attribute_arrays(master, shader);
+        writable[kGfxDrawVertexDirtyOffset] = 0;
+    }
+    glDrawElementsInstancedARB(
+        static_cast<GLenum>(load_u32(master, kGfxDrawModeOffset)),
+        static_cast<GLsizei>(effective_count), GL_UNSIGNED_SHORT, nullptr,
+        static_cast<GLsizei>(instance_count));
+}
+
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_buffers(
     void **handle, std::int32_t count, void *const *buffers, std::uint32_t first_slot,
     const std::uint32_t *offsets, const std::uint32_t *strides) {
@@ -1270,6 +1312,65 @@ eu4_gl_live_set_viewport(void *master, const void *viewport) {
     std::memcpy(master_bytes + 0xac, rect, 0x18);
     glViewport(load_i32(viewport, 0x10), load_i32(viewport, 0x14),
                load_i32(viewport, 0x04), load_i32(viewport, 0x00));
+}
+
+// `_GfxDraw2dLines` (`0x15ead87`): a connected line through `count` points in
+// target pixels, drawn without a program, which is bound again afterwards.
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_draw_2d_lines(void **handle, std::int32_t count, const float *points,
+                          const float *color, float width) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the line-draw handle is unreadable");
+    }
+    const void *master = *handle;
+    if (master == nullptr || !eu4_live_range_readable(master, kGfxDrawMasterMinSize)) {
+        refuse("the line-draw master is null or unreadable");
+    }
+    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+    if (!eu4_live_range_readable(shader, sizeof(std::uint32_t))) {
+        refuse("the line-draw program is unreadable");
+    }
+    if (!eu4_live_range_readable(color, 4 * sizeof(float)) ||
+        (count > 0 && !eu4_live_range_readable(
+                          points, static_cast<std::size_t>(count) * 2 * sizeof(float)))) {
+        refuse("the line-draw color or points are unreadable");
+    }
+    glUseProgram(0);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, load_u32(master, 0xb0), load_u32(master, 0xac), 0.0, 0.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glLineWidth(width);
+    glBegin(GL_LINES);
+    glColor4f(color[0], color[1], color[2], color[3]);
+    for (std::int32_t i = 0; i < count; ++i) {
+        glVertex2f(points[2 * i], points[2 * i + 1]);
+        // Interior points end one segment and start the next.
+        if (i != 0 && i + 1 < count) glVertex2f(points[2 * i], points[2 * i + 1]);
+    }
+    glEnd();
+    glUseProgram(load_u32(shader, kGfxShaderProgramOffset));
+}
+
+// `_GfxSetScissorRectangle` (`0x15ed0aa`): a left, top, right, bottom rectangle
+// in signed 16-bit target pixels, flipped against the current target height.
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_set_scissor(void **handle, const void *rectangle) {
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the scissor handle is unreadable");
+    }
+    const void *master = *handle;
+    std::int16_t edge[4];
+    if (master == nullptr || !eu4_live_range_readable(master, 0xb0) ||
+        !eu4_live_range_readable(rectangle, sizeof edge)) {
+        refuse("the scissor master or rectangle is unreadable");
+    }
+    std::memcpy(edge, rectangle, sizeof edge);
+    const int width = edge[2] - edge[0], height = edge[3] - edge[1];
+    glScissor(edge[0], load_i32(master, 0xac) - edge[3],
+              width < 0 ? 0 : width, height < 0 ? 0 : height);
 }
 
 extern "C" __attribute__((visibility("default"))) void

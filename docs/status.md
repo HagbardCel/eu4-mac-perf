@@ -9,14 +9,12 @@ and [evidence rules](evidence.md); the plan is
 [Phase 0](plans/live-shadow-outer-loop.md).
 
 - The site table covers 36 entries with reconstructed bodies, six with an
-  established ABI and an adapter but no body (`destroy_index_buffer`,
-  `generate_mipmaps`, `set_scissor`, `draw_indexed_instanced`, `draw_2d_lines`,
-  `update_vertex_buffer_multiple`) and four with an unestablished ABI that stop
-  the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
-- The six adapters have no body on this branch; each has native controls with
-  substitute bodies. The local branch `candidate/gl-loop` has bodies for
-  `draw_2d_lines` and `set_scissor`, both verified by later live runs. It is not
-  reviewed or promoted.
+  established ABI and an adapter, and four with an unestablished ABI that stop
+  the run. Exporting `eu4_gl_live_<selector>` activates one of the six. Three are
+  active, written by the offline agent: `draw_2d_lines`, `set_scissor` and
+  `draw_indexed_instanced`. `destroy_index_buffer`, `generate_mipmaps` and
+  `update_vertex_buffer_multiple` have no body; their adapters have native
+  controls with substitute bodies.
 - Accepted authentic run on 2027-01-01 at `b8eb18f3` through the loop
   (acquisition `dsh-gl-r7co228_`): 72 of 72 presentations matched, 35 entries
   reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
@@ -46,18 +44,18 @@ and [evidence rules](evidence.md); the plan is
   game needs [equal render
   passes](knowledge/renderer/live-seams.md#scenario-record-and-replay).
 - `"mode": "m"` runs the same loop for exclusive Metal, with G from the same build
-  as reference ([operation](operation.md#metal-mode)). Without a correction
-  Metal stops at call 84, a texture without its mip levels. With a sample
-  correction it matches 70 presentations offline and live, then refuses a base vertex
+  as reference ([operation](operation.md#metal-mode)). With the agent's sample
+  corrections Metal keeps all mip levels of a texture, matches 70 presentations
+  offline and then refuses a base vertex at call 24,527. The sample for that is
+  incomplete: the engine rule in `gfx_draw.cpp` still refuses it
   ([runs](plans/autonomous-inner-loop.md#metal-assignments)).
 - **Metal migration is open.** The operator approved the
   [G completion review](architecture.md#complete-g-before-resuming-metal-migration)
   on 2027-01-02, for the revision of PR #406. This is a decision to proceed, not
-  evidence that G is complete. Still open against its conditions: the six
+  evidence that G is complete. Still open against its conditions: the three
   entries without a body and the four with an unestablished ABI listed above, the
-  review of the two bodies on `candidate/gl-loop`, and clean live coverage beyond
-  the Venice save, which needed that branch. The loop still stops a Metal
-  assignment whose frame G does not replay itself.
+  review of the agent's bodies, and clean live coverage beyond the Venice save.
+  The loop still stops a Metal assignment whose frame G does not replay itself.
 - Metal renders framebuffer objects in GL's row order, which removed the
   sampled-target mirroring. Next for Metal: the differences that remain in the
   first map frame

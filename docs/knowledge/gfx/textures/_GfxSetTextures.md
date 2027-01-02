@@ -141,6 +141,10 @@ excluded offsets, and zero `input_differences` (`master+0xa8 = 4`,
 
 ## Projected base-level texture binding completion (2026-12-20)
 
+Superseded 2027-01-02: textures keep all their mip levels, so no texture is
+projected and binding looks up the registered resource alone. The record below
+describes the earlier behaviour.
+
 - After completing the direct Sprite `_GfxDraw` inv 4 at caller `0x14f6c1b`,
   M capture `evidence:dsh-metal-dpjq6exp/metal-live` (artifact SHA-256
   `19fda366...`) stopped at `_GfxSetTextures` (`0x15ecbf2`, caller

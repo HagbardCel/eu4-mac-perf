@@ -31,6 +31,7 @@
 #define GL_SRGB8_ALPHA8 0x8C43u
 #define GL_RGBA16F 0x881Au
 #define GL_NEAREST_FILTER 0x2600u
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703u
 #define GL_LINEAR_FILTER 0x2601u
 #define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1u
 #define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4Du
@@ -1868,23 +1869,27 @@ Eu4Status eu4_workload_admit_texture(const Eu4Texture *texture, char *reason,
     if (texture == NULL) {
         return fail(reason, reason_size, @"no texture descriptor was supplied");
     }
-    if (texture->level_count > 0 && texture->levels == NULL) {
+    if (texture->level_count == 0 || texture->level_count > INT32_MAX ||
+        texture->levels == NULL) {
         return fail(reason, reason_size,
                     @"the texture declares levels without descriptors");
     }
     const bool cube = texture->target == GL_TEXTURE_CUBE_MAP;
     if ((texture->target != GL_TEXTURE_2D && !cube) ||
-        texture->level_count != 1 || texture->base_level != 0 ||
-        texture->max_level != 0) {
+        texture->base_level != 0 || texture->max_level < 0 ||
+        static_cast<size_t>(texture->max_level) + 1u != texture->level_count) {
         return unsupported(reason, reason_size,
-                           @"incremental textures require single-level 2-D or cube storage");
+                           @"incremental textures require a contiguous mip chain from level zero");
     }
-    const Eu4TextureLevel *level = eu4_gfx_texture_level(texture, 0);
-    if (level == NULL) {
-        return fail(reason, reason_size, @"the texture declares no level zero");
+    /* A mipmapped filter makes the draw-time rule check every declared level. */
+    int32_t checked = 0;
+    if (eu4_gfx_mip_chain(texture, GL_LINEAR_MIPMAP_LINEAR, nullptr, &checked,
+                          nullptr) != EU4_MIP_CHAIN_OK ||
+        checked != texture->max_level) {
+        return unsupported(reason, reason_size,
+                           @"incremental textures require one halving mip chain from level zero");
     }
-    uint64_t payload = 0;
-    return level_payload(level, cube, true, &payload, reason, reason_size);
+    return validate_texture_set(texture, 1, reason, reason_size);
 }
 
 Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,

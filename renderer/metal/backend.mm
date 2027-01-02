@@ -3349,7 +3349,9 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
                              indexType:record.index_type
                            indexBuffer:indexes
                      indexBufferOffset:draw->draw.index_offset
-                         instanceCount:1];
+                         instanceCount:1
+                            baseVertex:draw->draw.base_vertex
+                          baseInstance:0];
     } else {
         [encoder drawPrimitives:primitive
                     vertexStart:(NSUInteger)draw->draw.first
@@ -3912,10 +3914,6 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "operation %zu is an instanced draw", i);
             }
-            if (draw->draw.indexed && draw->draw.base_vertex != 0) {
-                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "operation %zu uses a nonzero base vertex", i);
-            }
             if (draw->draw.indexed) {
                 const uint32_t width =
                     draw->draw.index_type == 0x1403u ? 2u :
@@ -4355,7 +4353,8 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
     }
     status = eu4_workload_admit_texture(texture, reason, reason_size);
     if (status != EU4_OK) return status;
-    const Eu4TextureLevel *base = eu4_gfx_texture_level(texture, 0);
+    const Eu4TextureLevel *base =
+        eu4_gfx_texture_level(texture, texture->base_level);
     MTLPixelFormat format = MTLPixelFormatInvalid;
     status = texture_pixel_format(base, &format, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -4364,6 +4363,7 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal device does not support BC textures");
     }
+    const int32_t depth = texture->max_level - texture->base_level;
     if (resources->textures.size() >= UINT32_MAX) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the texture table is full");
@@ -4386,7 +4386,7 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
     entry.format = format;
     entry.owner_target = -1;
     resources->textures.push_back(entry);
-    resources->texture_depths.push_back(0);
+    resources->texture_depths.push_back(depth);
     status = prepare_texture_resource(resources, next, &copy, reason,
                                       reason_size);
     if (status != EU4_OK) {

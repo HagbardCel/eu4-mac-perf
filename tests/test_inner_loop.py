@@ -62,6 +62,16 @@ def scripted_model(test, turns: list) -> tuple[str, list]:
     return f"http://127.0.0.1:{server.server_port}/v1", requests
 
 
+def remove_body(path: Path, symbol: str) -> None:
+    """Make one exported body missing again, if the repository has it."""
+    text = path.read_text()
+    at = text.find(f"{symbol}(")
+    if at < 0:
+        return
+    end = text.index("\n}\n", at) + 3
+    path.write_text(text[:text.rindex('extern "C"', 0, at)] + text[end:])
+
+
 def candidate_checkout() -> Path:
     """A fresh candidate repository with the editable bodies; its build is kept."""
     candidate = support.REPO_ROOT / ".build/inner-test/candidate"
@@ -70,6 +80,7 @@ def candidate_checkout() -> Path:
     for name in assignment.access(support.REPO_ROOT, "g")["editable"]:
         (candidate / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(support.REPO_ROOT / name, candidate / name)
+    remove_body(candidate / BODIES, "eu4_gl_live_draw_2d_lines")
     (candidate / ".gitignore").write_text(".build/\n")
     for command in (["init", "-q", "-b", "candidate"], ["add", "-A"],
                     ["-c", "user.name=test", "-c", "user.email=test@localhost",
@@ -143,7 +154,8 @@ exec "{self.dsh}" "$@"
     def test_recorded_issue_is_corrected_checked_and_committed(self):
         candidate = candidate_checkout()
         body = (support.REPO_ROOT / "validation/scenario_bodies.cpp").read_text()
-        body = body[body.index('extern "C"'):]
+        body = body[body.index('extern "C"'):body.index("// end of the substitute")].replace(
+            "substitute_draw_2d_lines", "eu4_gl_live_draw_2d_lines")
         endpoint, requests = scripted_model(self, [
             "I have not checked anything yet.",  # ends the turn; the loop resumes it
             ("read", {"file_path": "/etc/hosts"}),

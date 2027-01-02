@@ -168,7 +168,7 @@ set(EU4_GL_LIVE_SOURCES
   renderer/engine/gfx_set_vertex_buffers.cpp
   renderer/gl/drawable.mm)
 add_library(eu4-gl-live SHARED ${EU4_GL_LIVE_SOURCES})
-# The replay control runs the candidate with one substitute body.
+# The replay control decides itself which body the candidate has for one function.
 add_library(eu4-gl-live-control SHARED ${EU4_GL_LIVE_SOURCES}
   validation/scenario_bodies.cpp)
 foreach(target eu4-gl-live eu4-gl-live-control)

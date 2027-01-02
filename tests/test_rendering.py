@@ -633,6 +633,19 @@ class RenderingTests(unittest.TestCase):
         support.assert_refusal(self, "gl", directory, None, "invalid_input",
                                "span runs past")
 
+    def test_indexed_draws_add_the_base_vertex(self):
+        # Indices shifted up by one with a base vertex of -1 draw the same
+        # vertices; a backend that dropped the base vertex would run past them.
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        support.replace_resource(directory, document, "indices-full",
+                                 struct.pack("<6H", 1, 2, 3, 4, 5, 6))
+        for operation in document["operations"]:
+            if operation.get("draw", {}).get("indexed"):
+                operation["draw"]["base_vertex"] = -1
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
+
     def test_ordered_buffer_contents_transition(self):
         # An update changes contents without changing identity; destroy and
         # recreate preserves the attachment. The original geometry fills the

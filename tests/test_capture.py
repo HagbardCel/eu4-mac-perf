@@ -4542,6 +4542,16 @@ class ShadowCaptureTests(unittest.TestCase):
                     artifacts.gl_live_registration_inventory.cache_clear()
 
     def test_shadow_verifier_preserves_typed_missing_boundary_inputs(self):
+        # The library as it is without any optional body, whichever have one by now.
+        exported = artifacts._exported_symbols
+        optional = {f"_{row['body']}" for row in
+                    artifacts.gl_live_registration_inventory()["boundaries"].values()
+                    if "body" in row}
+        patcher = mock.patch.object(
+            artifacts, "_exported_symbols",
+            lambda *args, **options: exported(*args, **options) - optional)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         fixture = self.fixture()
         compiled, _installed_text, hooks = self.records(fixture)
 

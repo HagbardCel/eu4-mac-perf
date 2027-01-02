@@ -111,8 +111,8 @@ class ScenarioReplayTests(unittest.TestCase):
     def test_recorded_issue_reproduces_and_checks_a_body(self):
         source = self.acquired("acquired")
         for name, library, body, result in (
-                ("first", self.library, "right", "reproduced"),
-                ("second", self.library, "right", "reproduced"),
+                ("first", self.substitute, "absent", "reproduced"),
+                ("second", self.substitute, "absent", "reproduced"),
                 ("fixed", self.substitute, "right", "passed"),
                 ("wrong", self.substitute, "wrong", "different")):
             with self.subTest(name):
@@ -133,27 +133,27 @@ class ScenarioReplayTests(unittest.TestCase):
                          ("different", "frame_divergence"))
         # The verdict names what ran, whatever replaces it meanwhile, and a
         # library may share the host's file name.
-        rebuilt = Path(shutil.copy2(self.library, self.scratch / replay.SCENARIO_HOST.name))
+        rebuilt = Path(shutil.copy2(self.substitute, self.scratch / replay.SCENARIO_HOST.name))
         run = process.run
 
         def replaced(command, **options):
             if Path(command[0]).name in ("host", replay.SCENARIO_HOST.name):
-                shutil.copyfile(self.substitute, rebuilt)
+                shutil.copyfile(self.library, rebuilt)
                 (source / scenario.FILE).write_bytes(
                     without_call(self.stream, len(self.calls) - 1))
             return run(command, **options)
 
         with mock.patch.object(process, "run", replaced):
-            report = self.run_replay("rebuilt-out", source, rebuilt)
+            report = self.run_replay("rebuilt-out", source, rebuilt, "absent")
         self.assertEqual((report["result"], report["library"]["sha256"]),
                          ("reproduced",
-                          hashlib.sha256(self.library.read_bytes()).hexdigest()))
+                          hashlib.sha256(self.substitute.read_bytes()).hexdigest()))
         # A missing observation cannot pass, nor an unused one reproduce.
         for kind, copies in ((1, 0), (2, 0), (3, 0), (4, 0), (7, 0), (8, 0), (2, 2), (7, 2)):
             with self.subTest(kind=kind, copies=copies):
                 source = self.acquired(f"v{kind}{copies}", with_values(self.stream, kind, copies))
-                report = self.run_replay(f"v{kind}{copies}-out", source,
-                                         self.library if copies else self.substitute)
+                report = self.run_replay(f"v{kind}{copies}-out", source, self.substitute,
+                                         "absent" if copies else "right")
                 self.assertEqual(report["result"], "incomplete", report["replay"])
         # A draw target that is not its extent's pixels is no observation.
         target = next(offset for tag, offset, _ in records(self.stream)
@@ -234,10 +234,10 @@ fi
         present = candidate.gl_live_selectors().index("present")
         presented = next(call.invocation for call in self.calls if call.site == present)
         # Metal lacks the same body. G has to replay that frame before it is a reference.
-        for name, reference, refused in (("usable", self.substitute, False),
-                                         ("gap", self.library, True)):
+        for name, body, refused in (("usable", "right", False), ("gap", "absent", True)):
             with self.subTest(name):
-                report = self.run_replay(name, source, self.metal, reference=reference)
+                report = self.run_replay(name, source, self.metal, body,
+                                         reference=self.substitute)
                 self.assertEqual((report["result"], report["frame_end"]),
                                  ("reproduced", self.issue["invocation"]), report["replay"])
                 self.assertEqual("reference_failed" in report, refused)
