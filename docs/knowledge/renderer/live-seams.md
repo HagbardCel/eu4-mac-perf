@@ -82,10 +82,12 @@ when it ends in an issue. The record format is declared in
   the first issue and to match the observation's `top_level_sha256`, which the
   observer takes over (invocation, site) of every top-level call in order,
   including those of folded frames.
-- **Order.** Two live runs of the pinned situation made the same 47,855 calls,
-  equally many per function, but 45 loading-screen calls were shifted by one
-  position. A scenario is therefore checked only against its own observation,
-  never against another run's digest.
+- **Order.** Live runs of the pinned situation make the same 47,855 calls up to
+  the missing `_GfxDraw2dLines`, equally many per function, but not in one fixed
+  order. In `dsh-gl-ys1pruvt` one `update_vertex_buffer` call comes earlier during
+  loading than in `dsh-gl-jte9tt3a`, which shifts the calls up to its other place
+  by one position (333 positions hold another function). A scenario is therefore
+  checked only against its own observation, never against another run's digest.
 - **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
   scenario is refused by name. Presentation and draw target records both carry
   width and height. An original that could not be read leaves no value.
