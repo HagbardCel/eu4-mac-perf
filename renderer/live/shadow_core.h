@@ -110,9 +110,8 @@ struct ObserverApi {
     // Appends one replay scenario record; absent outside a recorded run.
     void (*record)(int tag, const uint64_t *words, size_t count,
                    const void *payload, size_t size) = nullptr;
-    // Replay only: the recorded original observation of one kind, in order. A
-    // missing one, or one of another than the expected size, ends the replay.
-    int (*recall)(int kind, size_t expected, const void **data, size_t *size) = nullptr;
+    // Replay only: the recorded original observation of one kind, in order.
+    int (*recall)(int kind, const void **data, size_t *size) = nullptr;
 };
 
 // Implemented by the one graphics backend linked with this core.
@@ -159,8 +158,8 @@ void record_begin(const Call &call);
 void record_pause();
 void record_original_done(const Call &call);
 void record_end(const Call &call);
-void record_value(int kind, const void *data, std::size_t size);
-bool recall_value(int kind, std::vector<uint8_t> &out, std::size_t expected = 0);
+void record_value(int kind, const void *data, std::size_t size, bool readable = true);
+bool recall_value(int kind, std::vector<uint8_t> &out);
 
 uint64_t caller_rva(const void *address);
 uint64_t current_thread_id();

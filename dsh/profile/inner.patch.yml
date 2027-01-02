@@ -1,0 +1,98 @@
+# The offline inner loop on DSH's headless profile: one assignment, one session,
+# no goals, presets, shell, jobs, web or auto-loaded instructions. The launcher
+# binds the assignment through the environment; the model cannot override it.
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      opencode-go:
+        apiKeyEnv: OPENCODE_GO_API_KEY
+
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: !!js process.env.EU4_DSH_PROVIDER ?? 'opencode-go'
+    model: !!js process.env.EU4_DSH_MODEL ?? 'deepseek-v4.1-flash'
+
+- insert:
+    - id: eu4-inner
+      name: '@eu4/dsh/inner'
+      config: !!js JSON.parse(process.env.EU4_INNER_BINDINGS)
+- id: approval
+  config:
+    policy: never
+- id: permission
+  config:
+    defaultPreset: inner
+    presets:
+      inner:
+        sandbox: workspace-write
+        approval: never
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+- id: spill-policy
+  config:
+    maxInlineTokens: 16000
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: skill
+  disabled: true
+- id: skill-filesystem
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: goal
+  disabled: true
+- id: goal-round-driver
+  disabled: true
+- id: command-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+- id: subagent
+  disabled: true
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: subagent-spawn-in-process
+  disabled: true
+- id: subagent-fork-in-process
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: mcp-resources
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: session-title-llm
+  disabled: true

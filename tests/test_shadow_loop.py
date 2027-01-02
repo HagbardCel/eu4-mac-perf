@@ -1,11 +1,11 @@
-"""The outer loop stops on the first run that is not clean."""
+"""The outer loop stops on a run that is not clean, or verifies one correction."""
 import json
 from pathlib import Path
 import tempfile
 import time
 import unittest
 
-from tools import live_session, shadow_loop
+from tools import live_session, scenario_check, shadow_loop
 
 
 def config(root: Path, situations: int = 2) -> dict:
@@ -34,7 +34,7 @@ class ShadowLoopTests(unittest.TestCase):
                     return {"ok": True, "shadow": {"outcome": outcomes[len(bindings) - 1]}}
 
                 outcome, results = shadow_loop.run(
-                    settings, time.time() + 600, acquire=acquire)
+                    settings, time.time() + 600, Path("library"), acquire=acquire)
                 self.assertEqual((outcome, len(results)), (expected, len(outcomes)))
             self.assertEqual(bindings[0]["mode"], "gl-shadow")
             # the acquisition must see time left in the bound deadline
@@ -44,36 +44,73 @@ class ShadowLoopTests(unittest.TestCase):
             self.assertEqual(set(bindings[0]["files"]),
                              set(shadow_loop.FILES.values()))
 
-    def test_candidate_may_change_bodies_but_not_the_harness(self):
+    def test_only_editable_candidate_files_are_built(self):
         with tempfile.TemporaryDirectory() as scratch:
-            trusted, candidate = Path(scratch, "trusted"), Path(scratch, "candidate")
-            harness = "renderer/live/gl_shadow_sites.cpp"
+            trusted, candidate, built = (Path(scratch, name) for name in
+                                         ("trusted", "candidate", "built"))
+            installer = "renderer/live/gl_live_install.cpp"
             body = "renderer/live/eu4_gl_live.cpp"
             for root in (trusted, candidate):
-                for name in (harness, body):
+                for name in (installer, body):
                     (root / name).parent.mkdir(parents=True, exist_ok=True)
                     (root / name).write_text("original")
             (candidate / body).write_text("new body")
-            shadow_loop.check_harness(candidate, trusted)
-            for name in (harness, "tools/capture/added.mm"):
-                (candidate / name).parent.mkdir(parents=True, exist_ok=True)
-                (candidate / name).write_text("always matched")
-                with self.assertRaisesRegex(ValueError, Path(name).name):
-                    shadow_loop.check_harness(candidate, trusted)
-                (candidate / name).write_text("original")
-        # every pattern names a real file, so a rename cannot empty the guard
-        for pattern in shadow_loop.HARNESS:
-            self.assertTrue(list(shadow_loop.TRUSTED.glob(pattern)), pattern)
+            (candidate / installer).write_text("reports every hook")
+            (candidate / "renderer/live/added.cpp").write_text("always matched")
+            identity = scenario_check.snapshot(candidate, built, trusted)
+            self.assertEqual((built / body).read_text(), "new body")
+            self.assertEqual((built / installer).read_text(), "original")
+            self.assertFalse((built / "renderer/live/added.cpp").exists())
+            self.assertEqual(list(identity["editable"]), [body])
+            self.assertEqual(scenario_check.unbuilt(candidate, trusted),
+                             ["renderer/live/added.cpp", installer])
+
+    def test_correction_must_pass_the_former_failure_live(self):
+        issue = {"kind": "missing_implementation", "selector": "draw_2d_lines",
+                 "invocation": 6, "site_presentation": 3, "detail": "d"}
+
+        def shadow(outcome, matched, dispatched, found=None):
+            return {"ok": True, "acquisition": "recorded", "shadow": {
+                "outcome": outcome, "issue": found,
+                "presentations": {"matched": matched},
+                "sites": {"draw_2d_lines": {"dispatched": dispatched}}}}
+
+        with tempfile.TemporaryDirectory() as scratch:
+            settings = {**config(Path(scratch).resolve(), 1),
+                        "inner": {"corrections": 1, "checks": 2, "minutes": 5}}
+            failed = shadow("discrepancy", 3, 0, issue)
+            for second, expected, verified in (
+                    (shadow("clean_coverage", 9, 4), "clean_coverage", True),
+                    # The frame with the former call never completed.
+                    (shadow("clean_coverage", 3, 4), "unverified", False),
+                    (shadow("clean_coverage", 9, 0), "unverified", False),
+                    (shadow("discrepancy", 3, 0, issue), "unverified", False),
+                    (shadow("discrepancy", 5, 2, issue), "discrepancy", True)):
+                runs, libraries = [failed, second], []
+
+                def acquire(operator, mode, *, selection):
+                    libraries.append(operator["candidateGl"]["path"])
+                    return runs[len(libraries) - 1]
+
+                outcome, results = shadow_loop.run(
+                    settings, time.time() + 600, Path("/before"), acquire=acquire,
+                    correct=lambda *_: (Path("/after"), {"stopped": "passed"}))
+                self.assertEqual((outcome, libraries), (expected, ["/before", "/after"]))
+                self.assertEqual(results[1]["correction"]["verified"], verified)
+            self.assertEqual(shadow_loop.run(
+                settings, time.time() + 600, Path("/before"),
+                acquire=lambda *_, **__: failed,
+                correct=lambda *_: (None, {"stopped": "escalated"}))[0], "discrepancy")
 
     def test_refused_run_and_exhausted_deadline_are_not_coverage(self):
         with tempfile.TemporaryDirectory() as scratch:
             settings = config(Path(scratch).resolve(), 1)
             refused = {"ok": False, "shadow": {"outcome": "clean_coverage"}}
             self.assertEqual(shadow_loop.run(
-                settings, time.time() + 600,
+                settings, time.time() + 600, Path("library"),
                 acquire=lambda *_, **__: refused)[0], "incomplete")
             self.assertEqual(shadow_loop.run(
-                settings, time.time() + 1,
+                settings, time.time() + 1, Path("library"),
                 acquire=self.fail), ("deadline", []))
             path = Path(scratch, "loop.json")
             path.write_text(json.dumps({**settings, "retries": 3}))

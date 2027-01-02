@@ -376,6 +376,7 @@ void *fake_o_create_index_buffer(void *handle, const void *data, std::uint32_t c
 // Original and substitute bodies for the optional adapters. `wrong` makes the
 // substitute omit or alter the one effect its adapter has to notice.
 bool g_test_wrong_body = false;
+GLuint g_test_o_name = 0;
 
 const std::uint8_t kTestVertexBytes[3][8] = {
     {1, 2, 3, 4, 5, 6, 7, 8}, {0}, {9, 10, 11, 12}};
@@ -479,20 +480,16 @@ void test_create_buffer(GLuint name) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-// The draw adapters read the original's render target, so it needs one.
-Eu4GlNativeDrawable *test_open_original() {
-    Eu4GlNativeDrawable *original = nullptr;
-    char reason[256] = {};
-    return eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
-                                       sizeof reason) == EU4_OK &&
-        eu4_gl_native_drawable_make_current(original) ? original : nullptr;
-}
-
 // One adapter, one substitute body: the expected issue kind, or none.
 bool test_optional_adapter(int site, bool wrong) {
     test_reset_shadow();
-    Eu4GlNativeDrawable *original = test_open_original();
-    if (original == nullptr) return false;
+    // The draw adapters read the original's render target, so it needs one.
+    Eu4GlNativeDrawable *original = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
+                                    sizeof reason) != EU4_OK ||
+        !eu4_gl_native_drawable_make_current(original))
+        return false;
     std::vector<uint8_t> master;
     if (!test_initialize_o_master(master) || !ensure_shadow_drawable()) return false;
     g_test_wrong_body = wrong;
@@ -576,8 +573,12 @@ void fake_o_lines_paint(void **, std::int32_t, const float *, const float *color
 // The draw check reads one colour buffer and refuses any other target of a write.
 extern "C" int eu4_gl_shadow_test_draw_target(void) {
     test_reset_shadow();
-    Eu4GlNativeDrawable *original = test_open_original();
-    if (original == nullptr) return 0;
+    Eu4GlNativeDrawable *original = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
+                                    sizeof reason) != EU4_OK ||
+        !eu4_gl_native_drawable_make_current(original))
+        return 0;
     GLuint framebuffer = 0, colors[2] = {};
     glGenFramebuffers(1, &framebuffer);
     glGenRenderbuffers(2, colors);
@@ -627,8 +628,13 @@ extern "C" int eu4_gl_shadow_test_record_scenario(const char *directory) {
     static std::uint16_t indices[3000];  // spans more than one payload chunk
     for (std::size_t i = 0; i < 3000; ++i) indices[i] = static_cast<std::uint16_t>(i);
     const int fd = open(directory, O_RDONLY | O_DIRECTORY);
-    Eu4GlNativeDrawable *original = test_open_original();
-    if (fd < 0 || !g_test_scenario.open(fd) || original == nullptr) return 0;
+    Eu4GlNativeDrawable *original = nullptr;
+    char reason[256] = {};
+    if (fd < 0 || !g_test_scenario.open(fd) ||
+        eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
+                                    sizeof reason) != EU4_OK ||
+        !eu4_gl_native_drawable_make_current(original))
+        return 0;
     g_observer.record = test_record;
     test_set_original(SITE_SET_VIEWPORT, reinterpret_cast<void *>(fake_o_set_viewport));
     test_set_original(SITE_CLEAR, reinterpret_cast<void *>(fake_o_clear_paint));
@@ -1018,8 +1024,12 @@ void fake_g_draw_2d_lines(void **, std::int32_t count, const float *vertices,
 
 extern "C" int eu4_gl_shadow_test_optional_body(void) {
     test_reset_shadow();
-    Eu4GlNativeDrawable *original = test_open_original();
-    if (original == nullptr) return 0;
+    Eu4GlNativeDrawable *original = nullptr;
+    char reason[128] = {};
+    if (eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
+                                    sizeof reason) != EU4_OK ||
+        !eu4_gl_native_drawable_make_current(original))
+        return 0;
     test_set_original(SITE_DRAW_2D_LINES,
                       reinterpret_cast<void *>(fake_o_draw_2d_lines));
     std::vector<uint8_t> master;

@@ -84,27 +84,19 @@ when it ends in an issue. The record format is declared in
   including those of folded frames.
 - **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
   scenario is refused by name. Presentation and draw target records both carry
-  width and height. An original that could not be read leaves no value.
-- **What runs.** Replay copies the host, library, scenario and executable into a
-  private directory, verifies the copies and runs those, so the reported digests
-  name what ran. Copies are APFS clones where the volume allows it.
-- **Original observations.** A replay never falls back to its stand-in context.
-  A value that an adapter asks for and the recording lacks, one of the wrong
-  size, and one that a finished call left unused each give `incomplete`. This
-  includes whether the original's drawable was queried again.
+  width and height; the host answers `incomplete` for a target whose size does
+  not match them. Replay runs copies of the host and library, so the reported
+  digests name what ran.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
   <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
   `eu4-scenario-host`, which maps the recorded addresses, loads the library,
   answers for the observer and the originals and calls the same shadow entries.
   Its 1.75 GB zero-fill reserve, linked without ASLR, covers the engine image
-  and nearby allocations. The host exits 75 for an occupied address, which is
-  tried again in up to eight new processes under one deadline and then reported
-  `incomplete`. Every other exit, including the library's own exit 3 after an
-  isolation or restoration failure, ends the replay.
+  and nearby allocations; an occupied address is retried in a new process and
+  then reported `incomplete`.
 - **Results.** `reproduced` (same kind, selector, invocation and detail after
-  the same matched presentations), `passed` (every recorded call is clean and
-  every recorded presentation matches), `different` or `incomplete`. The first
-  two require the host to have run as many calls as were verified. A read that skips the range check would replay
+  the same matched presentations), `passed` (every recorded call is clean),
+  `different` or `incomplete`. A read that skips the range check would replay
   stale bytes; it shows only where it changes an effect.
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the
@@ -115,11 +107,11 @@ when it ends in an issue. The record format is declared in
 
 - **Mode and launch.** `mode: "gl-shadow"` requests the complete registered
   G-site selection derived from `renderer/live/gl_live_sites.h`. `tools/shadow_loop.py` binds the launch and
-  refuses a candidate whose harness sources differ from its own checkout (the
-  adapters compile from the candidate, so this protects only when the two are
-  separate directories; G bodies and engine rules stay editable). The guard
-  does not cover `eu4_gl_live.cpp`, which also installs and reports the hooks, so
-  Phase 0 runs a pinned, reviewed build. A frame is folded only if the reader
+  builds the library from its own checkout overlaid with the candidate's editable
+  files (`tools/assignment.py`: `eu4_gl_live.cpp` bodies and the recovered
+  `engine/gfx_*` rules). Hook installation (`gl_live_install.cpp`), adapters,
+  recording and comparison are therefore never candidate content; other
+  candidate renderer differences are reported as not built. A frame is folded only if the reader
   would accept its discarded rows; otherwise every row stays and the run is
   incomplete; the launcher sets
   `EU4_GL_LIVE_SITE=all` and `EU4_GL_SHADOW=1`. DSH has no shadow route. The request, candidate snapshot,

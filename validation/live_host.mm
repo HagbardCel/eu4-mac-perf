@@ -3764,29 +3764,23 @@ void control_shadow_timing_controls() {
     if (window == nil || context == nil) return;
     [context makeCurrentContext];
     for (int settle = 1; settle >= 0; --settle) {
-        NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"eu4-shadow-timing-%d-%d", getpid(), settle]];
-        [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
-        [[NSFileManager defaultManager] createDirectoryAtPath:directory
-            withIntermediateDirectories:NO attributes:nil error:nil];
-        check(eu4_gl_capture_shadow_test_deadline(
-                  directory.fileSystemRepresentation, settle) == 1,
+        char directory[PATH_MAX];
+        check(mkdir_temp(directory, sizeof directory, "eu4-shadow-timing-") == 0,
+              c, "cannot create a scratch directory");
+        check(eu4_gl_capture_shadow_test_deadline(directory, settle) == 1,
               c, settle ? "cutoff did not settle the admitted invocation before publishing"
                         : "an unsettled invocation was published before the hard deadline");
-        [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:@(directory) error:nil];
     }
     {
-        NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"eu4-shadow-compaction-%d", getpid()]];
-        [[NSFileManager defaultManager] createDirectoryAtPath:directory
-            withIntermediateDirectories:NO attributes:nil error:nil];
-        check(eu4_gl_capture_shadow_test_compaction(
-                  directory.fileSystemRepresentation) == 1,
+        char directory[PATH_MAX];
+        check(mkdir_temp(directory, sizeof directory, "eu4-shadow-compaction-") == 0,
+              c, "cannot create a scratch directory");
+        check(eu4_gl_capture_shadow_test_compaction(directory) == 1,
               c, "clean matched frames were not folded into counters");
-        check(eu4_gl_capture_shadow_test_unfoldable(
-                  directory.fileSystemRepresentation) == 1,
+        check(eu4_gl_capture_shadow_test_unfoldable(directory) == 1,
               c, "a frame the reader would reject was folded away");
-        [[NSFileManager defaultManager] removeItemAtPath:directory error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:@(directory) error:nil];
     }
     eu4_gl_capture_shadow_test_cleanup();
     [NSOpenGLContext clearCurrentContext];

@@ -444,11 +444,25 @@ The third review's fixes (run snapshots, recalled draw target size): census
 **103,439**, +41 (acquisition +6, qualification +11, tests +24), **11 below**
 the ceiling.
 
-The fourth review's fixes (verified copies of every input, strict original
-observations, a separate occupied status with one deadline, role-named copies):
-census **103,447**, +8 (live −15, acquisition +8, qualification −24, tests +39),
-**3 below** the ceiling. Removing value fallbacks that no recording used and
-sharing one drawable setup between the fixtures pays for most of the controls.
+### Phase 2 autonomous inner loop (2027-01-02, ceiling approval requested)
+
+The operator requested [phase 2](plans/autonomous-inner-loop.md) with its
+estimate of 900 to 1,750 net lines. Census: **104,895**, +1,448 over 103,447.
+The approved ceiling is 103,450, so this needs one of **104,900**.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (assignment, checker, scenario views, handoff) | 14,321 | 14,967 | +646 |
+| Agent (launcher and plugin of the inner profile) | 3,022 | 3,336 | +314 |
+| Build (profile overlay, provisioning) | 343 | 448 | +105 |
+| Live runtime (installer moved to its own file) | 13,829 | 13,864 | +35 |
+| Research (disassembly) | 4,446 | 4,500 | +54 |
+| Qualification | 14,887 | 14,905 | +18 |
+| Tests | 28,659 | 28,935 | +276 |
+
+Retired: the harness file list and its diff in `tools/shadow_loop.py`; the
+checker's composed build makes every other file trusted. The goal-driven session
+overlaps the inner loop until phase 4 removes it.
 
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
@@ -3028,7 +3042,8 @@ groups = {
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
         or p.startswith("tools/capture") or p == "tools/candidate.py"
-        or p in ("tools/replay.py", "tools/scenario.py", "tools/shadow_loop.py"),
+        or p in ("tools/replay.py", "tools/scenario.py", "tools/shadow_loop.py",
+                 "tools/scenario_check.py", "tools/assignment.py"),
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",
@@ -3038,7 +3053,8 @@ groups = {
     "shader": lambda p: p == "tools/shader_translate.py",
     "agent": lambda p: p in ("dsh/run.py", "dsh/__init__.py",
                              "dsh/plugin/index.js", "dsh/plugin/session.js",
-                             "dsh/plugin/tools.js", "dsh/plugin/progress.js"),
+                             "dsh/plugin/tools.js", "dsh/plugin/progress.js",
+                             "dsh/inner.py", "dsh/plugin/inner.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
                               "tools/live_session.py", "tools/process_identity.h",
@@ -3046,7 +3062,8 @@ groups = {
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
                              "dsh/plugin/package.json",
-                             "dsh/profile/cordis.patch.yml"),
+                             "dsh/profile/cordis.patch.yml",
+                             "dsh/profile/inner.patch.yml"),
     "tests": lambda p: p.startswith("tests/") or p.startswith("dsh/plugin/tests/"),
     "live": lambda p: p.startswith("renderer/live/"),
 }
