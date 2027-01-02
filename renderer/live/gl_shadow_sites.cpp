@@ -2274,12 +2274,16 @@ void finish_optional_draw(Call &call, Body body) {
                     "shadow render target cannot be observed");
         return;
     }
+    const auto extent = [](const std::vector<uint8_t> &target) {
+        uint32_t size[2];
+        std::memcpy(size, target.data() + target.size() - sizeof size, sizeof size);
+        return std::to_string(size[0]) + "x" + std::to_string(size[1]);
+    };
     const auto differs = [&](const char *what, const std::vector<uint8_t> &o,
                              const std::vector<uint8_t> &g, const char *reason) {
         if (o == g) return false;
-        if (o.size() != g.size())
-            record_issue_effect(what, "target extent " + std::to_string(o.size()),
-                                "candidate extent " + std::to_string(g.size()));
+        if (extent(o) != extent(g))
+            record_issue_effect(what, "target " + extent(o), "candidate " + extent(g));
         else
             record_first_difference(what, o.data(), g.data(), o.size());
         stop_shadow("resource_divergence", call.site, reason);

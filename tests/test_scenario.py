@@ -13,14 +13,9 @@ from tools import capture, replay, scenario
 from tools.evidence import EvidenceError
 
 
-def observed(calls: list) -> list:
-    return [{"id": call.invocation, "site": call.site, "parent": 0} for call in calls]
-
-
-def without_call(stream: bytes, index: int) -> bytes:
-    """Drop one call's records, keeping the payloads later records refer to."""
-    offset, kept, call = 8, bytearray(stream[:8]), -1
-    inside = False
+def records(stream: bytes):
+    """(tag, offset, size) of each record after the magic."""
+    offset = 8
     while offset < len(stream):
         tag = stream[offset:offset + 1]
         if tag == b"K":
@@ -29,21 +24,40 @@ def without_call(stream: bytes, index: int) -> bytes:
             size = 9 + 4 * struct.unpack_from("<I", stream, offset + 5)[0]
         else:
             size = 6 + 8 * stream[offset + 1]
+        yield tag, offset, size
+        offset += size
+
+
+def without_call(stream: bytes, index: int) -> bytes:
+    """Drop one call's records, keeping the payloads later records refer to."""
+    kept, call, inside = bytearray(stream[:8]), -1, False
+    for tag, offset, size in records(stream):
         if tag == b"C":
             call, inside = call + 1, True
         if tag in (b"K", b"B") or not (inside and call == index):
             kept += stream[offset:offset + size]
         if tag == b"E":
             inside = False
-        offset += size
     return bytes(kept)
 
 
-def acquisition(directory: Path, issue: dict, stream: bytes, rows: list) -> Path:
+def with_words(stream: bytes, changes: dict) -> bytes:
+    """Overwrite (call index, word) values; word 0 also names the call's end."""
+    out, call = bytearray(stream), -1
+    for tag, offset, _ in records(stream):
+        call += tag == b"C"
+        for (index, word), value in changes.items():
+            if index == call and (tag == b"C" or (tag == b"E" and word == 0)):
+                struct.pack_into("<Q", out, offset + 6 + 8 * word, value)
+    return bytes(out)
+
+
+def acquisition(directory: Path, issue: dict, stream: bytes, calls: list) -> Path:
     directory.mkdir(exist_ok=True)
     (directory / scenario.FILE).write_bytes(stream)
     (directory / "observation.json").write_text(json.dumps({
-        "gl_shadow": {"issue": issue, "invocations": rows},
+        "gl_shadow": {"issue": issue, "top_level_sha256": hashlib.sha256(b"".join(
+            struct.pack("<QQ", call.invocation, call.site) for call in calls)).hexdigest()},
         "artifacts": [{"path": scenario.FILE, "bytes": len(stream),
                        "sha256": hashlib.sha256(stream).hexdigest()}]}))
     return directory
@@ -70,15 +84,14 @@ class ScenarioReplayTests(unittest.TestCase):
         self.issue = json.loads((recording / "recorded.json").read_text())
         self.stream = (recording / scenario.FILE).read_bytes()
         self.calls = scenario.parse(self.stream)
-        self.rows = observed(self.calls)
 
     def run_replay(self, name, source, library, body="right"):
         with mock.patch.dict(os.environ, {"EU4_SCENARIO_BODY": body}):
             return replay.replay_scenario(source, library, self.scratch / name)
 
-    def acquired(self, name, stream=None, issue=None, rows=None):
+    def acquired(self, name, stream=None, issue=None, calls=None):
         return acquisition(self.scratch / name, issue or self.issue,
-                           stream or self.stream, self.rows if rows is None else rows)
+                           stream or self.stream, calls or self.calls)
 
     def test_recorded_issue_reproduces_and_checks_a_body(self):
         source = self.acquired("acquired")
@@ -118,12 +131,22 @@ class ScenarioReplayTests(unittest.TestCase):
         # A stream that stops before the issue call cannot explain the issue.
         shorter = dict(self.issue, invocation=self.issue["invocation"] + 1)
         # Neither may a stream that lost a call, whichever reader checks it.
+        last, unordered = len(self.calls) - 1, "does not hold the observed calls in order"
+        other = next(at for at, call in enumerate(self.calls)
+                     if call.site != self.calls[0].site)
+        renumbered = self.calls[-1].invocation + 1
         for name, stream, issue, expected in (
                 ("short", self.stream, shorter, "does not end at the first issue"),
                 ("no-last", without_call(self.stream, len(self.calls) - 1), self.issue,
                  "does not end at the first issue"),
-                ("no-earlier", without_call(self.stream, 1), self.issue,
-                 "does not hold every observed call")):
+                ("no-earlier", without_call(self.stream, 1), self.issue, unordered),
+                ("swapped", with_words(self.stream, {
+                    (0, 1): self.calls[other].site, (other, 1): self.calls[0].site}),
+                 self.issue, unordered),
+                # Another call of the same site in place of the last one.
+                ("other-call", with_words(self.stream, {(last, 0): renumbered}),
+                 dict(self.issue, invocation=renumbered), unordered),
+                ("old-format", b"EU4SCN1\n" + self.stream[8:], self.issue, None)):
             with self.subTest(name):
                 source = self.acquired(name, stream, issue)
                 observation = json.loads((source / "observation.json").read_text())
@@ -131,8 +154,13 @@ class ScenarioReplayTests(unittest.TestCase):
                 capture._verify_shadow_scenario(
                     observation["artifacts"], observation["gl_shadow"], source,
                     integrity, scientific)
-                self.assertEqual((integrity, scientific),
-                                 ([f"the replay scenario {expected}"], []))
+                if expected is None:
+                    expected = "recorded in format EU4SCN1; record it again"
+                    self.assertEqual((integrity, scientific), (
+                        [], [f"the replay scenario is unreadable: {expected}"]))
+                else:
+                    self.assertEqual((integrity, scientific),
+                                     ([f"the replay scenario {expected}"], []))
                 with self.assertRaisesRegex(EvidenceError, expected):
                     self.run_replay(name + "-out", source, self.library)
         # The engine constants must come from the executable that was recorded.
@@ -143,13 +171,13 @@ class ScenarioReplayTests(unittest.TestCase):
             self.run_replay("moved-out", source, self.library)
         # An address no process can provide is refused rather than replayed.
         payload = b"x" * 8
-        stream = (b"EU4SCN1\n" + b"K" +
+        stream = (b"EU4SCN2\n" + b"K" +
                   struct.pack("<I32s", 8, hashlib.sha256(payload).digest()) + payload +
                   b"B" + struct.pack("<III", 8, 1, 0) +
                   record("C", 0xFFFFFFFF, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0) +
                   record("m", 0, 0x1000) + record("E", 0xFFFFFFFF, 1))
         source = self.acquired("occupied", stream, dict(self.issue, invocation=1),
-                               [{"id": 1, "site": 0, "parent": 0}])
+                               [scenario.Call(1, 0)])
         report = self.run_replay("occupied-out", source, self.library)
         self.assertEqual(report["result"], "incomplete")
         self.assertIn("occupied", report["replay"]["reason"])

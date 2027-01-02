@@ -17,7 +17,8 @@ typedef enum {
  * chunks, each kept once: 'K' defines the next chunk as u32 size, sha256[32]
  * and the bytes, and 'B' the next blob as u32 size, u32 count and the u32
  * indices of its chunks. */
-#define EU4_SCENARIO_MAGIC "EU4SCN1\n"
+/* Raise the digit with any change to a record or value layout. */
+#define EU4_SCENARIO_MAGIC "EU4SCN2\n"
 #define EU4_SCENARIO_FILE "scenario.bin"
 #define EU4_SCENARIO_CHUNK_BYTES 4096u
 typedef enum {
@@ -38,7 +39,7 @@ typedef enum {
     EU4_VALUE_BUFFER,          /* u8 readable, bytes */
     EU4_VALUE_TEXTURE,         /* u8 readable, level description, pixels */
     EU4_VALUE_SCISSOR,         /* int32[4] */
-    EU4_VALUE_TARGET,          /* u8 readable, RGBA8 pixels of the draw target */
+    EU4_VALUE_TARGET,          /* u8 readable, RGBA8 pixels, u32 width, height */
     EU4_VALUE_PRESENT,         /* Eu4ScenarioPresent */
 } Eu4ScenarioValue;
 

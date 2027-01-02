@@ -616,6 +616,9 @@ static bool g_shadow_invocation_overflow;
 // Records of clean matched frames, folded into per-site counters.
 static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *g_shadow_compacted_sites;
 static NSUInteger g_shadow_compacted;
+// (invocation, site) of each top-level call through the first issue, in order:
+// folded frames keep no rows that could bind a replay scenario to them.
+static CC_SHA256_CTX g_shadow_top_level;
 static bool g_shadow_issue_set;
 
 struct ShadowActiveFrame {
@@ -942,6 +945,7 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
         g_shadow_drawable_observed = false;
         g_shadow_compacted = 0;
         g_shadow_compacted_sites = [NSMutableDictionary dictionary];
+        CC_SHA256_Init(&g_shadow_top_level);
         if (g_shadow_invocations == nil) g_shadow_invocations = [NSMutableArray array];
         if (g_shadow_post_issue_invocations == nil)
             g_shadow_post_issue_invocations = [NSMutableArray array];
@@ -1035,6 +1039,10 @@ static int shadow_entered_impl(int site, uint64_t *invocation,
                 (g_shadow_issue_set ? g_shadow_post_issue_invocations.count : 0) + 1;
             *invocation = expected;
             if (parent == 0) active->forwarding = true;
+            if (parent == 0 && !g_shadow_issue_set) {
+                const uint64_t call[2] = {expected, static_cast<uint64_t>(site)};
+                CC_SHA256_Update(&g_shadow_top_level, call, sizeof call);
+            }
             if (g_shadow_active_depth < 64) {
                 ShadowActiveFrame &frame = g_shadow_active_frames[g_shadow_active_depth];
                 frame.invocation = *invocation;
@@ -1587,6 +1595,12 @@ static NSDictionary *shadow_report(const Transaction &tx) {
     if (g_shadow_post_issue_invocations.count > 0)
         report[@"post_issue"] = shadow_invocation_copy(g_shadow_post_issue_invocations);
     if (g_shadow_issue_set) {
+        CC_SHA256_CTX calls = g_shadow_top_level;
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256_Final(digest, &calls);
+        NSMutableString *hex = [NSMutableString string];
+        for (const unsigned char byte : digest) [hex appendFormat:@"%02x", byte];
+        report[@"top_level_sha256"] = hex;
         report[@"issue"] = @{
             @"kind": text(g_shadow_issue_kind),
             @"selector": text(g_shadow_issue_selector),

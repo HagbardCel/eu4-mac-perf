@@ -489,7 +489,11 @@ static bool read_bound_target(std::vector<uint8_t> &out) {
     if (width <= 0 || height <= 0 || width > 8192 || height > 8192 ||
         glGetError() != GL_NO_ERROR)
         return false;
-    out.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
+    // The extent follows the pixels, so equality covers it.
+    const uint32_t extent[2] = {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+    const std::size_t pixels = std::size_t{extent[0]} * extent[1] * 4u;
+    out.resize(pixels + sizeof extent);
+    std::memcpy(out.data() + pixels, extent, sizeof extent);
     return eu4_gl_read_framebuffer_color(
                static_cast<GLuint>(framebuffer), read_buffer, width, height, samples,
                static_cast<GLenum>(format), out.data()) == GL_NO_ERROR;

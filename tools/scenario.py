@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import hashlib
 import struct
 from typing import NamedTuple
 
 FILE = "scenario.bin"
-_MAGIC = b"EU4SCN1\n"
+_MAGIC = b"EU4SCN2\n"
 _CHUNK, _BLOB, _CALL, _END, _VALUE = b"KBCEv"
 _NO_BLOB = 0xFFFFFFFF
 # tag -> (word count, carries a payload)
@@ -24,6 +23,9 @@ class Call(NamedTuple):
 def parse(data: bytes) -> list[Call]:
     """Every recorded call in order. Raises ValueError unless the stream is whole."""
     if data[:len(_MAGIC)] != _MAGIC:
+        if data[:6] == _MAGIC[:6]:
+            version = bytes(data[:7]).decode("ascii", "replace")
+            raise ValueError(f"recorded in format {version}; record it again")
         raise ValueError("not a replay scenario")
     view = memoryview(data)
     offset, chunks, blobs, calls, open_call = len(_MAGIC), [], 0, [], None
@@ -78,14 +80,8 @@ def problem(calls: list[Call], shadow: dict) -> str | None:
     issue = shadow["issue"]
     if calls[-1].invocation not in (issue.get("invocation"), issue.get("parent")):
         return "the replay scenario does not end at the first issue"
-    # Every top-level call was observed: kept rows, or counted where folded.
-    rows = shadow["invocations"]
-    observed = Counter(row["site"] for row in rows if not row["parent"])
-    for site in shadow.get("compacted", {}).get("sites", []):
-        observed[site["site"]] += site["reached"] - site["nested"]
-    if Counter(call.site for call in calls) != +observed:
-        return "the replay scenario does not hold every observed call"
-    sites = {row["id"]: row["site"] for row in rows}
-    if any(sites.get(call.invocation, call.site) != call.site for call in calls):
-        return "the replay scenario disagrees with the observed calls"
+    # The observer digests the same calls, including those of folded frames.
+    recorded = b"".join(struct.pack("<QQ", call.invocation, call.site) for call in calls)
+    if hashlib.sha256(recorded).hexdigest() != shadow.get("top_level_sha256"):
+        return "the replay scenario does not hold the observed calls in order"
     return None

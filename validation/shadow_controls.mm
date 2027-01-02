@@ -592,12 +592,26 @@ extern "C" int eu4_gl_shadow_test_draw_target(void) {
     std::vector<uint8_t> pixels;
     const CGLContextObj context = CGLGetCurrentContext();
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    bool ok = read_draw_target(context, false, pixels) && pixels.size() == 64;
+    bool ok = read_draw_target(context, false, pixels) && pixels.size() == 72;
     glDrawBuffer(GL_COLOR_ATTACHMENT1);
     ok = ok && !read_draw_target(context, false, pixels);
     const GLenum both[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
     glDrawBuffers(2, both);
     ok = ok && !read_draw_target(context, false, pixels);
+    // Equal pixel bytes at another extent are another target.
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glClearColor(1, 0, 0, 1);
+    std::vector<uint8_t> extents[2];
+    for (int i = 0; i < 2; ++i) {
+        glBindRenderbuffer(GL_RENDERBUFFER, colors[0]);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, i == 0 ? 4 : 2, i == 0 ? 2 : 4);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+                                  GL_RENDERBUFFER, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ok = ok && read_draw_target(context, false, extents[i]) && extents[i].size() == 40;
+    }
+    ok = ok && extents[0] != extents[1] &&
+        std::equal(extents[0].begin(), extents[0].begin() + 32, extents[1].begin());
     CGLSetCurrentContext(nullptr);
     eu4_gl_native_drawable_close(&original);
     return ok ? 1 : 0;
