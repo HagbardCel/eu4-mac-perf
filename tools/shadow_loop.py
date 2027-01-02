@@ -4,16 +4,17 @@
 The loop runs the configured situations in order while they are clean. At a
 discrepancy it stops, unless the configuration admits the inner loop: then it
 reproduces the recording offline, hands it to one agent assignment, commits the
-passing change and repeats the situation, requiring the former failure point to
-be passed. Exit status is 0 for clean coverage, 1 for a discrepancy and 2
-otherwise.
+passing change and repeats the situation until the frame of the former failure
+is presented and matches. Exit status is 0 for clean coverage, 1 for a
+discrepancy and 2 otherwise.
 
     python3 -m tools.shadow_loop loop.json
 
 loop.json names executable, capture_library, placement_library, isolate_library,
 window_probe and candidate (the checkout to correct), deadline_seconds and a
 list of situations, each with name, duration_ms, max_bytes and limit_seconds
-(15..120) and optionally continue_save and game_arguments. `inner` is optional:
+(15..120) and optionally continue_save, game_arguments and speed (1..5, which
+starts a loaded save running instead of paused). `inner` is optional:
 corrections (assignments per loop), checks and minutes (per assignment). The
 launch needs the same display isolation and settings as every live acquisition.
 The library is built from this checkout plus the candidate's editable bodies.
@@ -55,8 +56,11 @@ def load(path: Path) -> dict:
     for situation in config["situations"]:
         if not {"name", "duration_ms", "max_bytes", "limit_seconds"} <= set(situation) \
                 <= {"name", "duration_ms", "max_bytes", "limit_seconds",
-                    "continue_save", "game_arguments"}:
+                    "continue_save", "game_arguments", "speed"}:
             raise ValueError("a situation names unknown or missing fields")
+        if "speed" in situation and (situation["speed"] not in range(1, 6)
+                                     or "continue_save" not in situation):
+            raise ValueError("speed is 1 to 5 and needs continue_save")
     return config
 
 
@@ -77,24 +81,33 @@ def operator(config: dict, situation: dict, deadline: float, library: Path) -> d
         deadline=deadline, limit=situation["limit_seconds"], workspace=candidate,
         files={role: Path(config[key]).resolve() for key, role in FILES.items()},
         mode="gl-shadow", game_arguments=situation.get("game_arguments", []),
-        continue_save=None if save is None else Path(save).resolve())
+        continue_save=None if save is None else Path(save).resolve(),
+        speed=situation.get("speed"))
     binding["candidateGl"] = {"path": str(library), "root": str(candidate / ".build"),
                               "workspace": str(candidate)}
     return binding
 
 
-def unverified(former: dict, shadow: dict) -> str | None:
-    """Why a run does not show the former discrepancy corrected, or None."""
-    # The frame holding the former call has to be presented and match.
-    required = former.get("site_presentation", 0) + (former.get("selector") != "present")
+def verification(former: dict, shadow: dict) -> tuple[str, str | None]:
+    """Whether a run shows the former discrepancy corrected, and if not why.
+
+    The frame holding the former call has to be presented and match. Until then a
+    correction is pending if its function ran and another function's discrepancy
+    ended that frame first, and refused otherwise.
+    """
+    selector, issue = former.get("selector"), shadow.get("issue") or {}
+    frame = former.get("site_presentation", 0)
     matched = (shadow.get("presentations") or {}).get("matched", 0)
-    site = (shadow.get("sites") or {}).get(former.get("selector")) or {}
-    if matched >= required and site.get("dispatched"):
-        return None
-    issue = shadow.get("issue") or {}
-    if all(issue.get(key) == former.get(key) for key in ("kind", "selector")):
-        return "the same discrepancy recurred"
-    return "the former failure point was not reached again"
+    site = (shadow.get("sites") or {}).get(selector) or {}
+    if site.get("dispatched"):
+        if matched >= frame + (selector != "present"):
+            return "verified", None
+        if (shadow.get("outcome") == "discrepancy" and issue.get("selector") != selector
+                and issue.get("site_presentation") == frame):
+            return "pending", "another discrepancy came before the end of its frame"
+    if issue.get("selector") == selector:
+        return "refused", "the same function still differs"
+    return "refused", "the former failure point was not reached again"
 
 
 def settle(document: dict) -> Path:
@@ -157,7 +170,7 @@ def run(config: dict, deadline: float, library: Path, *,
     """Return the loop outcome and one summary per started run."""
     results: list[dict] = []
     remaining = list(config["situations"])
-    corrections, former = config.get("inner", {}).get("corrections", 0), None
+    corrections, unverified = config.get("inner", {}).get("corrections", 0), []
     while remaining:
         situation = remaining[0]
         if deadline - time.time() < situation["limit_seconds"]:
@@ -173,12 +186,15 @@ def run(config: dict, deadline: float, library: Path, *,
                         "problems": [*result.get("operational", {}).get("problems", []),
                                      *result.get("scientific", {}).get("problems", [])],
                         "evidence": result.get("acquisition")})
-        if former is not None:
-            reason = unverified(former, shadow if result.get("ok") else {})
-            results[-1]["correction"] = {"verified": reason is None, "reason": reason}
-            if reason is not None:
+        checked = [(former, *verification(former, shadow if result.get("ok") else {}))
+                   for former in unverified]
+        if checked:
+            results[-1]["corrections"] = [
+                {"selector": former.get("selector"), "state": state, "reason": reason}
+                for former, state, reason in checked]
+            if any(state == "refused" for _, state, _ in checked):
                 return "unverified", results
-            former = None
+            unverified = [former for former, state, _ in checked if state == "pending"]
         if outcome == "clean_coverage":
             remaining.pop(0)
             continue
@@ -192,7 +208,7 @@ def run(config: dict, deadline: float, library: Path, *,
         results[-1]["assignment"] = record
         if library is None:
             return outcome, results
-        former = shadow["issue"]
+        unverified.append(shadow["issue"])
     return "clean_coverage", results
 
 

@@ -784,11 +784,10 @@ MappedObject *prepare_mapped_object(Call &call, void *object, ObjectKind kind,
                                     const char *stop_kind = "missing_producer") {
     if (object == nullptr) return nullptr;
     // The finish rules read this header, so it belongs to the call's inputs.
-    (void)eu4_live_range_readable(object, extent);
+    if (eu4_live_range_readable(object, extent))
+        snapshot_bytes(call, snapshot_slot, object, extent);
     MappedObject *mapping = find_mapping(object);
     if (mapping == nullptr || !same_object_kind(mapping->kind, kind)) {
-        if (snapshot_slot >= 0 && eu4_live_range_readable(object, extent))
-            snapshot_bytes(call, snapshot_slot, object, extent);
         stop_shadow(stop_kind, call.site, producer);
         return nullptr;
     }
@@ -799,6 +798,18 @@ template <typename Body>
 void finish_master_call(Call &call, Body body) {
     run_reconstructed(call, "candidate_refusal", body);
     if (!g_stopped) finish_master(call);
+}
+
+// The driver ends a render pass whenever it submits pending work, and where a
+// pass ends changes a few edge pixels of a multisampled target. Completing each
+// rendering call in both contexts gives both the same passes.
+template <typename Body>
+void finish_rendering_call(Call &call, Body body) {
+    glFinish();
+    finish_master_call(call, [&](Call &active) {
+        body(active);
+        glFinish();
+    });
 }
 
 // ---- state setters -------------------------------------------------------
@@ -1250,7 +1261,7 @@ bool shadow_prepare_clear(Call &call, void *handle, std::uint32_t flags, const f
 }
 
 void shadow_finish_clear(Call &call, void *, std::uint32_t flags, const float *) {
-    finish_master_call(call, [&](Call &) {
+    finish_rendering_call(call, [&](Call &) {
         eu4_gl_live_clear(&g_shadow_master, flags,
             call.snapshot[0].empty() ? nullptr
                 : reinterpret_cast<const float *>(call.snapshot[0].data()));
@@ -1424,13 +1435,13 @@ bool shadow_prepare_draw(Call &call, void **handle, std::int32_t, std::int32_t) 
 }
 
 void shadow_finish_draw(Call &call, void **, std::int32_t count_arg, std::int32_t first_arg) {
-    finish_master_call(call, [&](Call &) {
+    finish_rendering_call(call, [&](Call &) {
         eu4_gl_live_draw(&g_shadow_master, count_arg, first_arg);
     });
 }
 
 void shadow_finish_draw_indexed(Call &call, void **, std::int32_t count_arg, std::uint64_t, std::int32_t base_vertex) {
-    finish_master_call(call, [&](Call &) {
+    finish_rendering_call(call, [&](Call &) {
         eu4_gl_live_draw_indexed(&g_shadow_master, count_arg, 0, base_vertex);
     });
 }
@@ -1856,7 +1867,7 @@ void shadow_finish_create_shader(Call &call, void *result, void *) {
 bool prepare_add_shader(Call &call, void *shader, const char *source, bool vertex) {
     if (shader == nullptr) return true;
     MappedObject *mapping = prepare_mapped_object(
-        call, shader, ObjectKind::Shader, kShaderExtent, -1,
+        call, shader, ObjectKind::Shader, kShaderExtent, 1,
         "missing producer shader creation (_GfxCreateShader)");
     if (mapping == nullptr) return false;
     if (!snapshot_source(call, source)) {
@@ -1864,8 +1875,6 @@ bool prepare_add_shader(Call &call, void *shader, const char *source, bool verte
                     "shader source is null or unreadable");
         return false;
     }
-    if (eu4_live_range_readable(shader, kShaderExtent))
-        snapshot_bytes(call, 1, shader, kShaderExtent);
     if (!sync_shader_inputs(*mapping, shader)) {
         stop_shadow("unsupported_observation", call.site,
                     "shader inputs are unreadable");
@@ -1967,7 +1976,7 @@ void shadow_finish_create_vertex_buffer(Call &call, void *result, void *, const 
 bool shadow_prepare_destroy_vertex_buffer(Call &call, void *header) {
     if (header == nullptr) return true;
     MappedObject *mapping = prepare_mapped_object(
-        call, header, ObjectKind::VertexBuffer, kVertexExtent, -1,
+        call, header, ObjectKind::VertexBuffer, kVertexExtent, 0,
         "vertex-buffer destruction has no mapped shadow object",
         "unsupported_observation");
     if (mapping == nullptr) return false;
@@ -2141,7 +2150,7 @@ EU4_GL_SHADOW_SHADER_STAGE(add_pixel_shader, false)
 bool shadow_prepare_destroy_index_buffer(Call &call, void *header) {
     if (header == nullptr) return true;
     MappedObject *mapping = prepare_mapped_object(
-        call, header, ObjectKind::IndexBuffer, kIndexExtent, -1,
+        call, header, ObjectKind::IndexBuffer, kIndexExtent, 0,
         "index-buffer destruction has no mapped shadow object", "unsupported_observation");
     if (mapping == nullptr) return false;
     call.shadow_objects[0] = mapping->shadow;

@@ -1079,7 +1079,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         settings = user / "settings.txt"
         inline = support.SETTINGS_ORIGINAL
         newline = (b"graphics=\n{\n    fullScreen=yes\n    borderless=no\n    size=\n    {\n"
-                   b"        x=0\n        y=0\n    }\n}\nlanguage=english\nx=9\n")
+                   b"        x=0\n        y=0\n    }\n}\nlanguage=english\nx=9\n"
+                   b"autosave=\"MONTHLY\"\n")
         split = inline + b"outliner=\n{\n 2 3 4\n}\nlanguage=english\n"
         for index, original in enumerate((inline, newline, split)):
             with self.subTest(format=index):
@@ -1090,6 +1091,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 self.assertEqual(Path(record["backup"]).read_bytes(), original)
                 self.assertIn(b"fullScreen=no", settings.read_bytes())
                 self.assertIn(b"x=1728", settings.read_bytes())
+                self.assertIn(b'autosave="NEVER"', settings.read_bytes())
                 settings.write_bytes(settings.read_bytes().replace(
                     b"language=english", b"language=german"))
                 restored = live_session.restore_settings(record)
@@ -1100,7 +1102,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertIn(b"outliner=\n{\n 2 3 4\n}\n", settings.read_bytes())
         commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n"
                      b"\tborderless=no\r\n\tsize={\r\n"
-                     b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\n")
+                     b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\nautosave=\"YEARLY\"\r\n")
         settings.write_bytes(commented)
         record = live_session.prepare_windowed_settings(user, run_dir=root / "comment-run")
         self.assertIn(b"fullScreen = no # keep\r\n", settings.read_bytes())
@@ -1111,9 +1113,10 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             b"graphics={\r\n\tsize={\r\n\t\tx=1728\r\n\t\ty=1117\r\n\t}\r\n"
             b"\tmin_gui={\r\n\t\tx=1280\r\n\t\ty=720\r\n\t}\r\n\tfullScreen=no\r\n"
             b"\tborderless=yes\r\n}\r\noutliner={\r\n\t2 3 4 5 \r\n}\r\n"
-            b"primary_mapmode_names={\r\n\t{ GFX_mapmode_terrain }\r\n}\r\n")
+            b"primary_mapmode_names={\r\n\t{ GFX_mapmode_terrain }\r\n}\r\nautosave=\"NEVER\"\r\n")
         self.assertTrue(live_session.restore_settings(record, game_normalized=True)["restored"])
-        for line in (b"fullScreen=yes", b"borderless=no", b"x=0", b"y=0", b"x=1280", b"outliner={"):
+        for line in (b"fullScreen=yes", b"borderless=no", b"x=0", b"y=0", b"x=1280", b"outliner={",
+                     b'autosave="YEARLY"'):
             self.assertIn(line, settings.read_bytes())
         malformed = (
             ("missing", b"graphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
@@ -1132,6 +1135,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         )
         for name, document in malformed:
             with self.subTest(malformed=name):
+                document += b'autosave="NEVER"\n'
                 settings.write_bytes(document)
                 with self.assertRaisesRegex(live_session.SessionError, "settings_malformed"):
                     live_session.prepare_windowed_settings(user, run_dir=root / name)
@@ -1178,9 +1182,11 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 self.assertEqual(continuation["filename"], f"save games/{working.name}")
                 self.assertEqual(continuation["title"], "Venice 1444.11.11")
                 working.write_bytes(b"game wrote a save")
+                copied = working.with_name(f"{working.stem}_Backup.eu4")
+                copied.write_bytes(save.read_bytes())
                 session["launch_state"] = "terminated"
         self.assertEqual((user / "continue_game.json").read_bytes(), original_continue)
-        self.assertFalse(working.exists())
+        self.assertFalse(working.exists() or copied.exists())
         receipt = json.loads((root / "run/display-restoration.json").read_text())
         self.assertTrue(receipt["restored"], receipt)
         self.assertTrue(receipt["continuation"]["save_changed"], receipt)
@@ -1484,6 +1490,36 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertFalse(receipt["restored"])
         self.assertEqual(receipt["continuation"]["reason"], "termination unestablished")
 
+    def test_running_situation_owns_its_command_file(self):
+        def replaced(path):
+            path.write_bytes(b"speed 5\n\xff")
+
+        for name, edit, kept in (("removed", lambda path: None, False),
+                                 ("replaced", replaced, True)):
+            with self.subTest(name):
+                root, operator, primary, mocks, prepared = self._bounded_fixture("speed-")
+                operator["speed"] = 3
+                commands = primary.parent / live_session.COMMANDS
+                with (support.patch_live(mocks),
+                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
+                      mock.patch.object(original_process, "prepare", return_value=prepared),
+                      live_session.bounded(operator, root=root / "run") as session):
+                    with live_session.settings(session):
+                        self.assertEqual(commands.read_text(), "speed 3\n")
+                        edit(commands)
+                        session["launch_state"] = "terminated"
+                receipt = json.loads((root / "run/display-restoration.json").read_text())
+                self.assertEqual((commands.exists(), receipt["restored"]), (kept, not kept))
+        # A file that was there before is neither used nor removed.
+        with (support.patch_live(mocks),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
+              mock.patch.object(original_process, "prepare", return_value=prepared),
+              live_session.bounded(operator, root=root / "again") as session,
+              self.assertRaisesRegex(live_session.SessionError, "scenario_commands_exist"),
+              live_session.settings(session)):
+            self.fail("the launch proceeded")
+        self.assertEqual(commands.read_bytes(), b"speed 5\n\xff")
+
     def test_direct_launch_forwards_game_arguments(self):
         root = support.scratch(self, prefix="launch-args-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -1512,7 +1548,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
     def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
         real_write = live_session._atomic_write
         windowed = (b"graphics={\n    fullScreen=no\n    borderless=no\n    size={\n"
-                    b"        x=1728\n        y=1117\n    }\n}\nlanguage=english\n")
+                    b"        x=1728\n        y=1117\n    }\n}\nlanguage=english\n"
+                    b"autosave=\"NEVER\"\n")
         cases = (
             ("pre-replacement", support.SETTINGS_ORIGINAL,
              lambda p, _name: p.write_bytes(support.SETTINGS_ORIGINAL.replace(

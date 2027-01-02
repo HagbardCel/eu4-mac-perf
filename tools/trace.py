@@ -335,7 +335,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             None, mode if isinstance(mode, str) else "gl",
             None, [str(error)], outcome="not_started", settled=True,
             request_error=True)
-    cancelled, restore_signal = live_session.watch_sigterm()
+    cancelled, restore_signal = live_session.watch_cancellation()
     effective, effective_bytes, run_error = None, None, None
     session = {"launch_state": "not_started", "restored": False,
                "settings_owned": False}

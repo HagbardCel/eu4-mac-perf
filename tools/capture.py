@@ -37,7 +37,7 @@ SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
              "first": (0, 0x7FFFFFFF), "count": (1, 0x7FFFFFFF),
              "expected_width": (1, 8192), "expected_height": (1, 8192),
              "submissions": (1, 100000), "max_operations": (1, 100000),
-             "max_bytes": (1, 2**31), "duration_ms": (1, 120000), "start_clear": (1, 1),
+             "max_bytes": (1, 2**33), "duration_ms": (1, 120000), "start_clear": (1, 1),
              "uniform_probe": (0, 511), "frames": (1, 16), "startup": (1, 1),
              "skip_presentations": (1, 100000), "transfer": (1, 3)}
 BLIT_KINDS = ("glBlitFramebufferEXT", "glBlitFramebuffer")
@@ -811,7 +811,7 @@ def _direct_selection(selection: object, *, metal: bool) -> dict:
     return parsed
 
 
-SHADOW_SELECTORS = {"duration_ms": (1000, 120000), "max_bytes": (1, 2**31)}
+SHADOW_SELECTORS = {"duration_ms": (1000, 120000), "max_bytes": (1, 2**33)}
 
 
 def _shadow_selection(selection: object, *, verify: bool = False) -> dict:
@@ -3568,7 +3568,7 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                            *, frame: dict | None = None, direct: bool = False) -> str:
     if report.get("workload_problem") or not _digest(report.get("workload_sha256")):
         problem = report.get("workload_problem", "missing digest")
-        hint = " (increase selection.max_bytes, up to 2147483648)" if problem == "byte_limit" else ""
+        hint = " (increase selection.max_bytes, up to 8589934592)" if problem == "byte_limit" else ""
         raise EvidenceError(f"the candidate workload was not retained: {problem}{hint}")
     path = admitted_output_file(directory / "workload.json", directory)
     maximum = selection.get("max_bytes", 256 * 2**20)
@@ -4367,7 +4367,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     authorized = operator.get("modes") or [operator.get("mode") or "gl"]
     problems: list[str] = []
 
-    cancelled, restore_signal = live_session.watch_sigterm()
+    cancelled, restore_signal = live_session.watch_cancellation()
     root = None
     raw = None
     session = {"launch_state": "not_started", "restored": False,

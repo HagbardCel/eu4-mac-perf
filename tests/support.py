@@ -46,7 +46,7 @@ def depth_effect(descriptor: bytes) -> bytes:
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SETTINGS_ORIGINAL = (b"graphics={\n    fullScreen=yes\n    borderless=no\n"
                      b"    size={\n        x=0\n        y=0\n    }\n}\n"
-                     b"language=english\n")
+                     b"language=english\nautosave=\"YEARLY\"\n")
 TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
 SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"

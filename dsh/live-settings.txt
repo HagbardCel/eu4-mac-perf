@@ -7,3 +7,4 @@ graphics={
 	}
 }
 language="l_english"
+autosave="YEARLY"

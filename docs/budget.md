@@ -479,6 +479,31 @@ Retired: the harness file list and its diff in `tools/shadow_loop.py`; the
 checker's composed build makes every other file trusted. The goal-driven session
 overlaps the inner loop until phase 4 removes it.
 
+### Phase 3 live exercise of the loop (2027-01-02, approved with the merge of PR #402)
+
+The operator requested [phase 3](plans/live-shadow-replay-loop.md). Census:
+**105,238**, +278 over phase 2's 104,960. PR #402 asked for a ceiling of
+**105,300** and for the four changes below; the operator then ordered its review
+and merge. **62 below** that ceiling.
+[Phase 4](plans/live-shadow-replay-loop.md) removes about 6,000 lines again.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (launch control, verification, recording limits) | 14,986 | 15,109 | +123 |
+| Live runtime (equal passes, parallel recording, input evidence) | 13,849 | 13,865 | +16 |
+| Qualification | 14,883 | 14,884 | +1 |
+| Research (constants in a disassembly) | 4,505 | 4,515 | +10 |
+| Shared (loop, restoration) | 5,016 | 5,077 | +61 |
+| Tests | 29,008 | 29,075 | +67 |
+
+- **Observation of the original.** `glFinish` after each draw and clear also runs
+  in the original's context.
+- **Launch control.** A command file for `speed` and `autosave="NEVER"` during a
+  launch, both restored afterwards.
+- **Verification rule.** A correction stays pending while other functions'
+  discrepancies end its frame first, at most once per allowed correction.
+- **Recording limit.** 8 GiB instead of 2 GiB.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This

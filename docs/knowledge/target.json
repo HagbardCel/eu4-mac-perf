@@ -4,6 +4,7 @@
   "default_executable": "/Applications/EuropaUniversalisIV/eu4.app/Contents/MacOS/eu4",
   "image_base": 4294967296,
   "text_rva": {"start": "0x9d00", "end": "0x18c1687"},
+  "constants_end_rva": "0x1c48000",
   "code_windows": {
     "_GfxSetConstantBuffer": {
       "entry_rva": "0x15ec36a",

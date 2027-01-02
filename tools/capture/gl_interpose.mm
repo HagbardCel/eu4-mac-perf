@@ -171,7 +171,7 @@ static void initialise(void) {
         @"first": @[@0, @(INT32_MAX)], @"count": @[@1, @(INT32_MAX)],
         @"expected_width": @[@1, @8192], @"expected_height": @[@1, @8192],
         @"submissions": @[@1, @100000], @"max_operations": @[@1, @100000],
-        @"max_bytes": @[@1, @(2LL << 30)], @"duration_ms": @[@1, @120000],
+        @"max_bytes": @[@1, @(8LL << 30)], @"duration_ms": @[@1, @120000],
         @"start_clear": @[@1, @1], @"uniform_probe": @[@0, @511],
         @"frames": @[@1, @16], @"startup": @[@1, @1], @"skip_presentations": @[@1, @100000],
         @"transfer": @[@1, @3],
@@ -1503,8 +1503,10 @@ static void shadow_settle_scenario(Transaction &tx) {
                                   @"sha256": text(digest)}];
     } else {
         unlinkat(tx.directory, EU4_SCENARIO_FILE, 0);
+        // The last batches may pass the limit after the last append.
         if (g_shadow_issue_set)
-            shadow_mark_incomplete(&tx, @"shadow_scenario_unrecorded");
+            shadow_mark_incomplete(&tx, g_scenario.over_limit()
+                ? @"shadow_scenario_byte_limit" : @"shadow_scenario_unrecorded");
     }
 }
 
@@ -1891,9 +1893,14 @@ static void begin_transaction(void *caller, NSString *boundary) {
     g_acquisition = new Transaction{};
     start(*g_acquisition.load(), caller);
     g_acquisition.load()->report[@"start"] = boundary;
-    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t)g_config.duration_ms * NSEC_PER_MSEC),
-        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), nullptr, acquisition_deadline);
+    // dispatch_after may fire a tenth of the interval late.
+    static dispatch_source_t deadline;
+    deadline = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, DISPATCH_TIMER_STRICT,
+                                      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    dispatch_source_set_timer(deadline, dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)g_config.duration_ms * NSEC_PER_MSEC), DISPATCH_TIME_FOREVER, 0);
+    dispatch_source_set_event_handler_f(deadline, acquisition_deadline);
+    dispatch_resume(deadline);
 }
 
 /* Only the documented Cocoa message is used as a presentation boundary.

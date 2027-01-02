@@ -52,6 +52,7 @@ _COLUMNS = ("f.entry_rva, f.entry_rva_int, f.kind, f.name_mangled, "
 _RVA = re.compile(r"0[xX][0-9a-fA-F]+")
 # An instruction or symbol line of llvm-objdump output.
 _LISTING = re.compile(r"\s*[0-9a-f]{6,}(:| <)")
+_OPERAND = re.compile(r"## 0x([0-9a-f]+)\b.*")
 _EMULATION_RVA = re.compile(r"0[xX][0-9a-fA-F]{1,12}")
 _ADDRESS_TEXT = re.compile(r"0[xX][0-9a-fA-F]{1,16}")
 _REGISTER_TEXT = re.compile(r"0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20}")
@@ -511,6 +512,15 @@ def _disassemble(connection: sqlite3.Connection, document: dict, kind: str,
     addresses = [int(line.split()[0].rstrip(":"), 16) - base for line in lines]
     high = next((rva for rva in addresses if rva >= low + limit), high)
     lines = [line for rva, line in zip(addresses, lines) if rva < high]
+    with executable.open("rb") as image:
+        def constant(match: re.Match) -> str:
+            # Code and constants lie at their RVA in the file; writable data is left out.
+            rva = int(match[1], 16) - base
+            if not text_end <= rva < int(target["constants_end_rva"], 16):
+                return match[0]
+            image.seek(rva)
+            return f"{match[0]} = {image.read(16).hex(' ')}"
+        lines = [_OPERAND.sub(constant, line) for line in lines]
     document.update(status="present", result={
         "start_rva": _rva(low), "end_rva": _rva(high),
         "name": (row["name_demangled"] or row["name_mangled"]) if row is not None else None,
