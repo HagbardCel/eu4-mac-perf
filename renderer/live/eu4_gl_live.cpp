@@ -1353,7 +1353,6 @@ eu4_gl_live_draw_2d_lines(void **handle, std::int32_t count, const float *points
     glEnd();
     glUseProgram(load_u32(shader, kGfxShaderProgramOffset));
 }
-// end lines
 
 // `_GfxSetScissorRectangle` (`0x15ed0aa`): a left, top, right, bottom rectangle
 // in signed 16-bit target pixels, flipped against the current target height.
