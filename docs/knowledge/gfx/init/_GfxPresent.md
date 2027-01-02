@@ -1166,3 +1166,21 @@ differing pixels after normalizing row origin. The second receipt counts two
 presentations, but its image still comes from the first presentation.
 Second-frame pixels and offscreen resolve content remain unobserved.
 See [the capability review](../textures/_GfxResolve.md#window-11-default-drawable-msaa-experiment).
+
+### 8x multisampling and edge coverage in replay (2027-01-02)
+
+The live default is 8x MSAA. In the recorded Venice scene only the window is
+multisampled: all 40 engine render targets request 0 samples. The Metal backend
+admits 1, 4 and 8 samples and refuses other counts, including 2x, which the Metal
+settings query still reports as supported. Native controls cover creation,
+clears, resolves and standalone copies at 4x and 8x, and presentation of an 8x
+back buffer. Shared fixtures give exact GL/Metal results at both counts for
+partial clears, resolve rounding, a slanted edge, standalone copies and resolves
+into single-sample targets.
+
+A slanted edge in an offscreen multisampled target is exact only when both
+renderers use the same row order, because the sample positions are not
+vertically symmetric. With top-down Metal offscreen targets, before PR #407, a
+synthetic fixture on an Apple M5 Max differed on 83 pixels at 4x and 113 at 8x
+(64x64); Metal drawing the mirrored triangle, flipped back, matched GL on every
+pixel. With GL's row order it is exact.

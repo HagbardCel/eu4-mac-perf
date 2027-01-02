@@ -346,7 +346,7 @@ class RenderingTests(unittest.TestCase):
             "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
                 "name", "OtherSampler"), "not consumed"),
             "unsupported sample count": (lambda d: (
-                d["target"].update(samples=8, initialization="clear",
+                d["target"].update(samples=2, initialization="clear",
                                    clear_color=[0.0, 0.0, 0.0, 1.0]),
                 d["target"].pop("initial_color", None),
                 d["target"].pop("initial_layout", None),
@@ -2490,13 +2490,15 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         metal_out, _, _ = support.replay_run(self, "metal", directory)
         self.assertEqual((gl_out / "result.bgra").read_bytes(), expected_quad)
         self.assertEqual((metal_out / "result.bgra").read_bytes(), expected_quad)
-        # Gate F: Metal resolves a 4x multisample transfer source before blitting.
-        doc["targets"][0]["samples"] = 4
-        support.write_workload(directory, doc)
-        gl_msaa, _, _ = support.replay_run(self, "gl", directory)
-        metal_msaa, _, _ = support.replay_run(self, "metal", directory)
-        self.assertEqual((gl_msaa / "result.bgra").read_bytes(), expected_quad)
-        self.assertEqual((metal_msaa / "result.bgra").read_bytes(), expected_quad)
+        # Gate F: Metal resolves a multisample transfer source before blitting.
+        for samples in (4, 8):
+            with self.subTest(samples=samples):
+                doc["targets"][0]["samples"] = samples
+                support.write_workload(directory, doc)
+                gl_msaa, _, _ = support.replay_run(self, "gl", directory)
+                metal_msaa, _, _ = support.replay_run(self, "metal", directory)
+                self.assertEqual((gl_msaa / "result.bgra").read_bytes(), expected_quad)
+                self.assertEqual((metal_msaa / "result.bgra").read_bytes(), expected_quad)
 
     def test_r3_full_transfer_init_ordering_and_r4_observation_admission(self):
         support.hosts(self)
@@ -2587,31 +2589,37 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                                        first_operation=0, operation_count=6)
         self.assertEqual(cmp_obs["status"], "exact", cmp_obs)
 
-    def test_w10_msaa_partial_clear_standalone_copy_and_l8_rgb8_uploads(self):
-        support.hosts(self)
-        # C1: 4x MSAA scissored partial clear must match GL (clear pipeline sampleCount=4),
-        # and so must the rounding of a resolve: half covered pixels average 100 and 255.
+    def _multisample_clear_and_copy(self, samples):
+        # C1: a multisampled scissored partial clear must match GL (clear pipeline sample count),
+        # and so must the rounding of a resolve (half covered pixels average 100 and 255)
+        # and a slanted edge, whose covered samples depend on the row order.
         d1, doc1 = support.ordered_fixture(support.scratch(self))
         support.fill_program(d1, doc1)
         support.add_resource(d1, doc1, "q-half", support.quad_geometry(x1=0.25))
         support.add_resource(d1, doc1, "u-blue", struct.pack("<4f", 0, 0, 100 / 255, 1))
-        doc1["targets"] = [support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=4)]
+        support.add_resource(d1, doc1, "q-slant", struct.pack("<6f", -0.93, -0.87, 0.91, -0.31, -0.23, 0.89))
+        support.add_resource(d1, doc1, "u-white", struct.pack("<4f", 1, 1, 1, 1))
+        doc1["targets"] = [support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=samples)]
         doc1["output"] = "ms"
         doc1["operations"] = [{
             "kind": "clear", "target": "ms", "mask": 0x4000,
             "color": [1.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
             "state": support.render_state(scissor=[0, 0, 2, 2]),
         }, support.draw_operation("ms", "fill", attributes=[support.attribute(buffer="q-half")],
-                                  uniforms=[support.colour_uniform("u_Color", "u-blue")])]
+                                  uniforms=[support.colour_uniform("u_Color", "u-blue")]),
+            support.draw_operation("ms", "fill", attributes=[support.attribute(buffer="q-slant")],
+                                   uniforms=[support.colour_uniform("u_Color", "u-white")],
+                                   draw={"mode": 4, "first": 0, "count": 3, "indexed": False,
+                                         "base_vertex": 0, "instance_count": 1})]
         p1 = support.translated(self, d1, doc1)
-        schedule = [(0, 0), (1, 0)]
+        schedule = [(0, 0), (1, 0), (2, 0)]
         g1, _, mg1 = support.replay_run(self, "gl", d1, observations=schedule)
         m1, _, mm1 = support.replay_run(self, "metal", d1, p1, observations=schedule)
         compared = compare_observations(mg1, mm1, reference_dir=g1, candidate_dir=m1,
-                                        first_operation=0, operation_count=2)
+                                        first_operation=0, operation_count=3)
         self.assertEqual(compared["status"], "exact", compared)
 
-        # C3: 4x MSAA target -> standalone 2D texture transfer preserves vertical orientation
+        # C3: a multisampled target -> standalone 2D texture transfer preserves vertical orientation
         # vs GL when sampled by a downstream draw; standalone R32F transfer refuses cleanly.
         d2, doc2 = support.ordered_fixture(support.scratch(self))
         for res, data in (
@@ -2620,7 +2628,7 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
             support.add_resource(d2, doc2, res, data)
         doc2["programs"] = [{"id": "sample", "vertex": {"source": "vs-s"}, "fragment": {"source": "fs-s"}}]
         doc2["targets"] = [
-            support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=4),
+            support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=samples),
             support.ordered_target("out", clear=[0.0, 0.0, 0.0, 1.0]),
         ]
         doc2["textures"] = [{
@@ -2692,6 +2700,12 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                                           reference_dir=gl_out, candidate_dir=metal_out,
                                           first_operation=0, operation_count=count)
             self.assertEqual(result["status"], "exact", result)
+
+    def test_w10_msaa_partial_clear_standalone_copy_and_l8_rgb8_uploads(self):
+        support.hosts(self)
+        for samples in (4, 8):
+            with self.subTest(samples=samples):
+                self._multisample_clear_and_copy(samples)
 
         # C3 negative: partial standalone texture transfer refuses cleanly with EU4_UNSUPPORTED.
         d3, doc3 = support.ordered_fixture(support.scratch(self))
