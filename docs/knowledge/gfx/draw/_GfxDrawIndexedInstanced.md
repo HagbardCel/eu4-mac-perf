@@ -31,5 +31,6 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
 
 - `static-verified`: 63 instructions, static `success`, decompile `success`, in `gfx-batch-00043.zip`. First call in the body is `indirect` at instruction `0x00000000015ead02`. Non-logging calls, in first-seen order: `indirect`, `SShaderOpenGL::EnableVertexAttribArrays`.
 - `inferred`: Uploads dirty uniforms and enables attribs when a shader is current. The body then tail-jumps through RAX. The decompiler names that target glewDrawElementsInstanced. The static row does not. The empty _GfxDrawInstanced path is not used.
-- `runtime-observed`: Called from `0x10d6905` with the arguments `(ptr, 0, 2)` in the Venice situation once trees, detailed terrain, anisotropy 16 and no multisampling were set (`dsh-gl-08h8iffl`, call 24,000). The usual settings never reached it. Which setting causes the call was not isolated.
+- `static-verified`: Four direct callers: `CPdxMapTreeLayer::DrawTrees`, `CPdxMapTreeLayer::DrawTreesShadowPass`, `CPdxMeshObject::RenderNormals` and `CPdxParticleObject::RenderBuckets`.
+- `runtime-observed`: Called from `0x10d6905` with the arguments `(ptr, 0, 2)` in the Venice situation with `draw_trees=yes`, the one value changed from the usual settings, after 70 presentations (`dsh-gl-63vc69_r`). The usual settings draw no trees and never reached it. No other caller has been observed.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.

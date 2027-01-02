@@ -3390,11 +3390,16 @@ static void capture_base_vertex(GLenum mode, GLsizei count, GLenum type,
 
 static void capture_instanced(GLenum mode, GLsizei count, GLenum type,
                               const void *indices, GLsizei instances) {
+    pthread_once(&g_once, initialise);
+    // A workload cannot replay instancing. A shadow run builds none: like any
+    // draw, this one is judged by ownership and by the target it leaves.
+    const bool shadow = g_config.gl_shadow;
     Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
                     .index_type = type, .instance_count = (uint32_t)instances};
-    capture_submission(CAP_UNSUPPORTED, &draw, 0, nullptr, __builtin_return_address(0), @"glDrawElementsInstancedARB",
+    capture_submission(shadow ? CAP_DRAW : CAP_UNSUPPORTED, &draw, 0, nullptr,
+        __builtin_return_address(0), @"glDrawElementsInstancedARB",
         [&] { g_instanced.load()(mode, count, type, indices, instances); },
-        @"instanced_draw_unsupported");
+        shadow ? nil : @"instanced_draw_unsupported");
 }
 
 template <Blit Direct, std::atomic<Blit> *Runtime, bool Core = false>
@@ -3651,6 +3656,15 @@ extern "C" int eu4_gl_capture_shadow_probe_pending(void) {
 
 extern "C" int eu4_gl_capture_shadow_probe_open(void) {
     return g_acquisition.load() != nullptr;
+}
+
+static void shadow_probe_instanced_original(GLenum, GLsizei, GLenum, const void *, GLsizei) {}
+
+// One instanced draw on the current context through the routed wrapper. Its
+// original does nothing, so no program or buffer is needed.
+extern "C" void eu4_gl_capture_shadow_probe_instanced(void) {
+    g_instanced.store(shadow_probe_instanced_original);
+    capture_instanced(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr, 2);
 }
 
 // One submission, lifecycle row and matched effect pair owned by the invocation.

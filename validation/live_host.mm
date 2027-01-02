@@ -83,6 +83,7 @@ int eu4_gl_shadow_test_missing_producer_attribution(void);
 int eu4_gl_capture_shadow_test_deadline(const char *directory, int settle);
 int eu4_gl_capture_shadow_test_compaction(const char *directory);
 int eu4_gl_capture_shadow_test_unfoldable(const char *directory);
+int eu4_gl_capture_shadow_test_instanced(const char *directory);
 void eu4_gl_capture_shadow_test_cleanup(void);
 int eu4_gl_live_shadow_describe(int index, const char **selector,
                                 const uint8_t **prefix, size_t *length,
@@ -3780,6 +3781,14 @@ void control_shadow_timing_controls() {
               c, "clean matched frames were not folded into counters");
         check(eu4_gl_capture_shadow_test_unfoldable(directory) == 1,
               c, "a frame the reader would reject was folded away");
+        [[NSFileManager defaultManager] removeItemAtPath:@(directory) error:nil];
+    }
+    {
+        char directory[PATH_MAX];
+        check(mkdir_temp(directory, sizeof directory, "eu4-shadow-instanced-") == 0,
+              c, "cannot create a scratch directory");
+        check(eu4_gl_capture_shadow_test_instanced(directory) == 1,
+              c, "an instanced draw was not recorded by ownership like any draw");
         [[NSFileManager defaultManager] removeItemAtPath:@(directory) error:nil];
     }
     eu4_gl_capture_shadow_test_cleanup();
