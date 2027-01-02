@@ -2,7 +2,7 @@
 
 Parts of the harness that may become unnecessary, with what still depends on them.
 Nothing here is approved for removal. Delete an entry once it is decided and done.
-Line counts are from `redevelopment` at `15bc3876` (2027-01-02).
+Line counts are from `redevelopment` on 2027-01-02.
 
 ## 1. Function traces
 
