@@ -101,14 +101,8 @@ additions and remaining boundaries are:
   depth/stencil clears are admitted only for the full writable attachment; a
   depth-only or stencil-only clear preserves the other attachment.
 - **Target sampling.** A render-target texture is the target's one native colour
-  texture. The translator records the target-backed orientation for a sampler
-  bound to that texture and emits `eu4_target_uv` so the coordinate is evaluated
-  once. A sampler-typed function parameter carries a propagated bool orientation
-  argument instead, so nested calls keep the same provenance; indirect
-  provenance is refused. The backend validates the declaration against the actual binding before
-  allocation. No sampled copy, re-upload or snapshot is used. A program cannot
-  switch one sampler between target-backed and uploaded origins in the currently
-  derived ABI.
+  texture, stored in GL's row order, so a sampling program needs no variant. No
+  sampled copy, re-upload or snapshot is used.
 - **Rendering state.** Blend and colour-mask transitions are per-operation
   pipeline state; culling and front-face winding are dynamic encoder state
   (SPIRV-Cross leaves X/Y winding unchanged, so GL winding maps directly);

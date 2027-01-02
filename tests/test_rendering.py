@@ -321,7 +321,7 @@ class RenderingTests(unittest.TestCase):
             reference, (out / "result.bgra").read_bytes(), width=width,
             height=height, reference_layout=expected["layout"],
             reference_origin=expected["origin"], actual_layout="BGRA8",
-            actual_origin="top_left")
+            actual_origin="lower_left")
         self.assertFalse(statistics["exact"], statistics)
         self.assertGreater(statistics["mismatched_pixels"], 1000)
 
@@ -745,8 +745,12 @@ class RenderingTests(unittest.TestCase):
             b"dFdy(v_uv).y, fwidth(v_uv).x, 1.0); }\n")
         program = support.translated(self, directory, document)
         gl = self.canonical(self.execute("gl", directory), "lower_left")
-        metal = self.canonical(self.execute("metal", directory, program), "top_left")
-        self.assertEqual(metal, gl)
+        for drawable, origin in ((False, "lower_left"), (True, "top_left")):
+            with self.subTest(drawable=drawable):
+                document["target"]["drawable"] = drawable
+                support.write_workload(directory, document)
+                metal = self.execute("metal", directory, program)
+                self.assertEqual(self.canonical(metal, origin), gl)
 
     def test_rgb8_target_alpha_semantics(self):
         support.hosts(self)
@@ -1349,7 +1353,7 @@ class RenderingTests(unittest.TestCase):
                                        {"pre-color": encode(layout, origin)})
                     support.write_workload(directory, document)
                     actual = self.execute("metal", directory, program)
-                    self.assertEqual(self.canonical(actual, "top_left"),
+                    self.assertEqual(self.canonical(actual, "lower_left"),
                                      bytes(expected))
 
     def test_program_artifact_admission(self):
@@ -1448,10 +1452,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                 lambda _, body: body["stages"]["vertex"].update(
                     original_sha256="0" * 64),
                 "invalid_input", "identities", 0),
-            "missing target-backed orientation": (
-                lambda _, body: [sampler.pop("flip_v", None)
-                                 for sampler in body["samplers"]],
-                "invalid_input", "orientation", 1),
             "missing required program entry": (
                 lambda document: document["programs"].pop(1),
                 "unsupported", "no metal program matches", None),
@@ -1666,7 +1666,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         metal_out, _, _ = support.replay_run(
             self, "metal", directory, program=program)
         self.assertEqual(
-            self.result_pixels(metal_out, "top_left"),
+            self.result_pixels(metal_out, "lower_left"),
             (bytes([0, 255, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2) * 4)
 
     def test_ordered_rendering_state(self):
@@ -1715,7 +1715,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertEqual(metal_single, metal_ordered)
         expected = bytes([0, 255, 255, 255]) * 16
         self.assertEqual(self.canonical(gl_single, "lower_left"), expected)
-        self.assertEqual(self.canonical(metal_single, "top_left"), expected)
+        self.assertEqual(self.canonical(metal_single, "lower_left"), expected)
 
 
     def test_native_ordered_observation_and_causal_control(self):
@@ -1823,13 +1823,13 @@ vertex vout vertex_main(vin in [[stage_in]],
         record, = manifest["observations"]
         self.assertEqual((record["width"], record["height"]), (5, 3))
         self.assertEqual(record["layout"], "BGRA8")
-        self.assertEqual(record["origin"], "top_left")
+        self.assertEqual(record["origin"], "lower_left")
         observed = (out / record["file"]).read_bytes()
         self.assertEqual(len(observed), 5 * 3 * 4)
         self.assertEqual(observed, (out / "result.bgra").read_bytes())
         red = bytes([0, 0, 255, 255])
         blue = bytes([255, 0, 0, 255])
-        self.assertEqual(observed, (red * 5) * 2 + blue * 5)
+        self.assertEqual(observed, blue * 5 + (red * 5) * 2)
 
     def test_attachment_initialization_preserves_partial_contents(self):
         support.hosts(self)
@@ -1876,7 +1876,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         # establishes its declared initialization; no operation references it.
         document["operations"] = document["operations"][:1]
         support.write_workload(directory, document)
-        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+        for backend, origin in (("gl", "lower_left"), ("metal", "lower_left")):
             out, _, _ = support.replay_run(self, backend, directory)
             self.assertEqual(self.result_pixels(out, origin), initial)
 
@@ -1988,7 +1988,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         metal = self.execute("metal", directory, program)
         canonical_expected = self.canonical(
             (bgra(red) * 2 + bgra(green) * 2) * 4, "lower_left")
-        canonical_metal = self.canonical(metal, "top_left")
+        canonical_metal = self.canonical(metal, "lower_left")
         self.assertEqual(canonical_metal, canonical_expected)
         # The sampled resource is one native texture across both draws and its
         # observed levels are the absolute 2 and 3 with the supplied payloads.
@@ -2061,7 +2061,7 @@ vertex vout vertex_main(vin in [[stage_in]],
     def backend_runs(self, directory: Path, program: Path | None = None,
                      observations=None):
         """Run both backends; translate once for Metal when no artifact is given."""
-        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+        for backend, origin in (("gl", "lower_left"), ("metal", "lower_left")):
             artifact = (program if program is not None
                         else support.translate(self, directory)) \
                 if backend == "metal" else None
@@ -2489,16 +2489,14 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         gl_out, _, _ = support.replay_run(self, "gl", directory)
         metal_out, _, _ = support.replay_run(self, "metal", directory)
         self.assertEqual((gl_out / "result.bgra").read_bytes(), expected_quad)
-        # Metal origin is top_left, so lower_left [0,0,2,2] flips to top rows 2..3.
-        self.assertEqual((metal_out / "result.bgra").read_bytes(), blue * 8 + (red * 2 + blue * 2) * 2)
+        self.assertEqual((metal_out / "result.bgra").read_bytes(), expected_quad)
         # Gate F: Metal resolves a 4x multisample transfer source before blitting.
         doc["targets"][0]["samples"] = 4
         support.write_workload(directory, doc)
         gl_msaa, _, _ = support.replay_run(self, "gl", directory)
         metal_msaa, _, _ = support.replay_run(self, "metal", directory)
         self.assertEqual((gl_msaa / "result.bgra").read_bytes(), expected_quad)
-        self.assertEqual((metal_msaa / "result.bgra").read_bytes(),
-                         blue * 8 + (red * 2 + blue * 2) * 2)
+        self.assertEqual((metal_msaa / "result.bgra").read_bytes(), expected_quad)
 
     def test_r3_full_transfer_init_ordering_and_r4_observation_admission(self):
         support.hosts(self)
@@ -2762,7 +2760,7 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual(observed(m4, mm4, 2, target=0), bytes([200, 200, 200, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 3, target=0), bytes([10, 20, 30, 255]) * 16)
 
-    def test_target_backed_mixed_minification_mag_filter_refused(self):
+    def test_target_backed_mixed_minification_mag_filter(self):
         support.hosts(self)
         d, doc = support.ordered_fixture(support.scratch(self))
         vs = (b"#version 120\nattribute vec2 in_POSITION;\n"
@@ -2804,8 +2802,10 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         doc["output"] = "out"
         support.write_workload(d, doc)
         program = support.translate(self, d)
-        support.assert_refusal(self, "metal", d, program, "unsupported",
-                               "matching minification and magnification filters")
+        gl, _, _ = support.replay_run(self, "gl", d)
+        metal, _, _ = support.replay_run(self, "metal", d, program=program)
+        self.assertEqual((metal / "result.bgra").read_bytes(),
+                         (gl / "result.bgra").read_bytes())
 
     def test_target_orientation_and_standalone_nearest_boundaries(self):
         support.hosts(self)
@@ -2886,7 +2886,7 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                 (metal_out / "result.bgra").read_bytes(),
                 width=width, height=height,
                 reference_layout="BGRA8", reference_origin="lower_left",
-                actual_layout="BGRA8", actual_origin="top_left")
+                actual_layout="BGRA8", actual_origin="lower_left")
             self.assertTrue(st["exact"], (label, st))
 
         def stripes(w: int, h: int) -> bytes:

@@ -715,331 +715,6 @@ struct CompiledStage {
     std::string msl;
 };
 
-struct OrientationFunction {
-    std::string name;
-    std::vector<std::string> sampler_parameters;
-    std::vector<std::string> cube_parameters;
-    size_t params_start = 0;
-    size_t params_end = 0;
-    bool has_body = false;
-    size_t body_start = 0;
-    size_t body_end = 0;
-};
-
-struct OrientationSignature {
-    size_t arity = 0;
-    std::vector<size_t> sampler_positions;
-};
-
-struct OrientationScope {
-    enum Kind { Constant, Parameter, Cube } kind = Constant;
-    std::string parameters = "vec3(0.0)";
-};
-
-std::vector<std::pair<size_t, size_t>> top_level_spans(const std::string &text) {
-    std::vector<std::pair<size_t, size_t>> spans;
-    int depth = 0;
-    size_t start = 0;
-    for (size_t i = 0; i < text.size(); i++) {
-        const char c = text[i];
-        if (c == '(') depth++;
-        else if (c == ')') depth--;
-        else if (c == ',' && depth == 0) {
-            spans.emplace_back(start, i);
-            start = i + 1;
-        }
-    }
-    bool any = false;
-    for (char c : text) {
-        if (!std::isspace(static_cast<unsigned char>(c))) { any = true; break; }
-    }
-    if (any) spans.emplace_back(start, text.size());
-    return spans;
-}
-
-std::string sampler_parameter_name(const std::string &parameter, const char *kind) {
-    static const std::regex sampler2d(R"(\bsampler2D\s+([A-Za-z_]\w*))");
-    static const std::regex samplercube(R"(\bsamplerCube\s+([A-Za-z_]\w*))");
-    std::smatch match;
-    const std::regex &pattern = std::strcmp(kind, "sampler2D") == 0
-                                    ? sampler2d : samplercube;
-    if (!std::regex_search(parameter, match, pattern)) return "";
-    return match[1].str();
-}
-
-bool call_argument_spans(const std::string &body, size_t open,
-                         std::vector<std::pair<size_t, size_t>> &spans,
-                         size_t &close) {
-    spans.clear();
-    int depth = 0;
-    size_t start = open + 1;
-    for (size_t i = start; i < body.size(); i++) {
-        const char c = body[i];
-        if (c == '(') depth++;
-        else if (c == ')') {
-            if (depth == 0) {
-                bool any = false;
-                for (size_t k = start; k < i; k++) {
-                    if (!std::isspace(static_cast<unsigned char>(body[k]))) {
-                        any = true;
-                        break;
-                    }
-                }
-                if (any) spans.emplace_back(start, i);
-                close = i;
-                return true;
-            }
-            depth--;
-        } else if (c == ',' && depth == 0) {
-            spans.emplace_back(start, i);
-            start = i + 1;
-        }
-    }
-    return false;
-}
-
-bool sampler_orientation(const std::string &argument,
-                         const std::map<std::string, OrientationScope> &scope,
-                         OrientationScope &out, std::string &error) {
-    size_t start = 0, end = argument.size();
-    while (start < end && std::isspace(static_cast<unsigned char>(argument[start]))) start++;
-    while (end > start && std::isspace(static_cast<unsigned char>(argument[end - 1]))) end--;
-    const std::string name = argument.substr(start, end - start);
-    static const std::regex identifier(R"([A-Za-z_]\w*)");
-    if (!std::regex_match(name, identifier)) {
-        error = "a target-backed program must pass a sampler by its declared name, not " + name;
-        return false;
-    }
-    auto found = scope.find(name);
-    if (found == scope.end()) {
-        error = "a target-backed program samples through a sampler that is not declared in the stage interface";
-        return false;
-    }
-    out = found->second;
-    return true;
-}
-
-std::string rewrite_sampler_orientation(
-    const std::string &code, const std::set<std::string> &flipped,
-    const std::set<std::string> &declared, const std::string &helper,
-    const std::string &sampling_state, const std::map<std::string, uint32_t> &samplers) {
-    if (flipped.empty()) return code;
-    static const std::regex header(
-        R"(^[ \t]*(?!(?:if|for|while|switch|return|else|do|discard|break|continue)\b)([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)[ \t]*\(([^()]*)\)\s*([;{]))",
-        std::regex_constants::ECMAScript | std::regex_constants::multiline);
-    std::map<std::string, std::vector<OrientationSignature>> signatures;
-    std::vector<OrientationFunction> functions;
-    for (std::sregex_iterator it(code.begin(), code.end(), header), end;
-         it != end; ++it) {
-        const std::smatch &match = *it;
-        const size_t params_start = static_cast<size_t>(match[3].first - code.begin());
-        const size_t params_end = static_cast<size_t>(match[3].second - code.begin());
-        const std::string params = code.substr(params_start, params_end - params_start);
-        const auto pieces = top_level_spans(params);
-        OrientationFunction function;
-        function.name = match[2].str();
-        function.params_start = params_start;
-        function.params_end = params_end;
-        OrientationSignature signature;
-        signature.arity = pieces.size();
-        for (size_t i = 0; i < pieces.size(); i++) {
-            const std::string piece = params.substr(pieces[i].first,
-                                                    pieces[i].second - pieces[i].first);
-            const std::string sampler = sampler_parameter_name(piece, "sampler2D");
-            function.sampler_parameters.push_back(sampler);
-            if (!sampler.empty()) signature.sampler_positions.push_back(i);
-            const std::string cube = sampler_parameter_name(piece, "samplerCube");
-            if (!cube.empty()) function.cube_parameters.push_back(cube);
-        }
-        if (!signature.sampler_positions.empty()) {
-            auto &known = signatures[function.name];
-            bool duplicate = false;
-            for (const OrientationSignature &entry : known) {
-                if (entry.arity == signature.arity &&
-                    entry.sampler_positions == signature.sampler_positions) {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (!duplicate) known.push_back(signature);
-        }
-        const std::string delimiter = match[4].str();
-        if (delimiter == "{") {
-            const size_t open = static_cast<size_t>(match[4].first - code.begin());
-            function.has_body = true;
-            function.body_start = open;
-            int depth = 0;
-            for (size_t i = open; i < code.size(); i++) {
-                if (code[i] == '{') depth++;
-                else if (code[i] == '}') {
-                    depth--;
-                    if (depth == 0) {
-                        function.body_end = i;
-                        break;
-                    }
-                }
-            }
-            if (function.body_end == 0) {
-                fail("unbalanced function body in the stage");
-            }
-        }
-        functions.push_back(std::move(function));
-    }
-    std::vector<std::pair<size_t, std::string>> edits;
-    static const std::set<std::string> legacy{
-        "texture2DProjLod", "texture2DProj", "texture2DLod", "texture2DGrad",
-        "textureCubeLod", "textureCube", "texture2D"};
-    static const std::regex call_pattern(R"(\b([A-Za-z_]\w*)\s*\()");
-    for (const OrientationFunction &function : functions) {
-        std::map<std::string, OrientationScope> scope;
-        for (const std::string &name : declared) {
-            OrientationScope entry;
-            entry.kind = OrientationScope::Constant;
-            if (flipped.count(name) != 0) {
-                entry.parameters = sampling_state + "[" + std::to_string(samplers.at(name)) + "].xyz";
-            }
-            scope[name] = entry;
-        }
-        for (const std::string &name : function.cube_parameters) {
-            OrientationScope entry;
-            entry.kind = OrientationScope::Cube;
-            scope[name] = entry;
-        }
-        std::map<std::string, std::string> parameter_names;
-        std::set<std::string> used_names;
-        for (const std::string &name : function.sampler_parameters) {
-            if (name.empty() || parameter_names.count(name) != 0) continue;
-            const std::string parameter_name =
-                unique_identifier(code, name + "_sampling", &used_names);
-            used_names.insert(parameter_name);
-            parameter_names[name] = parameter_name;
-            OrientationScope entry;
-            entry.kind = OrientationScope::Parameter;
-            entry.parameters = parameter_name;
-            scope[name] = entry;
-        }
-        if (function.has_body) {
-            const std::string body = code.substr(function.body_start,
-                                                 function.body_end - function.body_start);
-            std::vector<std::pair<size_t, std::string>> body_edits;
-            for (std::sregex_iterator it(body.begin(), body.end(), call_pattern), end;
-                 it != end; ++it) {
-                const std::smatch &call = *it;
-                const std::string name = call[1].str();
-                const size_t open = static_cast<size_t>(call[0].first - body.begin()) +
-                                    static_cast<size_t>(call.length() - 1);
-                std::vector<std::pair<size_t, size_t>> spans;
-                size_t close = 0;
-                if (!call_argument_spans(body, open, spans, close)) {
-                    fail("unbalanced call in the stage");
-                }
-                std::vector<std::string> arguments;
-                for (const auto &span : spans) {
-                    arguments.push_back(body.substr(span.first, span.second - span.first));
-                }
-                auto signature_found = signatures.find(name);
-                if (signature_found != signatures.end()) {
-                    std::vector<OrientationSignature> candidates;
-                    for (const OrientationSignature &entry : signature_found->second) {
-                        if (entry.arity == arguments.size()) candidates.push_back(entry);
-                    }
-                    if (candidates.empty()) continue;
-                    struct Match {
-                        OrientationSignature signature;
-                        std::vector<OrientationScope> flips;
-                    };
-                    std::vector<Match> matches;
-                    for (const OrientationSignature &entry : candidates) {
-                        Match match;
-                        match.signature = entry;
-                        bool ok = true;
-                        for (size_t index : entry.sampler_positions) {
-                            OrientationScope flip;
-                            std::string error;
-                            if (index >= arguments.size() ||
-                                !sampler_orientation(arguments[index], scope, flip, error) ||
-                                flip.kind == OrientationScope::Cube) {
-                                ok = false;
-                                break;
-                            }
-                            match.flips.push_back(flip);
-                        }
-                        if (ok) matches.push_back(std::move(match));
-                    }
-                    if (matches.size() != 1) {
-                        fail("cannot establish the sampler provenance of call " + name);
-                    }
-                    const Match &match = matches[0];
-                    for (size_t i = 0; i < match.signature.sampler_positions.size(); i++) {
-                        const OrientationScope &flip = match.flips[i];
-                        const size_t position =
-                            spans[match.signature.sampler_positions[i]].second;
-                        body_edits.emplace_back(position, ", " + flip.parameters);
-                    }
-                    continue;
-                }
-                if (legacy.count(name) == 0 || arguments.empty()) continue;
-                OrientationScope orientation;
-                std::string error;
-                if (!sampler_orientation(arguments[0], scope, orientation, error)) {
-                    fail(error);
-                }
-                if (orientation.kind == OrientationScope::Cube) continue;
-                if (orientation.kind == OrientationScope::Constant &&
-                    orientation.parameters == "vec3(0.0)") {
-                    continue;
-                }
-                const bool first_form = name == "texture2D" &&
-                                        (arguments.size() == 2 || arguments.size() == 3);
-                const bool lod_form = name == "texture2DLod" && arguments.size() == 3;
-                if ((!first_form && !lod_form) || arguments.size() < 2) {
-                    fail(name + " is outside the supported target-backed sampling forms");
-                }
-                size_t coordinate_start = spans[1].first;
-                size_t coordinate_end = spans[1].second;
-                while (coordinate_start < coordinate_end &&
-                       std::isspace(static_cast<unsigned char>(body[coordinate_start]))) {
-                    coordinate_start++;
-                }
-                while (coordinate_end > coordinate_start &&
-                       std::isspace(static_cast<unsigned char>(body[coordinate_end - 1]))) {
-                    coordinate_end--;
-                }
-                body_edits.emplace_back(coordinate_start, helper + "(");
-                body_edits.emplace_back(coordinate_end, ", " + orientation.parameters + ")");
-            }
-            for (const auto &edit : body_edits) {
-                edits.emplace_back(function.body_start + edit.first, edit.second);
-            }
-        }
-        const std::string params = code.substr(function.params_start,
-                                               function.params_end - function.params_start);
-        const auto parameter_spans = top_level_spans(params);
-        for (size_t i = 0; i < parameter_spans.size() &&
-                           i < function.sampler_parameters.size(); i++) {
-            const std::string &parameter = function.sampler_parameters[i];
-            if (parameter.empty()) continue;
-            auto found = parameter_names.find(parameter);
-            if (found == parameter_names.end()) continue;
-            edits.emplace_back(function.params_start + parameter_spans[i].second,
-                               ", vec3 " + found->second);
-        }
-    }
-    std::sort(edits.begin(), edits.end(),
-              [](const std::pair<size_t, std::string> &left,
-                 const std::pair<size_t, std::string> &right) {
-                  if (left.first != right.first) return left.first > right.first;
-                  return left.second > right.second;
-              });
-    std::string result = code;
-    for (const auto &edit : edits) {
-        if (edit.first > result.size()) fail("orientation rewrite offset is invalid");
-        result.insert(result.begin() + static_cast<long>(edit.first),
-                      edit.second.begin(), edit.second.end());
-    }
-    return result;
-}
-
 struct RewriteOptions {
     const std::vector<StageRecord> *records = nullptr;
     const std::vector<size_t> *declaration_lines = nullptr;
@@ -1051,7 +726,6 @@ struct RewriteOptions {
     const std::map<std::string, uint32_t> *active_sampler_stages = nullptr;
     const std::map<std::string, UniformMember> *uniforms = nullptr;
     const std::set<std::string> *inactive_uniform_names = nullptr;
-    const std::set<std::string> *flipped = nullptr;
     std::string uniform_block = "EU4UniformBlock";
     std::string inactive_block = "EU4InactiveUniformBlock";
     std::string fragment_output = "eu4_fragColor";
@@ -1065,36 +739,6 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
     lines.push_back("#version 450");
     if (fragment) {
         lines.push_back("layout(location = 0) out vec4 " + options.fragment_output + ";");
-    }
-    std::string sampling_helpers;
-    const bool any_flipped = options.flipped != nullptr && !options.flipped->empty();
-    std::string target_uv = "eu4_target_uv";
-    std::string sampling_state;
-    if (any_flipped) {
-        std::string combined = code + "\n#version 450";
-        target_uv = unique_identifier(combined, "eu4_target_uv");
-        sampling_state = unique_identifier(combined, "eu4_target_sampling");
-        const std::string block = unique_identifier(combined, "EU4TargetSamplingBlock");
-        // Repeat is invariant under integer translation, so -v preserves the
-        // linear footprint without rounding 1-v. Nearest selects the original
-        // row first, then samples its physical center after reflection.
-        sampling_helpers =
-            "layout(std140, binding = " + std::to_string(EU4_METAL_TARGET_SAMPLING_BINDING) +
-            ") uniform " + block + " { vec4 " + sampling_state + "[16]; };\n"
-            "vec2 " + target_uv + "(vec2 uv, vec3 state) {\n"
-            "  float height = state.x, period = state.y;\n"
-            "  if (height == 0.0) return uv;\n"
-            "  if (state.z == 0.0) return vec2(uv.x, period == 1.0 ? -uv.y : 1.0 - uv.y);\n"
-            "  precise float v = period == 0.0 ? clamp(uv.y, 0.0, 1.0)\n"
-            "                                  : uv.y - trunc(uv.y / period) * period;\n"
-            "  precise float row = floor(v * height);\n"
-            "  if (period == 1.0 && row < 0.0) row += height;\n"
-            "  if (period == 2.0) {\n"
-            "    if (row < 0.0) row = -row - 1.0;\n"
-            "    if (row >= height) row = 2.0 * height - 1.0 - row;\n"
-            "  }\n"
-            "  return vec2(uv.x, (height - 0.5 - clamp(row, 0.0, height - 1.0)) / height);\n"
-            "}\n";
     }
     std::vector<std::string> members;
     std::vector<std::tuple<std::string, std::string, uint32_t, bool>> inactive_uniforms;
@@ -1235,34 +879,20 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
     }
     if (fragment && contains_word(text, "dFdy")) {
         const std::string helper = unique_identifier(code, "eu4_dFdy");
+        const std::string sign = unique_identifier(code, "eu4_row_sign");
         text = replace_word(text, "dFdy", helper);
-        std::string helpers;
+        std::string helpers =
+            "layout(std140, binding = " + std::to_string(EU4_METAL_ROW_SIGN_BINDING) +
+            ") uniform " + unique_identifier(code, "EU4RowSignBlock") +
+            " { float " + sign + "; };\n";
         for (const char *type : {"float", "vec2", "vec3", "vec4"}) {
             helpers += std::string(type) + " " + helper + "(" + type +
-                       " x) { return -dFdy(x); }\n";
+                       " x) { return " + sign + " * dFdy(x); }\n";
         }
         const size_t at = text.find("#version 450\n");
         if (at != std::string::npos) {
             text.insert(at + std::strlen("#version 450\n"), helpers);
         }
-    }
-    if (any_flipped && !sampling_helpers.empty()) {
-        const size_t at = text.find("#version 450\n");
-        if (at != std::string::npos) {
-            text.insert(at + std::strlen("#version 450\n"), sampling_helpers);
-        }
-    }
-    if (any_flipped) {
-        std::set<std::string> declared;
-        if (options.samplers != nullptr) {
-            for (const auto &entry : *options.samplers) declared.insert(entry.first);
-        }
-        if (options.inactive_samplers != nullptr) {
-            declared.insert(options.inactive_samplers->begin(),
-                            options.inactive_samplers->end());
-        }
-        text = rewrite_sampler_orientation(text, *options.flipped, declared,
-                                           target_uv, sampling_state, *options.samplers);
     }
     static const std::vector<std::pair<std::string, std::string>> legacy = {
         {"texture2DProjLod", "textureProjLod"},
@@ -1446,7 +1076,6 @@ Eu4Status eu4_shader_translate_program(
     const uint8_t *vertex, size_t vertex_size,
     const uint8_t *fragment, size_t fragment_size,
     const Eu4ShaderAttributeInput *attributes, size_t attribute_count,
-    const uint8_t *flip_v_units,
     Eu4TranslatedProgram **out, char *reason, size_t reason_size) {
     if (out == nullptr || vertex == nullptr || fragment == nullptr ||
         (attributes == nullptr && attribute_count != 0)) {
@@ -1752,7 +1381,6 @@ Eu4Status eu4_shader_translate_program(
         // candidates in one block and inspect SPIRV-Cross active buffer ranges.
         auto compile_pair = [&](const std::map<std::string, UniformMember> &layout,
                                 const std::set<std::string> &inactive_uniforms,
-                                const std::set<std::string> &flipped_names,
                                 const std::map<std::string, uint32_t> *active_sampler_stages,
                                 CompiledStage &vstage, CompiledStage &fstage) {
             RewriteOptions vertex_opts;
@@ -1766,7 +1394,6 @@ Eu4Status eu4_shader_translate_program(
             vertex_opts.active_sampler_stages = active_sampler_stages;
             vertex_opts.uniforms = &layout;
             vertex_opts.inactive_uniform_names = &inactive_uniforms;
-            vertex_opts.flipped = &flipped_names;
             vertex_opts.uniform_block = unique_identifier(
                 vertex_code + "\n" + fragment_code, "EU4UniformBlock");
             vertex_opts.inactive_block = unique_identifier(
@@ -1791,8 +1418,7 @@ Eu4Status eu4_shader_translate_program(
         std::map<std::string, UniformMember> probe_layout =
             build_layout(info.uniform_decls, candidate_names);
         CompiledStage probe_vertex, probe_fragment;
-        std::set<std::string> no_flips;
-        compile_pair(probe_layout, inactive_uniform_names, no_flips, nullptr,
+        compile_pair(probe_layout, inactive_uniform_names, nullptr,
                      probe_vertex, probe_fragment);
         std::set<std::string> active_candidates;
         auto collect_active = [&](const CompiledStage &stage) {
@@ -1875,16 +1501,6 @@ Eu4Status eu4_shader_translate_program(
         for (const std::string &name : candidate_names) {
             if (!active_candidates.count(name)) final_inactive.insert(name);
         }
-        std::set<std::string> flipped_names;
-        if (flip_v_units != nullptr) {
-            for (const auto &entry : active_sampler_stages) {
-                if (entry.second == 0) continue;
-                const uint32_t unit = info.samplers.at(entry.first);
-                if (unit <= kMaxSamplerUnit && flip_v_units[unit]) {
-                    flipped_names.insert(entry.first);
-                }
-            }
-        }
         bool sampler_rewrite_matches_probe = true;
         for (const auto &entry : info.sampler_decls) {
             if (!entry.second.mapped) continue;
@@ -1898,13 +1514,13 @@ Eu4Status eu4_shader_translate_program(
         }
         CompiledStage final_vertex, final_fragment;
         const bool probing_was_final =
-            active_candidates == candidate_names && flipped_names.empty() &&
+            active_candidates == candidate_names &&
             sampler_rewrite_matches_probe;
         if (probing_was_final) {
             final_vertex = probe_vertex;
             final_fragment = probe_fragment;
         } else {
-            compile_pair(final_layout, final_inactive, flipped_names,
+            compile_pair(final_layout, final_inactive,
                          &active_sampler_stages, final_vertex, final_fragment);
         }
         const std::string vertex_entry = "vertex_main";
@@ -1968,7 +1584,6 @@ Eu4Status eu4_shader_translate_program(
             }
             sampler.stages = stages;
             sampler.cube = decl.type == "samplerCube";
-            sampler.flip_v = flipped_names.count(decl.name) != 0;
         }
         if (!final_layout.empty()) {
             program.uniform_binding = kUniformBinding;

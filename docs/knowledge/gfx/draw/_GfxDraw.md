@@ -881,6 +881,10 @@ candidate-produced contents when claiming live composition. See
 
 ### Large wrapped target coordinates
 
+> Superseded 2027-01-02: render targets are stored in the original's
+> [row order](../init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02),
+> and both translators no longer rewrite sampling.
+
 PR #377 R06 was reproduced on the native GPU at the reviewed revision
 `7cfe0e40`. With a 4096-row alternating texture and `GL_REPEAT`, linear
 samples at `v = 65` and `v = 1025` and a nearest sample at `v = 4097` each

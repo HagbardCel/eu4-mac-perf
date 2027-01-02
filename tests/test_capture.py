@@ -1468,16 +1468,14 @@ class CaptureTests(unittest.TestCase):
         prefix = capture._semantic_prefix_sha256(document, last)
         self.assertRegex(prefix, r"^[0-9a-f]{64}$")
 
-        programs = {program["id"]: program for program in document["programs"]}
-        self.assertEqual(programs["program-0"]["vertex"]["source"] !=
-                         programs["program-1"]["vertex"]["source"], True)
-        resources = {resource["id"]: resource for resource in document["resources"]}
-        self.assertEqual(resources[programs["program-0"]["vertex"]["source"]]["sha256"],
-                         resources[programs["program-1"]["vertex"]["source"]]["sha256"])
+        # A program is identified by what it executes, not by its identity.
         variants = copy.deepcopy(document)
+        variants["programs"].append(dict(variants["programs"][0], id="program-copy"))
+        retargeted = 0
         for operation in variants["operations"]:
-            if operation.get("kind") == "draw" and operation["program"] == "program-1":
-                operation["program"] = "program-0"
+            if operation.get("kind") == "draw" and operation["program"] == "program-0":
+                operation["program"], retargeted = "program-copy", retargeted + 1
+        self.assertGreater(retargeted, 0)
         self.assertEqual(capture._semantic_prefix_sha256(variants, last), prefix)
 
         clear_blend = copy.deepcopy(document)
@@ -3007,7 +3005,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 (raw / capture.DESTINATION_IMAGE).write_bytes(pixels)
                 report["destination"] = dict(effect, file=capture.DESTINATION_IMAGE, width=2, height=1,
                                              format=0x8058, samples=1, texture=0, level=0, layout="BGRA8",
-                                             native="metal_incremental_resolve_texture", target_backed=False,
+                                             native="metal_incremental_resolve_texture",
                                              origin="lower_left", sha256=sha256_bytes(pixels))
             report_path.write_text(json.dumps(report))
             receipt = acquisition_receipt(effective, launch["display"],

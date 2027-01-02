@@ -25,13 +25,11 @@ typedef struct Eu4ShaderAttributeInput {
 
 typedef struct Eu4TranslatedProgram Eu4TranslatedProgram;
 
-/* Translate one stage pair and derive its executable interface. `flip_v_units`
- * is an optional 16-entry orientation mask indexed by Metal sampler unit. */
+/* Translate one stage pair and derive its executable interface. */
 Eu4Status eu4_shader_translate_program(
     const uint8_t *vertex, size_t vertex_size,
     const uint8_t *fragment, size_t fragment_size,
     const Eu4ShaderAttributeInput *attributes, size_t attribute_count,
-    const uint8_t *flip_v_units,
     Eu4TranslatedProgram **out, char *reason, size_t reason_size);
 
 const Eu4MetalProgram *eu4_translated_program(const Eu4TranslatedProgram *program);

@@ -305,14 +305,10 @@ Whether a different representation is equivalent depends on the
 [engine readers](#original-link-postconditions), including the unit-15 rule
 for `vertextex0`, absent locations and observable link failures.
 
-[Sampling translation](../../../tools/shader_translate.py) propagates
-orientation through helper parameters. [Metal admission](../../../renderer/metal/backend.mm)
-checks a fixed `flip_v` per program and sampled unit against texture ownership.
-The [retained inventory](#retained-source-and-interface-inventory) supplies
-one orientation vector per observed pair. It leaves switching one linked
-program between uploaded and target-backed resources untested. A runtime
-mask would change both translation and admission. Its correctness depends
-on the sampled resource and preservation of each draw's bindings.
+The translators rewrote sampling of render-target textures until 2027-01-02.
+Targets are now stored in the original's
+[row order](../gfx/init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02),
+so one linked program serves uploaded and target-backed resources.
 
 ## Consolidated runtime association and research procedure
 

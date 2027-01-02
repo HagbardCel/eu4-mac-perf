@@ -1111,12 +1111,27 @@ could match:
   pixels by one level. The backend now resolves this way; the 4x control in
   `tests/test_rendering.py` fails with the former resolve.
 
-**Open:** rendering framebuffer objects in GL's row order. It should remove the
-residual of the offscreen scene and, because their rows then lie as GL reads
-them, the mirroring of sampled targets in both translators. Not implemented and not
-verified on authentic work: in `dsh-gl-ys1pruvt` the first drawing call into a
-framebuffer object (call 12,957) differs in five pixels by one level, which fits
-but does not prove it.
+**Row order is implemented (2027-01-02).** The backend renders every target that
+is not the window in GL's row order, through a negative-height viewport with the
+front-face winding reversed, so such a texture's row *r* is GL's row *r*.
+Sampling needs no coordinate rewrite in either translator, `dFdy` takes its sign
+from the target, and observations of these targets have origin `lower_left`.
+This replaces the sampled-target mirroring described in the sections above.
+
+Replaying `dsh-gl-ys1pruvt` on the Metal shadow against G, together with the two
+unconfirmed sample corrections (mip levels and indexed base vertex), gave:
+
+| Call | Target | Differing pixels before | After |
+| --- | --- | ---: | ---: |
+| 12,575 | 629x286 offscreen, first culled draw | none | none |
+| 23,267 | 1728x1117 offscreen | 5,718 | 3,729 |
+| 12,957 | 615x34 offscreen | 5, by one level | 5, by one level |
+| 24,016 | window, terrain program | 3,526 | 3,526 |
+
+So row order does not explain the five pixels of call 12,957. **Open:** that
+difference, the remainder at call 23,267, and the window draws from call 24,016,
+which leave the resolve destination at call 28,574 unequal. The 70 presentations
+before it match.
 
 ### Retained replay after the wrapped-coordinate correction
 

@@ -291,7 +291,7 @@ bool write_report_locked() {
                 @"texture": @(dst.texture), @"level": @0, @"native": @"metal_incremental_resolve_texture",
                 @"width": @(dst.width), @"height": @(dst.height), @"samples": @(dst.samples),
                 @"format": @(dst.format), @"layout": dst.bgra ? @"BGRA8" : @"RGBA8",
-                @"target_backed": @(dst.target_backed), @"origin": dst.target_backed ? @"top_left" : @"lower_left",
+                @"origin": @"lower_left",
                 @"file": @"destination-post.bgra", @"sha256": @(dst.sha256),
                 @"source_width": @(dst.source_width), @"source_height": @(dst.source_height),
                 @"source_format": @(dst.source_format), @"source_samples": @(dst.source_samples),
@@ -2421,37 +2421,6 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
         program == nullptr) {
         stop_ex(StopKind::Boundary, rva, symbol,
                 reason[0] ? reason : "the shader has no linked Metal program", ra);
-    }
-
-    uint32_t flip_v_mask = 0;
-    for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
-        if (program->samplers[unit].name[0] == '\0') continue;
-        Eu4LiveMetalTextureBinding bound = {};
-        if (!eu4_live_metal_get_texture_binding(adapter, unit, &bound) ||
-            !bound.bound || bound.texture_index == EU4_NO_TEXTURE_INDEX) {
-            continue;
-        }
-        if (eu4_live_metal_texture_is_target_backed(adapter, bound.texture_index)) {
-            flip_v_mask |= 1u << unit;
-        }
-    }
-    if (flip_v_mask != 0u) {
-        const Eu4MetalProgram *oriented = nullptr;
-        uint32_t oriented_index = EU4_NO_PROGRAM;
-        const Eu4Status orientation_status =
-            eu4_live_metal_shader_oriented_program(
-                adapter, shader, flip_v_mask, &oriented_index, &oriented, reason,
-                sizeof reason);
-        if (orientation_status != EU4_OK || oriented == nullptr) {
-            stop_ex(orientation_status == EU4_EXECUTION_ERROR
-                        ? StopKind::ExecutionFailed : StopKind::Boundary,
-                    rva, symbol,
-                    reason[0] ? reason
-                              : "the target-backed program orientation is unsupported",
-                    ra);
-        }
-        program_index = oriented_index;
-        program = oriented;
     }
 
     GfxVertexLayout layouts[kGfxDrawMaxAttributes] = {};

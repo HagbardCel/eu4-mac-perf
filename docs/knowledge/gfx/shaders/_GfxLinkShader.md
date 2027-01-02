@@ -379,6 +379,10 @@ M link-shader boundary report remain in the worktree pending removal.
 
 ### Target-backed sampler orientation rewrite fix (2026-12-22)
 
+> Superseded 2027-01-02: render targets are stored in the original's
+> [row order](../init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02),
+> and both translators no longer rewrite sampling.
+
 `renderer/metal/shader_translate.mm::rewrite_sampler_orientation` previously
 required the function-body `{` on the same line as `)` (`\)[ \t]*([;{])`), so
 Allman-style GLSL helper functions (notably program 43's `glsl_main`, used by
@@ -398,6 +402,10 @@ Clean post-fix M capture `evidence:dsh-metal-1lp4u2fl/metal-live` (library
 acquisition blocker at caller `0x15048ba` and related evidence.
 
 ### Target-backed nearest boundary nudge (2026-12-24)
+
+> Superseded 2027-01-02: render targets are stored in the original's
+> [row order](../init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02),
+> and both translators no longer rewrite sampling.
 
 Both the live C++ translator (`renderer/metal/shader_translate.mm`) and the
 offline Python translator (`tools/shader_translate.py`) initially emitted

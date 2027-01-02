@@ -56,7 +56,7 @@ UNIFORM_BINDING = 30
 # refused. The Metal backend independently refuses the unexpected argument.
 INACTIVE_UNIFORM_BINDING = 29
 INACTIVE_SAMPLER_BINDING = 28
-TARGET_SAMPLING_BINDING = 27
+ROW_SIGN_BINDING = 27
 UNIFORM_SLOT = 16
 MAX_ARRAY_ELEMENTS = 512
 TIMEOUT_SECONDS = 60.0
@@ -286,7 +286,7 @@ def _reachable_definitions(code: str) -> tuple[set[int] | None,
     cannot be bounded), every one is retained conservatively; an unmatched
     arity also retains every overload rather than claiming reachability.
     """
-    _signatures, functions = _functions(code)
+    functions = _functions(code)
     definitions: dict[str, list[dict]] = {}
     for function in functions:
         if function["body_start"] is not None:
@@ -352,7 +352,7 @@ def _array_accesses(code: str, name: str,
     and are not used to reconcile a captured prefix extent. A missing entry
     point keeps the whole source conservative.
     """
-    _signatures, functions = _functions(code)
+    functions = _functions(code)
     bodies = [code[function["body_start"]:function["body_end"]]
               for function in functions
               if function["body_start"] is not None
@@ -553,29 +553,14 @@ def _list_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _parameter_name(parameter: str, kind: str) -> str | None:
-    found = re.search(rf"\b{kind}\s+([A-Za-z_]\w*)", parameter)
-    return found.group(1) if found else None
+def _functions(code: str) -> list[dict]:
+    """Every function declaration with its body span and parameter count.
 
-
-def _functions(code: str) -> tuple[dict[str, list[tuple[str | None, ...]]],
-                                   list[dict]]:
-    """Collect sampler-typed signatures and every function body.
-
-    This inspects the preprocessed stage text for one rewrite; it is not a GLSL
-    front end. Only parameter positions, spans and bodies are retained.
+    This inspects the preprocessed stage text for dead-code removal and array
+    accesses; it is not a GLSL front end.
     """
-    signatures: dict[str, list[tuple[str | None, ...]]] = {}
     functions: list[dict] = []
     for match in _FUNCTION_HEADER.finditer(code):
-        text = match.group(3)
-        pieces = _list_spans(text)
-        parameters = tuple(_parameter_name(text[start:end], "sampler2D")
-                           for start, end in pieces)
-        if any(parameter is not None for parameter in parameters):
-            known = signatures.setdefault(match.group(2), [])
-            if parameters not in known:
-                known.append(parameters)
         body_start = body_end = None
         if match.group(4) == "{":
             body_start = match.end() - 1
@@ -591,136 +576,20 @@ def _functions(code: str) -> tuple[dict[str, list[tuple[str | None, ...]]],
             if body_end is None:
                 raise TranslationError(
                     "unbalanced function body in the fragment stage")
-        parameter_count = len(_list_spans(text)) if text.strip() else 0
         functions.append({
-            "name": match.group(2), "parameters": parameters,
-            "parameter_count": parameter_count,
-            "header_start": match.start(), "params_start": match.start(3),
-            "params_end": match.end(3),
+            "name": match.group(2),
+            "parameter_count": len(_list_spans(match.group(3))),
+            "header_start": match.start(),
             "body_start": body_start, "body_end": body_end,
-            "cube": [name for name in (_parameter_name(text[start:end], "samplerCube")
-                                       for start, end in pieces) if name],
         })
-    return signatures, functions
-
-
-def _stripped_span(text: str, span: tuple[int, int]) -> tuple[int, int]:
-    start, end = span
-    while start < end and text[start].isspace():
-        start += 1
-    while end > start and text[end - 1].isspace():
-        end -= 1
-    return start, end
-
-
-def _sampler_orientation(argument: str, scope: dict[str, tuple[str, str]]) -> tuple[str, str]:
-    """The proven orientation of one sampler argument and its expression."""
-    name = argument.strip()
-    if not re.fullmatch(r"[A-Za-z_]\w*", name):
-        raise TranslationError(
-            "a target-backed program must pass a sampler by its declared name, "
-            f"not {name!r}")
-    if name not in scope:
-        raise TranslationError(
-            "a target-backed program samples through a sampler that is not "
-            "declared in the fragment interface")
-    return scope[name]
-
-
-def _rewrite_sampling(code: str, flipped: set[str],
-                      declared: set[str], helper: str | None,
-                      sampling_state: str | None, samplers: dict[str, int]) -> str:
-    """Rewrite texture calls and sampler-typed parameters for orientation.
-
-    A coordinate expression is wrapped exactly once. A target-backed global is
-    flipped using the corresponding draw parameters. Sampler-typed parameters
-    pass these parameters onward at every call site.
-    """
-    if not flipped:
-        return code
-    if helper is None or sampling_state is None:
-        raise TranslationError(
-            "target-backed orientation requires generated helpers")
-    signatures, functions = _functions(code)
-    edits: list[tuple[int, str]] = []
-    for function in functions:
-        sampler_names = [name for name in function["parameters"]
-                         if name is not None]
-        scope = {
-            name: ("constant", f"{sampling_state}[{samplers[name]}].xyz"
-                   if name in flipped else "vec3(0.0)") for name in declared}
-        scope.update({name: ("cube", "") for name in function["cube"]})
-        parameter_names: dict[str, str] = {}
-        for name in sampler_names:
-            if name not in parameter_names:
-                parameter_names[name] = _unique_identifier(code, f"{name}_sampling")
-                scope[name] = ("parameter", parameter_names[name])
-        if function["body_start"] is not None:
-            body = code[function["body_start"]:function["body_end"]]
-            body_edits: list[tuple[int, str]] = []
-            for call in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
-                name = call.group(1)
-                spans, _close = _argument_spans(body, call.end() - 1)
-                arguments = [body[start:end] for start, end in spans]
-                if name in signatures:
-                    candidates = [parameters for parameters in signatures[name]
-                                  if len(parameters) == len(arguments)]
-                    if not candidates:
-                        continue
-                    matches: list[tuple[list, list]] = []
-                    for parameters in candidates:
-                        try:
-                            flips = [_sampler_orientation(arguments[index], scope)
-                                     for index, parameter in enumerate(parameters)
-                                     if parameter is not None]
-                        except TranslationError:
-                            continue
-                        matches.append((parameters, flips))
-                    if len(matches) != 1:
-                        raise TranslationError(
-                            f"cannot establish the sampler provenance of call {name}")
-                    parameters, flips = matches[0]
-                    sampler_positions = [
-                        index for index, parameter in enumerate(parameters)
-                        if parameter is not None]
-                    for index, flip in zip(sampler_positions, flips):
-                        body_edits.append((spans[index][1], f", {flip[1]}"))
-                    continue
-                if name not in _LEGACY_TEXTURE or not arguments:
-                    continue
-                orientation, expression = _sampler_orientation(arguments[0], scope)
-                if orientation == "cube":
-                    continue
-                if orientation == "constant" and expression == "vec3(0.0)":
-                    continue
-                if ((name == "texture2D" and len(arguments) in (2, 3))
-                        or (name == "texture2DLod" and len(arguments) == 3)):
-                    coordinate = _stripped_span(body, spans[1])
-                else:
-                    raise TranslationError(
-                        f"{name} is outside the supported target-backed sampling forms")
-                body_edits.append((coordinate[0], f"{helper}("))
-                body_edits.append((coordinate[1], f", {expression})"))
-            edits.extend((function["body_start"] + position, insertion)
-                         for position, insertion in body_edits)
-        parameter_spans = _list_spans(
-            code[function["params_start"]:function["params_end"]])
-        for (start, end), parameter in zip(parameter_spans,
-                                           function["parameters"]):
-            if parameter is not None:
-                edits.append((function["params_start"] + end,
-                              f", vec3 {parameter_names[parameter]}"))
-    for position, insertion in sorted(edits, reverse=True):
-        code = code[:position] + insertion + code[position:]
-    return code
+    return functions
 
 
 def _rewrite(code: str, stage: str, records: dict[int, tuple],
              attributes: dict[str, int], varyings: dict[str, int],
              samplers: dict[str, int], uniforms: dict[str, dict],
              uniform_block: str | None, inactive_block: str | None,
-             fragment_output: str, flipped_samplers: set[str],
-             inactive_samplers: set[str],
+             fragment_output: str, inactive_samplers: set[str],
              attribute_components: dict[str, int] | None = None,
              unused_attributes: set[str] | None = None) -> str:
     output = ["#version 450"]
@@ -728,33 +597,6 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
     if stage == "fragment":
         output.append(f"layout(location = 0) out vec4 {fragment_output};")
     attribute_replacements: list[tuple[str, str]] = []
-    stage_samplers = {name for kind, _type, name, _array
-                      in records.values() if kind == "sampler"}
-    stage_flipped = flipped_samplers & stage_samplers
-    helper = sampling_state = None
-    if stage_flipped:
-        helper = _unique_identifier(code + "\n" + "\n".join(output),
-                                    "eu4_target_uv")
-        sampling_state = _unique_identifier(code, "eu4_target_sampling")
-        block = _unique_identifier(code, "EU4TargetSamplingBlock")
-        output[1:1] = [
-            f"layout(std140, binding = {TARGET_SAMPLING_BINDING}) uniform {block} "
-            f"{{ vec4 {sampling_state}[16]; }};",
-            f"vec2 {helper}(vec2 uv, vec3 state) {{",
-            "  float height = state.x, period = state.y;",
-            "  if (height == 0.0) return uv;",
-            "  if (state.z == 0.0) return vec2(uv.x, period == 1.0 ? -uv.y : 1.0 - uv.y);",
-            "  precise float v = period == 0.0 ? clamp(uv.y, 0.0, 1.0)",
-            "                                  : uv.y - trunc(uv.y / period) * period;",
-            "  precise float row = floor(v * height);",
-            "  if (period == 1.0 && row < 0.0) row += height;",
-            "  if (period == 2.0) {",
-            "    if (row < 0.0) row = -row - 1.0;",
-            "    if (row >= height) row = 2.0 * height - 1.0 - row;",
-            "  }",
-            "  return vec2(uv.x, (height - 0.5 - clamp(row, 0.0, height - 1.0)) / height);",
-            "}",
-        ]
     members = []
     inactive = set()
     for number, line in enumerate(code.splitlines()):
@@ -821,14 +663,14 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
     if stage == "fragment" and re.search(r"\bdFdy\s*\(", text):
         helper_name = _unique_identifier(code, "eu4_dFdy")
         text = re.sub(r"\bdFdy\s*\(", helper_name + "(", text)
-        helpers = ("\n".join(
+        sign = _unique_identifier(code, "eu4_row_sign")
+        block = _unique_identifier(code, "EU4RowSignBlock")
+        helpers = (f"layout(std140, binding = {ROW_SIGN_BINDING}) uniform "
+                   f"{block} {{ float {sign}; }};\n" + "\n".join(
             f"{type_name} {helper_name}({type_name} x) {{ "
-            f"return -dFdy(x); }}" for type_name in
+            f"return {sign} * dFdy(x); }}" for type_name in
             ("float", "vec2", "vec3", "vec4")) + "\n")
         text = text.replace("#version 450\n", "#version 450\n" + helpers, 1)
-    if stage_flipped:
-        text = _rewrite_sampling(text, stage_flipped,
-                                 stage_samplers, helper, sampling_state, samplers)
     text = _LEGACY_TEXTURE_CALL.sub(
         lambda match: _LEGACY_TEXTURE[match.group(0)], text)
     if stage == "fragment":
@@ -907,7 +749,6 @@ def translate_program(vertex: bytes, fragment: bytes,
                       sampler_units: dict[str, int] | None,
                       output: Path, compilers: dict[str, str] | None = None,
                       uniforms: dict[str, Uniform] | None = None,
-                      flipped_samplers: set[str] | None = None,
                       attribute_components: dict[str, int] | None = None,
                       source_context: dict | None = None) -> dict:
     """Translate one program; `uniforms` carries captured metadata only."""
@@ -1019,12 +860,6 @@ def translate_program(vertex: bytes, fragment: bytes,
         sampler_stages[name] |= EU4_STAGE_VERTEX
     for name in fragment_sampler_names:
         sampler_stages[name] |= EU4_STAGE_FRAGMENT
-    flipped_samplers = set(flipped_samplers or ())
-    unknown = flipped_samplers - set(samplers)
-    if unknown:
-        raise TranslationError(
-            "target-backed orientation requested for undeclared sampler "
-            f"{sorted(unknown)[0]}")
     uniform_names = {name for _type, name, _array
                      in vertex_uniforms + fragment_uniforms}
     accesses: dict[str, tuple[set[int], bool]] = {}
@@ -1057,8 +892,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "samplers": [{"name": name, "unit": unit,
                       "stages": sampler_stages[name],
                       **({"cube": True}
-                         if sampler_types.get(name) == "samplerCube" else {}),
-                      **({"flip_v": True} if name in flipped_samplers else {})}
+                         if sampler_types.get(name) == "samplerCube" else {})}
                      for name, unit in sorted(samplers.items())],
         "inactive_samplers": sorted(inactive_samplers),
         "uniforms": None if not uniform_layout else {
@@ -1079,8 +913,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         effective = _rewrite(vertex_code if stage == "vertex" else fragment_code,
                              stage, records, stage_attributes, varyings,
                              samplers, uniform_layout, uniform_block,
-                             inactive_block, fragment_output, flipped_samplers,
-                             inactive_samplers, widths, unused_attributes)
+                             inactive_block, fragment_output, inactive_samplers, widths, unused_attributes)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -1223,52 +1056,45 @@ def _recorded_translation(program: dict) -> tuple[dict, dict] | None:
             raise TranslationError(
                 "a live Metal program has an invalid translation attribute")
         attributes[item["name"]] = (item["location"], item["components"])
-    samplers: dict[str, tuple[int, bool]] = {}
+    samplers: dict[str, int] = {}
     seen_units: set[int] = set()
     if not isinstance(translation["samplers"], list):
         raise TranslationError(
             "a live Metal program has an invalid translation sampler list")
     for item in translation["samplers"]:
-        if (not isinstance(item, dict) or set(item) != {"name", "unit", "flip_v"} or
+        if (not isinstance(item, dict) or set(item) != {"name", "unit"} or
                 not isinstance(item["name"], str) or not item["name"] or
                 item["name"] in samplers or type(item["unit"]) is not int or
                 not 0 <= item["unit"] <= MAX_SAMPLER_UNIT or
-                type(item["flip_v"]) is not bool or item["unit"] in seen_units):
+                item["unit"] in seen_units):
             raise TranslationError(
                 "a live Metal program has an invalid translation sampler")
-        samplers[item["name"]] = (item["unit"], item["flip_v"])
+        samplers[item["name"]] = item["unit"]
         seen_units.add(item["unit"])
     return attributes, samplers
 
 
 def _validate_recorded_translation(program: dict, interface: tuple, *,
-                                  required: bool = False) -> dict[str, bool]:
+                                  required: bool = False) -> None:
     """Check a captured translation identity against the derived interface.
 
-    Returns the sampler orientation that translation must use. A missing
-    identity is allowed for older captures unless the live contract requires
-    it; any malformed or contradictory identity is refused.
+    A missing identity is allowed for older captures unless the live contract
+    requires it; any malformed or contradictory identity is refused.
     """
-    attributes, samplers, _uniforms, flipped = interface
+    attributes, samplers, _uniforms = interface
     recorded = _recorded_translation(program)
     if recorded is None:
         if required:
             raise TranslationError("a live Metal program lacks its translation identity")
-        return flipped
+        return
     recorded_attributes, recorded_samplers = recorded
     if ({name: location for name, (location, _width) in attributes.items()} !=
             {name: location for name, (location, _width) in recorded_attributes.items()}):
         raise TranslationError(
             "the live Metal program attribute locations disagree with its captured draws")
-    if ({name: unit for name, unit in samplers.items()} !=
-            {name: unit for name, (unit, _flip) in recorded_samplers.items()}):
+    if samplers != recorded_samplers:
         raise TranslationError(
             "the live Metal program sampler units disagree with its captured draws")
-    recorded_flipped = {name for name, (_unit, flip) in recorded_samplers.items() if flip}
-    if recorded_flipped != flipped:
-        raise TranslationError(
-            "the live Metal program orientation disagrees with its captured target bindings")
-    return recorded_flipped
 
 
 def _program_interface(document: dict, operations: list[dict]) -> tuple:
@@ -1276,10 +1102,7 @@ def _program_interface(document: dict, operations: list[dict]) -> tuple:
     if not operations:
         return None
     textures = {item["id"]: item for item in document.get("textures", [])}
-    target_backed = {target["color_texture"] for target in document.get("targets", [])
-                     if "color_texture" in target}
     attributes = samplers = uniforms = None
-    orientation: dict[str, bool] = {}
     for operation in operations:
         current_attributes = _observed_attributes(operation.get("attributes", []))
         current_samplers = _observed(operation.get("samplers", []), "unit")
@@ -1302,19 +1125,10 @@ def _program_interface(document: dict, operations: list[dict]) -> tuple:
         if set(bindings) != set(samplers.values()):
             raise TranslationError(
                 "the captured texture bindings do not match the program's samplers")
-        for name, unit in samplers.items():
-            texture = bindings[unit]
-            if texture not in textures:
-                raise TranslationError(
-                    f"sampler {name} binds an undeclared texture resource")
-            backed = texture in target_backed
-            if name in orientation and orientation[name] != backed:
-                raise TranslationError(
-                    f"sampler {name} switches between render-target and uploaded "
-                    "texture origins, which the derived interface cannot express")
-            orientation[name] = backed
-    return (attributes, samplers, uniforms,
-            {name for name, backed in orientation.items() if backed})
+        if any(bindings[unit] not in textures for unit in samplers.values()):
+            raise TranslationError(
+                "a sampler binds an undeclared texture resource")
+    return attributes, samplers, uniforms
 
 def _prepare(arguments: argparse.Namespace) -> dict:
     """Translate every used program once, including a one-draw workload."""
@@ -1358,16 +1172,16 @@ def _prepare(arguments: argparse.Namespace) -> dict:
         interface = _program_interface(view, by_program[index])
         if interface is None:
             continue
-        attributes, samplers, uniforms, flipped = interface
+        attributes, samplers, uniforms = interface
         recorded = _recorded_translation(program)
-        flipped = _validate_recorded_translation(program, interface)
+        _validate_recorded_translation(program, interface)
         vertex = workload_resource(document, source, program["vertex"]["source"])
         fragment = workload_resource(document, source, program["fragment"]["source"])
         artifact = destination / f"program-{index}"
         report = translate_program(
             vertex, fragment,
             {name: location for name, (location, _width) in attributes.items()},
-            samplers, artifact, compilers, uniforms, flipped,
+            samplers, artifact, compilers, uniforms,
             attribute_components={name: width
                                   for name, (_location, width) in attributes.items()},
             source_context=source_context)
@@ -1380,7 +1194,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
                 raise TranslationError(
                     "the live Metal program attribute interface was not reproduced")
             report_samplers = {
-                item["name"]: (item["unit"], bool(item.get("flip_v", False)))
+                item["name"]: item["unit"]
                 for item in report.get("samplers", [])}
             if report_samplers != recorded_samplers:
                 raise TranslationError(

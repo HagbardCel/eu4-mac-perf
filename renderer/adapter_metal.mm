@@ -260,8 +260,9 @@ static Eu4Status replay(const Eu4Workload *workload,
                 if (status != EU4_OK) break;
                 [retained addObject:@{@"buffer": buffer, @"request": [NSData dataWithBytes:&request length:sizeof request],
                                       @"width": @(extent.width), @"height": @(extent.height),
-                                      @"layout": layout, @"origin": extent.target_backing < 0
-                                          ? @"lower_left" : @"top_left"}];
+                                      @"layout": layout, @"origin": extent.target_backing >= 0 &&
+                                          workload->targets[extent.target_backing].drawable
+                                          ? @"top_left" : @"lower_left"}];
                 next_observation++;
             }
             if (status == EU4_OK && changes_frame) {

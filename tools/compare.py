@@ -609,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
                     reference_layout=arguments.reference_layout or "BGRA8",
                     reference_origin=arguments.reference_origin or "lower_left",
                     actual_layout=arguments.actual_layout or "BGRA8",
-                    actual_origin=arguments.actual_origin or "top_left")
+                    actual_origin=arguments.actual_origin or "lower_left")
             exact = result["exact"]
         result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
         print(json.dumps(result, indent=2, sort_keys=True))

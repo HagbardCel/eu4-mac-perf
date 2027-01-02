@@ -71,12 +71,9 @@ prepares its persistent buffers, textures, programs and targets once, executes
 draws, clears and buffer updates in their declared order, and reads back the
 declared output target. Metal additionally supports multiple programs in one
 workload through the derived program index, 16/32-bit indexed draws, GPU-ordered
-buffer updates, render-target sampling with explicit orientation, recorded
-full/partial clears, and bounded depth/stencil.
-
-Metal target-backed textures require matching minification and magnification
-filters. Regenerate target-backed artifacts produced by an older translator
-if Metal reports that the target sampling interface requires retranslation.
+buffer updates, render-target sampling, recorded full/partial clears, and bounded
+depth/stencil. Both backends write a target's rows bottom-up, except that Metal
+stores a `drawable` target top-down.
 
 ## Capture original OpenGL submissions
 
@@ -131,9 +128,7 @@ SPIR-V and MSL for each stage plus `program.json`, which records the original,
 preprocessed, effective compiler-input, SPIR-V and MSL identities, the entry
 points, captured attribute locations, the program-wide varying assignment,
 captured sampler name/unit bindings, the derived ordinary-uniform and
-uniform-array layout, the required `v = 1 - v` orientation for any sampler that
-reads a render-target texture, and the resolved compiler identities and
-arguments. It does not copy or amend the workload: captured original state and a
+uniform-array layout, and the resolved compiler identities and arguments. It does not copy or amend the workload: captured original state and a
 candidate executable stay distinct.
 Replay the original workload on OpenGL and the same workload with the translated
 program on Metal:

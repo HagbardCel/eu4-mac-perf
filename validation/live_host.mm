@@ -1004,8 +1004,6 @@ void control_native_presentation_refusals() {
         attribute_input.components = 2;
         uint8_t shader_header[0x78] = {};
         uint32_t shader_slot = UINT32_MAX, shader_program = EU4_NO_PROGRAM;
-        uint32_t oriented_program = EU4_NO_PROGRAM;
-        const Eu4MetalProgram *oriented_metadata = nullptr;
         char digest[65] = "";
         check(eu4_live_metal_reserve_shader(work_adapter, &shader_slot, reason, sizeof reason) == EU4_OK &&
                   eu4_live_metal_publish_shader(work_adapter, shader_slot, shader_header,
@@ -1022,10 +1020,7 @@ void control_native_presentation_refusals() {
                       reason, sizeof reason) == EU4_OK &&
                   eu4_live_metal_shader_translate_link(
                       work_adapter, shader_header, &attribute_input, 1,
-                      &shader_program, reason, sizeof reason) == EU4_OK &&
-                  eu4_live_metal_shader_oriented_program(
-                      work_adapter, shader_header, 1u, &oriented_program,
-                      &oriented_metadata, reason, sizeof reason) == EU4_OK,
+                      &shader_program, reason, sizeof reason) == EU4_OK,
               c, "workload shader translation failed");
 
         uint32_t base_program = EU4_NO_PROGRAM;
@@ -1130,10 +1125,8 @@ void control_native_presentation_refusals() {
             draw.sampler_count = 1;
             draw.texture_bindings = &binding;
             draw.texture_binding_count = 1;
-            const Eu4MetalProgram *metadata =
-                program == oriented_program ? oriented_metadata : base_metadata;
             check(eu4_live_metal_submit_op_at_program(
-                      work_adapter, &operation, 0, metadata, reason, sizeof reason) == EU4_OK,
+                      work_adapter, &operation, 0, base_metadata, reason, sizeof reason) == EU4_OK,
                   c, what);
         };
 
@@ -1188,11 +1181,11 @@ void control_native_presentation_refusals() {
         submit_draw(offscreen_target, 8, 4, pattern_buffer, shader_program,
                     work_texture_index, 1.0f, 1.0f, 1.0f, "workload pattern draw failed");
         submit_clear(work_target, 8, 4, 0.0f, 0.0f, 0.0f, "workload second clear failed");
-        submit_draw(work_target, 8, 4, vertex_buffer, oriented_program,
-                    offscreen_texture, 1.0f, 1.0f, 1.0f, "workload oriented draw failed");
+        submit_draw(work_target, 8, 4, vertex_buffer, shader_program,
+                    offscreen_texture, 1.0f, 1.0f, 1.0f, "workload target-sampling draw failed");
         bool resolved = false;
         // Partial-width, full-height resolve into a same-format standalone
-        // destination: exercise the orientation conversion on both live and
+        // destination: exercise the row-order conversion on both live and
         // replay paths, then consume the destination in the next draw.
         check(eu4_live_metal_resolve_texture(
                   work_adapter, offscreen_target, destination_header, 4, 4,
@@ -1232,26 +1225,18 @@ void control_native_presentation_refusals() {
             ? workload_header[@"programs"] : nil;
         NSDictionary *program = [programs isKindOfClass:NSArray.class] && programs.count
             ? programs[0] : nil;
-        bool translation_ok = false, variant_ok = false;
-        if ([programs isKindOfClass:NSArray.class]) {
-            for (NSDictionary *entry in programs) {
-                if (![entry isKindOfClass:NSDictionary.class]) continue;
-                NSDictionary *translation = entry[@"translation"];
-                if (![translation isKindOfClass:NSDictionary.class]) continue;
-                if (entry == program) translation_ok = true;
-                NSArray *samplers = translation[@"samplers"];
-                for (NSDictionary *sampler in samplers) {
-                    if ([sampler isKindOfClass:NSDictionary.class] &&
-                        [sampler[@"flip_v"] boolValue]) variant_ok = true;
-                }
-            }
+        bool translation_ok = false;
+        for (NSDictionary *entry in programs) {
+            if ([entry isKindOfClass:NSDictionary.class] && entry == program &&
+                [entry[@"translation"] isKindOfClass:NSDictionary.class])
+                translation_ok = true;
         }
         NSData *observation_json = [NSData dataWithContentsOfFile:
             [NSString stringWithFormat:@"%s/observations.json", workload_path.c_str()]];
         const bool observations_ok = observation_json != nil;
-        check(operations_ok && kinds_ok && translation_ok && variant_ok && observations_ok,
+        check(operations_ok && kinds_ok && translation_ok && observations_ok,
               c, present_report.workload_problem[0] ? present_report.workload_problem :
-                 "workload operations, translation identity, orientation variant or live observation manifest mismatch");
+                 "workload operations, translation identity or live observation manifest mismatch");
         eu4_workload_release(&acquired);
         eu4_live_metal_shutdown(&work_adapter);
     }
@@ -2306,125 +2291,21 @@ void control_shader_registry_and_projection() {
     {
         uint32_t linked_prog = EU4_NO_PROGRAM;
         const Eu4MetalProgram *linked_meta = nullptr;
-        uint32_t canonical_prog = EU4_NO_PROGRAM;
-        const Eu4MetalProgram *canonical_meta = nullptr;
         check(eu4_live_metal_shader_program(
                   adapter, dyn_header, &linked_prog, &linked_meta, reason,
-                  sizeof reason) == EU4_OK &&
-                  eu4_live_metal_shader_oriented_program(
-                      adapter, dyn_header, 0u, &canonical_prog, &canonical_meta,
-                      reason, sizeof reason) == EU4_OK &&
-                  canonical_prog == linked_prog &&
-                  canonical_meta == linked_meta && canonical_meta != nullptr &&
-                  !canonical_meta->samplers[0].flip_v,
-              c, "zero orientation mask must return the canonical program");
-        uint32_t flipped_prog = EU4_NO_PROGRAM;
-        const Eu4MetalProgram *flipped_meta = nullptr;
-        auto bytes_contain = [](const Eu4Bytes &bytes, const char *needle) {
-            const size_t length = std::strlen(needle);
-            if (length == 0 || bytes.size < length) return false;
-            return std::search(bytes.data, bytes.data + bytes.size,
-                               needle, needle + length) !=
-                   bytes.data + bytes.size;
-        };
-        check(eu4_live_metal_shader_oriented_program(
-                  adapter, dyn_header, 1u, &flipped_prog, &flipped_meta, reason,
-                  sizeof reason) == EU4_OK &&
-                  flipped_prog != EU4_NO_PROGRAM && flipped_prog != linked_prog &&
-                  flipped_meta != nullptr && flipped_meta->samplers[0].flip_v &&
-                  !linked_meta->samplers[0].flip_v &&
-                  bytes_contain(flipped_meta->fragment, "eu4_target_uv") &&
-                  !bytes_contain(linked_meta->fragment, "eu4_target_uv"),
-              c, "target-backed orientation variant must set sampler flip_v and rewrite the derived MSL");
-        uint32_t repeat_prog = EU4_NO_PROGRAM;
-        const Eu4MetalProgram *repeat_meta = nullptr;
-        check(eu4_live_metal_shader_oriented_program(
-                  adapter, dyn_header, 1u, &repeat_prog, &repeat_meta, reason,
-                  sizeof reason) == EU4_OK &&
-                  repeat_prog == flipped_prog && repeat_meta == flipped_meta,
-              c, "repeated oriented program lookup must reuse the variant");
-        uint32_t invalid_prog = EU4_NO_PROGRAM;
-        const Eu4MetalProgram *invalid_meta = nullptr;
-        check(eu4_live_metal_shader_oriented_program(
-                  adapter, dyn_header, 0x10000u, &invalid_prog, &invalid_meta,
-                  reason, sizeof reason) == EU4_INVALID_INPUT &&
-                  invalid_prog == EU4_NO_PROGRAM && invalid_meta == nullptr,
-              c, "an orientation mask outside units 0..15 must be refused");
-        auto *ret_a = eu4_live_metal_retained_uniforms_for_program(
+                  sizeof reason) == EU4_OK && linked_meta != nullptr,
+              c, "the linked program must be found");
+        auto *retained = eu4_live_metal_retained_uniforms_for_program(
             adapter, dyn_header, linked_prog);
-        check(ret_a != nullptr && ret_a->shader == dyn_header &&
-                  ret_a->program_index == linked_prog,
-              c, "canonical shader program must expose retained uniform storage");
-        if (ret_a != nullptr) {
-            ret_a->initialized = true;
-            ret_a->slot_count = 1;
-            ret_a->slots[0].present = true;
-            ret_a->slots[0].slot = 1;
-            ret_a->slots[0].byte_count = 16;
-            ret_a->slots[0].bytes[0] = 0xAB;
-        }
-        auto *ret_b = eu4_live_metal_retained_uniforms_for_program(
-            adapter, dyn_header, flipped_prog);
-        check(ret_b != nullptr && ret_b == ret_a && ret_b->initialized &&
-                  ret_b->program_index == flipped_prog &&
-                  ret_b->slots[0].bytes[0] == 0xAB &&
+        check(retained != nullptr && retained->shader == dyn_header &&
+                  retained->program_index == linked_prog &&
                   eu4_live_metal_retained_uniforms_for_program(
                       adapter, dyn_header, EU4_NO_PROGRAM) == nullptr &&
                   eu4_live_metal_retained_uniforms_for_program(
-                      adapter, dyn_header, flipped_prog + 99u) == nullptr,
-              c, "flip-V program variants must share per-shader retained uniforms and refuse foreign indices");
+                      adapter, dyn_header, linked_prog + 99u) == nullptr,
+              c, "only the linked program may expose retained uniform storage");
     }
     {
-        const char *param_frag =
-            "#version 120\n"
-            "uniform sampler2D tex0;\n"
-            "varying vec2 v_uv;\n"
-            "vec4 fetch(sampler2D map, vec2 uv) { return texture2D(map, uv); }\n"
-            "void main() { gl_FragColor = fetch(tex0, v_uv); }\n";
-        uint8_t param_header[0x78] = {};
-        uint32_t param_slot = UINT32_MAX;
-        uint32_t param_prog = EU4_NO_PROGRAM;
-        const Eu4MetalProgram *param_meta = nullptr;
-        check(eu4_live_metal_reserve_shader(adapter, &param_slot, reason,
-                                             sizeof reason) == EU4_OK &&
-                  eu4_live_metal_publish_shader(adapter, param_slot, param_header,
-                                                 reason, sizeof reason) == EU4_OK &&
-                  eu4_live_metal_shader_add_stage(
-                      adapter, param_header, true,
-                      reinterpret_cast<const uint8_t *>(dyn_vert),
-                      std::strlen(dyn_vert), digest, sizeof digest, reason,
-                      sizeof reason) == EU4_OK &&
-                  eu4_live_metal_shader_add_stage(
-                      adapter, param_header, false,
-                      reinterpret_cast<const uint8_t *>(param_frag),
-                      std::strlen(param_frag), digest, sizeof digest, reason,
-                      sizeof reason) == EU4_OK &&
-                  eu4_live_metal_shader_translate_link(
-                      adapter, param_header, &attr, 1, &param_prog, reason,
-                      sizeof reason) == EU4_OK &&
-                  eu4_live_metal_shader_oriented_program(
-                      adapter, param_header, 1u, &param_prog, &param_meta,
-                      reason, sizeof reason) == EU4_OK &&
-                  param_meta != nullptr && param_meta->samplers[0].flip_v,
-              c, "sampler-parameter orientation must rewrite and translate");
-        const char *cube_overload_frag =
-            "#version 120\n"
-            "uniform sampler2D tex0;\n"
-            "uniform samplerCube cube0;\n"
-            "varying vec2 v_uv;\n"
-            "vec4 fetch(sampler2D map, vec2 uv) { return texture2D(map, uv); }\n"
-            "vec4 fetch(samplerCube map, vec2 uv) { return textureCube(map, vec3(uv, 0.0)); }\n"
-            "vec4 wrap(samplerCube map, vec2 uv) { return fetch(map, uv); }\n"
-            "void main() { gl_FragColor = fetch(tex0, v_uv) + wrap(cube0, v_uv); }\n";
-        const uint8_t flip0[16] = {1u};
-        Eu4TranslatedProgram *cube_bad = nullptr;
-        check(eu4_shader_translate_program(
-                  reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
-                  reinterpret_cast<const uint8_t *>(cube_overload_frag),
-                  std::strlen(cube_overload_frag), &attr, 1, flip0, &cube_bad,
-                  reason, sizeof reason) == EU4_UNSUPPORTED &&
-                  cube_bad == nullptr,
-              c, "ambiguous sampler2D/samplerCube helper overload must be refused");
         // C++ arity-aware overload pruning: dead 2-arg overload using refused
         // gl_FragCoord is pruned; same-arity overload stays conservatively refused.
         const char *dead_arity_frag =
@@ -2438,7 +2319,7 @@ void control_shader_registry_and_projection() {
         check(eu4_shader_translate_program(
                   reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
                   reinterpret_cast<const uint8_t *>(dead_arity_frag),
-                  std::strlen(dead_arity_frag), &attr, 1, flip0, &arity_ok,
+                  std::strlen(dead_arity_frag), &attr, 1, &arity_ok,
                   reason, sizeof reason) == EU4_OK &&
                   arity_ok != nullptr,
               c, "dead arity overload must be pruned in C++ translator");
@@ -2454,7 +2335,7 @@ void control_shader_registry_and_projection() {
         check(eu4_shader_translate_program(
                   reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
                   reinterpret_cast<const uint8_t *>(same_arity_frag),
-                  std::strlen(same_arity_frag), &attr, 1, nullptr, &arity_bad,
+                  std::strlen(same_arity_frag), &attr, 1, &arity_bad,
                   reason, sizeof reason) == EU4_UNSUPPORTED &&
                   arity_bad == nullptr,
               c, "same-arity overload must remain conservatively retained in C++ translator");
@@ -2475,7 +2356,7 @@ void control_shader_registry_and_projection() {
                   reinterpret_cast<const uint8_t *>(unused_vertex),
                   std::strlen(unused_vertex),
                   reinterpret_cast<const uint8_t *>(unused_fragment),
-                  std::strlen(unused_fragment), &attr, 1, nullptr, &unused,
+                  std::strlen(unused_fragment), &attr, 1, &unused,
                   reason, sizeof reason) == EU4_OK &&
                   unused != nullptr,
               c, "unused declared attribute without an engine mapping must translate");
@@ -2499,7 +2380,7 @@ void control_shader_registry_and_projection() {
                   reinterpret_cast<const uint8_t *>(unbound_vertex),
                   std::strlen(unbound_vertex),
                   reinterpret_cast<const uint8_t *>(unused_fragment),
-                  std::strlen(unused_fragment), &attr, 1, nullptr, &unbound,
+                  std::strlen(unused_fragment), &attr, 1, &unbound,
                   reason, sizeof reason) == EU4_OK &&
                   unbound != nullptr,
               c, "used declared attribute without an engine record must translate as unbound");
@@ -2516,7 +2397,7 @@ void control_shader_registry_and_projection() {
     check(eu4_shader_translate_program(
               reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
               reinterpret_cast<const uint8_t *>(bad_frag), std::strlen(bad_frag),
-              &attr, 1, nullptr, &bad_translated, reason, sizeof reason) == EU4_UNSUPPORTED &&
+              &attr, 1, &bad_translated, reason, sizeof reason) == EU4_UNSUPPORTED &&
               bad_translated == nullptr,
           c, "unsupported GLSL builtins must be refused by dynamic translation");
 
@@ -2797,7 +2678,7 @@ void control_first_engine_clear_checkpoint() {
         const auto path = std::filesystem::path(out_dir) / "destination-post.bgra";
         NSData *retained = [NSData dataWithContentsOfFile:@(path.c_str())];
         check(destination.occurrence == 1 && destination.caller == 0x1234 &&
-                  destination.width == 4 && destination.height == 2 && !destination.target_backed &&
+                  destination.width == 4 && destination.height == 2 &&
                   retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4) &&
                   destination.source_width == 4 && destination.source_height == 2 &&
                   destination.source_format == 0x8058u && destination.source_samples == 1 &&
@@ -3242,16 +3123,17 @@ void control_incremental_msaa_lifetime_controls() {
         op.value.clear.state = make_state(scissor, sy);
         return op;
     };
-    auto rows_are = [&](id<MTLTexture> tex, const uint8_t top[4],
-                        const uint8_t bottom[4], const char *what) {
+    // A framebuffer object's texture holds GL's rows in GL's order.
+    auto rows_are = [&](id<MTLTexture> tex, const uint8_t bottom[4],
+                        const uint8_t top[4], const char *what) {
         uint8_t px[4 * 2 * 4] = {};
         if (tex != nil)
             [tex getBytes:px bytesPerRow:16 fromRegion:MTLRegionMake2D(0, 0, 4, 2)
               mipmapLevel:0];
         bool ok = tex != nil;
         for (int x = 0; x < 4 && ok; ++x)
-            ok = std::memcmp(px + x * 4, top, 4) == 0 &&
-                 std::memcmp(px + 16 + x * 4, bottom, 4) == 0;
+            ok = std::memcmp(px + x * 4, bottom, 4) == 0 &&
+                 std::memcmp(px + 16 + x * 4, top, 4) == 0;
         check(ok, c, what);
     };
     const uint8_t kRed[4] = {0, 0, 255, 255};
@@ -3290,8 +3172,8 @@ void control_incremental_msaa_lifetime_controls() {
                                              reason, sizeof reason) == EU4_OK,
                   c, "first incremental MSAA resolve or readback failed");
             done(cmd1, "first command-buffer completion failed");
-            rows_are(msaa_texture, kBlue, kRed, "direct MSAA readback pixels mismatch");
-            rows_are(metal_target_texture(res, resolve_target), kBlue, kRed,
+            rows_are(msaa_texture, kRed, kBlue, "direct MSAA readback pixels mismatch");
+            rows_are(metal_target_texture(res, resolve_target), kRed, kBlue,
                      "first resolved single-sample target pixels mismatch");
         }
         id<MTLCommandBuffer> cmd2 = [queue commandBuffer];
@@ -3301,7 +3183,7 @@ void control_incremental_msaa_lifetime_controls() {
                                             sizeof reason) == EU4_OK,
                   c, "second command-buffer MSAA source update failed");
             done(cmd2, "second command-buffer completion failed");
-            rows_are(metal_target_texture(res, resolve_target), kBlue, kRed,
+            rows_are(metal_target_texture(res, resolve_target), kRed, kBlue,
                      "modifying the MSAA source must not alter the previous resolve before another resolve");
         }
         id<MTLCommandBuffer> cmd3 = [queue commandBuffer];
@@ -3312,7 +3194,7 @@ void control_incremental_msaa_lifetime_controls() {
                                                     4, 2, cmd3, reason, sizeof reason) == EU4_OK,
                   c, "repeated incremental resolve failed");
             done(cmd3, "third command-buffer completion failed");
-            rows_are(metal_target_texture(res, resolve_target), kGreen, kRed,
+            rows_are(metal_target_texture(res, resolve_target), kRed, kGreen,
                      "repeated resolve did not preserve the bottom row or update the top row");
         }
         id<MTLCommandBuffer> cmd4 = [queue commandBuffer];
@@ -4672,8 +4554,7 @@ static int run_simple_resolve_fixture(const char *out_dir) {
         @"width": @(destination.width), @"height": @(destination.height),
         @"samples": @(destination.samples), @"format": @(destination.format),
         @"layout": destination.bgra ? @"BGRA8" : @"RGBA8",
-        @"target_backed": @(destination.target_backed ? YES : NO),
-        @"origin": destination.target_backed ? @"top_left" : @"lower_left",
+        @"origin": @"lower_left",
         @"file": @"destination-post.bgra", @"sha256": @(destination.sha256),
         @"source_width": @(destination.source_width),
         @"source_height": @(destination.source_height),

@@ -635,12 +635,11 @@ resolution mechanism, including `supersedes`/`reason`. A GPU effect occurrence
 is not treated as an engine function-entry invocation.
 
 A Metal live workload records each program's captured translation identity
-(attribute locations/components and sampler units/orientation). Capture
+(attribute locations/components and sampler units). Capture
 admission refuses a missing or inconsistent identity, and the existing offline
 translator verifies its deterministic derivation through the same helper before
-translating; an orientation variant is exercised by the live native workload.
-The workload fixture now retains asymmetric offscreen content sampled through
-that orientation variant, material buffer and texture updates, a consumed
+translating.
+The workload fixture retains sampled asymmetric offscreen content, material buffer and texture updates, a consumed
 resolve destination and disjoint observation regions; omission or incorrect
 execution of each staged operation is detectable from the replayed frame. Both
 live workload projections retain `observations.json` through one shared
@@ -675,7 +674,7 @@ and clear-state cases, and actual GL/Metal clear workloads.
 Metal live and replay standalone transfers share one validation and execution
 domain: partial-width, full-height left-edge copies into renderable standalone
 2D colour levels are admitted on both paths, while partial-height, scaled and
-format-incompatible transfers remain refused. The one orientation-aware
+format-incompatible transfers remain refused. The one row-order-aware
 shader-copy path is used for target-to-standalone copies independently of
 pixel-format equality; same-format and different-format full/partial overwrites
 are covered, and the live partial workload fixture consumes its destination in
@@ -911,8 +910,8 @@ semantic finding rather than forced equal.
 The restored native incremental MSAA control now fails explicitly when a
 command buffer cannot be created, compares every pixel of both standalone rows
 with the existing `rows_are()` helper using the expected red/green orientation,
-and a surviving rendering test covers the target-backed mixed
-minification/magnification refusal.
+and a surviving rendering test compares target-backed mixed
+minification/magnification sampling with GL.
 
 Validation at `067f9e9e`: the full Python suite passed 370 tests with 4
 explicit skips; the native controls passed arm64 409 checks and x86-64 413 checks with

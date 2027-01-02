@@ -33,7 +33,7 @@ static const Eu4MetalProgram kSpriteProgram = {
     "ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f",
     "117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53",
     {{{""}, 3}, {{""}, 2}},
-    {{"MapSampler", EU4_STAGE_FRAGMENT, false, false}},
+    {{"MapSampler", EU4_STAGE_FRAGMENT, false}},
     1u,
     96u,
     NULL,
@@ -201,8 +201,6 @@ struct Eu4MetalDrawRecord {
     const Eu4DrawOperation *draw = nullptr;
     std::vector<Eu4MetalVertexBinding> vertex_bindings;
     std::array<Eu4MetalSamplerSlot, EU4_METAL_MAX_SAMPLER_INDEX + 1> sampled;
-    float target_sampling[EU4_METAL_MAX_SAMPLER_INDEX + 1][4] = {};
-    uint32_t target_sampling_stages = 0;
     __strong NSData *uniform_data = nil;
     __strong id<MTLBuffer> uniform_buffer = nil;
     size_t uniform_size = 0;
@@ -460,42 +458,52 @@ static bool cull_mode(uint32_t gl_mode, MTLCullMode *out) {
     }
 }
 
-/* SPIRV-Cross's Metal path adjusts clip-space depth but leaves X/Y and the
- * winding orientation unchanged, so GL's front-face convention maps directly. */
-static bool front_face(uint32_t gl_front, MTLWinding *out) {
-    switch (gl_front) {
-        case 0x0900u: *out = MTLWindingClockwise; return true;          /* GL_CW */
-        case 0x0901u: *out = MTLWindingCounterClockwise; return true;   /* GL_CCW */
-        default: return false;
-    }
+/* SPIRV-Cross's Metal path adjusts clip-space depth but leaves X/Y unchanged,
+ * so GL's front-face convention maps directly to the window. Metal judges the
+ * winding of what it stores, which a framebuffer object stores mirrored. */
+static bool front_face(uint32_t gl_front, bool mirrored, MTLWinding *out) {
+    if (gl_front != 0x0900u && gl_front != 0x0901u) return false; /* GL_CW, GL_CCW */
+    *out = (gl_front == 0x0900u) != mirrored ? MTLWindingClockwise
+                                             : MTLWindingCounterClockwise;
+    return true;
 }
 
-/* GL viewport and scissor rectangles are lower-left; Metal's are top-left. */
-static MTLViewport metal_viewport(const int32_t box[4], uint32_t height) {
+/* A texture row is GL's row of the same number, as GL draws its framebuffer
+ * objects: interpolation and coverage then round alike. Only the window is
+ * stored from its top row. */
+static uint32_t target_row(const Eu4Target *target, int32_t lower, int32_t height) {
+    return target->drawable ? target->height - (uint32_t)lower - (uint32_t)height
+                            : (uint32_t)lower;
+}
+
+/* GL viewport and scissor rectangles are lower-left. */
+static MTLViewport metal_viewport(const int32_t box[4], const Eu4Target *target) {
     MTLViewport viewport = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
     viewport.originX = box[0];
-    viewport.originY = (double)height - box[1] - box[3];
+    viewport.originY = target->drawable ? (double)target->height - box[1] - box[3]
+                                        : (double)box[1] + box[3];
     viewport.width = box[2];
-    viewport.height = box[3];
+    viewport.height = target->drawable ? box[3] : -box[3];
     return viewport;
 }
 
-static MTLScissorRect metal_scissor(const int32_t box[4], uint32_t height) {
+static MTLScissorRect metal_scissor(const int32_t box[4], const Eu4Target *target) {
     MTLScissorRect rect = {0, 0, 0, 0};
     rect.x = (NSUInteger)box[0];
-    rect.y = (NSUInteger)((int64_t)height - box[1] - box[3]);
+    rect.y = target_row(target, box[1], box[3]);
     rect.width = (NSUInteger)box[2];
     rect.height = (NSUInteger)box[3];
     return rect;
 }
 
-/* Upload seed rows into Metal's top-left origin, exchanging RGBA channels. */
+/* Upload seed rows into the target's row order, exchanging RGBA channels. */
 static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definition) {
     NSUInteger width = definition->width;
     NSUInteger rows = definition->height;
     NSUInteger row_bytes = width * 4;
     const uint8_t *source = definition->initial_color.data;
-    BOOL flip = definition->initial_origin == EU4_ORIGIN_LOWER_LEFT;
+    BOOL flip = definition->initial_origin !=
+                (definition->drawable ? EU4_ORIGIN_TOP_LEFT : EU4_ORIGIN_LOWER_LEFT);
     BOOL swap = definition->initial_layout == EU4_LAYOUT_RGBA8;
     const BOOL force_alpha = definition->internal_format == 0x8051u;
     if (!flip && !swap && !force_alpha) {
@@ -663,7 +671,7 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
                                   "cull face");
             }
             MTLWinding winding = MTLWindingClockwise;
-            if (!front_face(state->front_face, &winding)) {
+            if (!front_face(state->front_face, false, &winding)) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "the captured front-face winding has no Metal equivalent");
             }
@@ -1097,16 +1105,6 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
         const bool target_backed =
             texture->texture_index < resources->textures.size() &&
             resources->textures[texture->texture_index].owner_target >= 0;
-        if (program->samplers[texture->unit].flip_v != target_backed) {
-            return set_reason(
-                reason, reason_size, mismatch,
-                target_backed
-                    ? "the derived program does not reconcile the orientation of "
-                      "the render-target texture bound on unit %u"
-                    : "the derived program expects a render-target orientation, "
-                      "but unit %u binds an uploaded texture",
-                texture->unit);
-        }
         if (reconstructed && target_backed) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the reconstructed Sprite program does not implement "
@@ -1338,19 +1336,14 @@ static Eu4Status admit_uniform_argument(id<MTLBinding> binding,
 static Eu4Status admit_buffer_argument(id<MTLBinding> binding,
                                        const Eu4MetalProgramState *program,
                                        uint32_t stage, bool *seen,
-                                       uint32_t *target_sampling_stages,
                                        char *reason, size_t reason_size) {
-    if (!program->reconstructed && binding.index == EU4_METAL_TARGET_SAMPLING_BINDING) {
+    if (!program->reconstructed && stage == EU4_STAGE_FRAGMENT &&
+        binding.index == EU4_METAL_ROW_SIGN_BINDING) {
         id<MTLBufferBinding> buffer = (id<MTLBufferBinding>)binding;
-        NSArray<MTLStructMember *> *members = buffer.bufferStructType.members;
-        MTLArrayType *array = members.firstObject.arrayType;
-        if (binding.access != MTLBindingAccessReadOnly || members.count != 1 ||
-            members.firstObject.offset != 0 || array.elementType != MTLDataTypeFloat4 ||
-            array.arrayLength != EU4_METAL_MAX_SAMPLER_INDEX + 1 || array.stride != 16) {
+        if (binding.access != MTLBindingAccessReadOnly || buffer.bufferDataSize != sizeof(float)) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the compiled target sampling buffer layout is unsupported");
+                              "the compiled row direction layout is unsupported");
         }
-        *target_sampling_stages |= stage;
         return EU4_OK;
     }
     *seen = false;
@@ -1432,7 +1425,6 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
     }
     const Eu4MetalProgram *description = program->description;
     bool uniform_seen[2] = {false, false};
-    uint32_t target_sampling_stages = 0;
     uint32_t texture_stages[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {0};
     uint32_t sampler_stages[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {0};
     for (id<MTLBinding> binding in reflection.vertexBindings) {
@@ -1449,7 +1441,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         } else if (binding.isArgument) {
             Eu4Status status = admit_buffer_argument(
                 binding, program, EU4_STAGE_VERTEX, &uniform_seen[0],
-                &target_sampling_stages, reason, reason_size);
+                reason, reason_size);
             if (status != EU4_OK) return status;
         } else if (!layout_key_prepared(key, binding.index)) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -1468,7 +1460,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                 }
                 Eu4Status status = admit_buffer_argument(
                     binding, program, EU4_STAGE_FRAGMENT, &uniform_seen[1],
-                    &target_sampling_stages, reason, reason_size);
+                    reason, reason_size);
                 if (status != EU4_OK) return status;
                 break;
             }
@@ -1494,7 +1486,6 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "missing required fragment uniform block");
     }
-    uint32_t required_target_sampling_stages = 0;
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         if (description->samplers[unit].name[0] == 0) continue;
         if (texture_stages[unit] == 0 || sampler_stages[unit] == 0) {
@@ -1503,13 +1494,6 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                               "sampler %s on unit %u",
                               description->samplers[unit].name, unit);
         }
-        if (description->samplers[unit].flip_v) {
-            required_target_sampling_stages |= texture_stages[unit];
-        }
-    }
-    if (target_sampling_stages != required_target_sampling_stages) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the compiled target sampling interface requires retranslation");
     }
     return EU4_OK;
 }
@@ -2209,12 +2193,6 @@ static Eu4Status validate_sampler_descriptor(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured sampling filter has no Metal equivalent");
     }
-    if (resources->textures[binding->texture_index].owner_target >= 0 &&
-        config->min_filter != config->mag_filter) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "target-backed sampling requires matching minification "
-                          "and magnification filters");
-    }
     if (!address_mode(state->wrap_s, &config->wrap_s) ||
         !address_mode(state->wrap_t, &config->wrap_t)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -2247,8 +2225,7 @@ static Eu4Status validate_sampler_descriptor(
 static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
                                       const Eu4TextureBinding *binding,
                                       bool require_captured,
-                                      Eu4MetalSamplerSlot *slot, float *target_sampling,
-                                      char *reason,
+                                      Eu4MetalSamplerSlot *slot, char *reason,
                                       size_t reason_size) {
     Eu4MetalSamplerConfig config;
     Eu4Status status = validate_sampler_descriptor(
@@ -2258,13 +2235,6 @@ static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
     if (resources->textures[binding->texture_index].texture == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "a sampled texture was not prepared");
-    }
-    if (target_sampling != nullptr) {
-        // Shader parameters: texture height, V wrap period (zero for clamp), nearest.
-        target_sampling[0] = resources->textures[binding->texture_index].texture.height;
-        target_sampling[1] = config.wrap_t == MTLSamplerAddressModeRepeat ? 1.0f :
-                             config.wrap_t == MTLSamplerAddressModeMirrorRepeat ? 2.0f : 0.0f;
-        target_sampling[2] = config.min_filter == MTLSamplerMinMagFilterNearest ? 1.0f : 0.0f;
     }
     MTLSamplerDescriptor *descriptor = [[MTLSamplerDescriptor alloc] init];
     descriptor.minFilter = config.min_filter;
@@ -2430,11 +2400,6 @@ static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
         reserved[program->constants_binding] = true;
     }
     if (program->uniform_count > 0) reserved[kUniformBinding] = true;
-    for (const Eu4MetalSampler &sampler : program->samplers) {
-        if (sampler.flip_v && (sampler.stages & EU4_STAGE_VERTEX)) {
-            reserved[EU4_METAL_TARGET_SAMPLING_BINDING] = true;
-        }
-    }
     /* The inactive-uniform block is external and never bound, but it must not
        be reused by a vertex fetch. */
     reserved[29] = true;
@@ -2765,13 +2730,9 @@ static Eu4Status prepare_draw(Eu4MetalResources *resources,
     if (status != EU4_OK) return status;
     for (size_t j = 0; j < draw->texture_binding_count; j++) {
         const Eu4TextureBinding *binding = &draw->texture_bindings[j];
-        const Eu4MetalSampler &sampler = description->samplers[binding->unit];
-        if (sampler.flip_v) record.target_sampling_stages |= sampler.stages;
         status = prepare_sampler_slot(
             resources, binding, !resources->programs[draw->program].reconstructed,
-            &record.sampled[binding->unit],
-            sampler.flip_v ? record.target_sampling[binding->unit] : nullptr,
-            reason, reason_size);
+            &record.sampled[binding->unit], reason, reason_size);
         if (status != EU4_OK) return status;
     }
     if (draw->draw.indexed) {
@@ -3268,9 +3229,9 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
                                                            : state->stencil_ref;
         [encoder setStencilReferenceValue:(uint32_t)reference];
     }
-    [encoder setViewport:metal_viewport(state->viewport, target->height)];
+    [encoder setViewport:metal_viewport(state->viewport, target)];
     if (state->scissor) {
-        [encoder setScissorRect:metal_scissor(state->scissor_box, target->height)];
+        [encoder setScissorRect:metal_scissor(state->scissor_box, target)];
     } else {
         [encoder setScissorRect:(MTLScissorRect){0, 0, target->width,
                                                  target->height}];
@@ -3279,7 +3240,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
         MTLCullMode mode = MTLCullModeNone;
         MTLWinding winding = MTLWindingClockwise;
         if (!cull_mode(state->cull_mode, &mode) ||
-            !front_face(state->front_face, &winding)) {
+            !front_face(state->front_face, !target->drawable, &winding)) {
             [encoder endEncoding];
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "admitted cull state has no Metal mapping");
@@ -3328,13 +3289,10 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
             }
         }
     }
-    if (record.target_sampling_stages & EU4_STAGE_VERTEX) {
-        [encoder setVertexBytes:record.target_sampling length:sizeof(record.target_sampling)
-                        atIndex:EU4_METAL_TARGET_SAMPLING_BINDING];
-    }
-    if (record.target_sampling_stages & EU4_STAGE_FRAGMENT) {
-        [encoder setFragmentBytes:record.target_sampling length:sizeof(record.target_sampling)
-                          atIndex:EU4_METAL_TARGET_SAMPLING_BINDING];
+    if (!program.reconstructed) {
+        const float row_sign = target->drawable ? -1.0f : 1.0f;
+        [encoder setFragmentBytes:&row_sign length:sizeof row_sign
+                          atIndex:EU4_METAL_ROW_SIGN_BINDING];
     }
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         const Eu4MetalSamplerSlot &slot = record.sampled[unit];
@@ -3475,8 +3433,7 @@ static Eu4Status execute_clear_op(Eu4MetalResources *resources, const Eu4Clear *
                                       (double)target->height, 0.0, 1.0}];
     if (clear->state.scissor &&
         clear->state.scissor_box[2] > 0 && clear->state.scissor_box[3] > 0) {
-        [encoder setScissorRect:metal_scissor(clear->state.scissor_box,
-                                              target->height)];
+        [encoder setScissorRect:metal_scissor(clear->state.scissor_box, target)];
     } else {
         [encoder setScissorRect:(MTLScissorRect){0, 0, target->width,
                                                  target->height}];
@@ -3731,14 +3688,56 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
+/* A copy drawn by a pipeline, which converts the format and can reverse the
+ * rows. `sy` and `dy` are texture rows of the lowest addresses of both rectangles. */
+static Eu4Status encode_drawn_copy(Eu4MetalResources *resources, id<MTLTexture> source,
+                                   uint32_t sx, uint32_t sy, uint32_t width, uint32_t height,
+                                   id<MTLTexture> destination, uint32_t dx, uint32_t dy,
+                                   bool reverse, bool full, id<MTLCommandBuffer> command,
+                                   char *reason, size_t reason_size) {
+    uint32_t copy_pipeline = 0;
+    Eu4Status status = ensure_copy_pipeline(resources, destination.pixelFormat, false,
+                                            &copy_pipeline, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = ensure_copy_sampler(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = destination;
+    pass.colorAttachments[0].level = 0;
+    pass.colorAttachments[0].slice = 0;
+    pass.colorAttachments[0].loadAction = full ? MTLLoadActionDontCare : MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+    if (encoder == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the texture copy encoder could not be created");
+    }
+    [encoder setRenderPipelineState:resources->copy_pipelines[copy_pipeline].state];
+    [encoder setViewport:(MTLViewport){(double)dx, (double)dy, (double)width, (double)height,
+                                       0.0, 1.0}];
+    [encoder setScissorRect:(MTLScissorRect){dx, dy, width, height}];
+    [encoder setFragmentTexture:source atIndex:0];
+    [encoder setFragmentSamplerState:resources->copy_sampler atIndex:0];
+    /* The triangle's uv rises towards the viewport's first row. */
+    const float rows = (float)height / (float)source.height;
+    const float first = (float)sy / (float)source.height;
+    const float source_rect[4] = {(float)sx / (float)source.width,
+        reverse ? first : first + rows, (float)width / (float)source.width,
+        reverse ? rows : -rows};
+    [encoder setFragmentBytes:source_rect length:sizeof source_rect atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+    return EU4_OK;
+}
+
 /* Shared target-to-target colour copy for ordered EU4_OP_TRANSFER and
  * metal_incremental_resolve_texture. Initializes any pending source and
  * destination attachment state before encoding the blit so deferred clears
  * (including depth/stencil-backed targets) never overwrite transferred pixels. */
 static Eu4Status encode_target_color_copy(
     Eu4MetalResources *resources, uint32_t src_index, uint32_t dst_index,
-    uint32_t sx, uint32_t sy, uint32_t width, uint32_t height, uint32_t dx,
-    uint32_t dy, bool full, id<MTLCommandBuffer> command, char *reason,
+    uint32_t sx, uint32_t lower, uint32_t width, uint32_t height, uint32_t dx,
+    uint32_t dst_lower, bool full, id<MTLCommandBuffer> command, char *reason,
     size_t reason_size) {
     Eu4Status status = ensure_target_initialized(resources, src_index, command,
                                                  reason, reason_size);
@@ -3760,9 +3759,14 @@ static Eu4Status encode_target_color_copy(
         if (status != EU4_OK) return status;
         source = src_entry.resolve;
     }
-    status = encode_color_texture_copy(command, source, sx, sy, width,
-                                       height, dst_entry.color, 0, dx, dy,
-                                       reason, reason_size);
+    const Eu4Target *dst_definition = &current_targets(resources)[dst_index];
+    const uint32_t sy = target_row(src_definition, (int32_t)lower, (int32_t)height);
+    const uint32_t dy = target_row(dst_definition, (int32_t)dst_lower, (int32_t)height);
+    status = src_definition->drawable == dst_definition->drawable
+        ? encode_color_texture_copy(command, source, sx, sy, width, height, dst_entry.color,
+                                    0, dx, dy, reason, reason_size)
+        : encode_drawn_copy(resources, source, sx, sy, width, height, dst_entry.color, dx, dy,
+                            true, full, command, reason, reason_size);
     if (status != EU4_OK) return status;
     if (full) dst_entry.color_defined = true;
     return EU4_OK;
@@ -3795,40 +3799,10 @@ static Eu4Status encode_target_to_standalone(
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the standalone transfer destination is unavailable");
     }
-    uint32_t copy_pipeline = 0;
-    status = ensure_copy_pipeline(resources, destination.pixelFormat, false,
-                                  &copy_pipeline, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = ensure_copy_sampler(resources, reason, reason_size);
-    if (status != EU4_OK) return status;
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = destination;
-    pass.colorAttachments[0].level = 0;
-    pass.colorAttachments[0].slice = 0;
-    pass.colorAttachments[0].loadAction = full ? MTLLoadActionDontCare
-                                              : MTLLoadActionLoad;
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> encoder =
-        [command renderCommandEncoderWithDescriptor:pass];
-    if (encoder == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "the standalone texture copy encoder could not be created");
-    }
-    [encoder setRenderPipelineState:
-        resources->copy_pipelines[copy_pipeline].state];
-    [encoder setViewport:(MTLViewport){0, 0, (double)width, (double)height,
-                                       0.0, 1.0}];
-    [encoder setScissorRect:(MTLScissorRect){0, 0, width, height}];
-    [encoder setFragmentTexture:source atIndex:0];
-    [encoder setFragmentSamplerState:resources->copy_sampler atIndex:0];
-    const float source_rect[4] = {0.0f, 0.0f,
-        (float)width / (float)source.width,
-        (float)height / (float)source.height};
-    [encoder setFragmentBytes:source_rect length:sizeof source_rect atIndex:0];
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
-                vertexCount:3];
-    [encoder endEncoding];
-    return EU4_OK;
+    return encode_drawn_copy(resources, source, 0,
+                             target_row(source_definition, 0, (int32_t)height), width, height,
+                             destination, 0, 0, source_definition->drawable, full, command,
+                             reason, reason_size);
 }
 
 static Eu4Status execute_transfer(Eu4MetalResources *resources,
@@ -3857,16 +3831,15 @@ static Eu4Status execute_transfer(Eu4MetalResources *resources,
     const uint32_t dst_index = transfer->dst_is_texture
         ? (uint32_t)resources->textures[transfer->destination_texture].owner_target
         : transfer->destination_target;
-    const Eu4Target *src = &current_targets(resources)[transfer->source_target];
     const Eu4Target *dst = &current_targets(resources)[dst_index];
     const bool full = eu4_gfx_transfer_covers_extent(
         transfer->dst_rect, false, NULL, dst->width, dst->height);
     const uint32_t width = (uint32_t)(transfer->src_rect[2] - transfer->src_rect[0]);
     const uint32_t height = (uint32_t)(transfer->src_rect[3] - transfer->src_rect[1]);
     const uint32_t sx = (uint32_t)transfer->src_rect[0];
-    const uint32_t sy = src->height - (uint32_t)transfer->src_rect[3];
+    const uint32_t sy = (uint32_t)transfer->src_rect[1];
     const uint32_t dx = (uint32_t)transfer->dst_rect[0];
-    const uint32_t dy = dst->height - (uint32_t)transfer->dst_rect[3];
+    const uint32_t dy = (uint32_t)transfer->dst_rect[1];
     return encode_target_color_copy(resources, transfer->source_target,
                                     dst_index, sx, sy, width, height, dx, dy,
                                     full, command, reason, reason_size);
@@ -4859,11 +4832,10 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
 }
 
 extern "C" uint32_t metal_texture_format(Eu4MetalResources *resources,
-                                          uint32_t texture_index, bool *target_backed) {
+                                          uint32_t texture_index) {
     if (!resources || texture_index >= resources->texture_descriptors.size()) return 0;
     const int32_t owner = resources->textures[texture_index].owner_target;
-    *target_backed = owner >= 0;
-    if (*target_backed)
+    if (owner >= 0)
         return target_available(resources, (uint32_t)owner)
             ? current_targets(resources)[owner].internal_format : 0;
     const Eu4TextureLevel *level = eu4_gfx_texture_level(&resources->texture_descriptors[texture_index], 0);
