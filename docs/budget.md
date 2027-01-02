@@ -265,6 +265,21 @@ of `validation/lifecycle_fixture.h`, `validation/host.mm` and the lifecycle
 fragment shader, and origin `lower_left` for Metal's results in
 `validation/qualify.py`. Reference pixels and tolerances are unchanged.
 
+### 8x multisampling in the Metal backend (2027-01-02, approved by the operator)
+
+The live default is 8x MSAA, and the Metal backend admitted 1 or 4 samples, so a
+default target with the window's count could not be created. Census: **96,496**,
++31 against 96,465.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Metal backend | 7,042 | 7,053 | +11 |
+| Tests | 25,020 | 25,034 | +14 |
+| Qualification (native controls) | 15,062 | 15,068 | +6 |
+
+Nothing is retired. The refusal that a native control requires moves from 8x to
+2x, which the live settings do not use.
+
 ### Reproducing the census
 
 The census script below is the working-tree census: it enumerates tracked paths

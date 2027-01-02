@@ -789,7 +789,7 @@ void control_default_target_and_resource_registries() {
     if (g_failures == base) pass(c);
 }
 
-void control_native_presentation_refusals() {
+void control_native_presentation_refusals(uint32_t samples) {
     const char *c = "native_presentation_refusals";
     const int base = g_failures;
     char reason[256] = "";
@@ -809,7 +809,7 @@ void control_native_presentation_refusals() {
               adapter != nullptr,
           c, "adapter setup for presentation refusals failed");
     if (adapter == nullptr) return;
-    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, samples);
     check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED &&
               std::strstr(reason, "undefined") != nullptr,
           c, "lazy undefined default target must be refused");
@@ -828,7 +828,7 @@ void control_native_presentation_refusals() {
     eu4_live_metal_set_backbuffer(adapter, 0, 0, 1);
     check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_INVALID_INPUT,
           c, "a missing backbuffer extent must be refused");
-    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, samples);
     Eu4Operation clear_op = {};
     clear_op.kind = EU4_OP_CLEAR;
     clear_op.value.clear.target = target;
@@ -933,6 +933,10 @@ void control_native_presentation_refusals() {
           c, "a later presentation overwrote a retained presented image");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");
+    if (samples > 1) {  // the recorded workload below is the single-sample window's
+        if (g_failures == base) pass(c);
+        return;
+    }
     const char *retained_workload = std::getenv("EU4_TEST_LIVE_WORKLOAD_DIR");
     const auto workload_dir = retained_workload ? std::filesystem::path(retained_workload) :
                                                 std::filesystem::path(out_dir) / "workload";
@@ -3016,7 +3020,7 @@ void control_blend_alpha_normalization() {
     if (g_failures == base) pass(c);
 }
 
-void control_incremental_msaa_lifetime_controls() {
+void control_incremental_msaa_lifetime_controls(uint32_t samples) {
     const char *c = "incremental_msaa_lifetime_controls";
     const int base = g_failures;
     CAMetalLayer *layer = make_layer();
@@ -3042,19 +3046,19 @@ void control_incremental_msaa_lifetime_controls() {
         t.initialization = EU4_ATTACHMENT_UNDEFINED;
         return t;
     };
-    const Eu4Target msaa_desc = target_desc(4u, 0x8058u);
+    const Eu4Target msaa_desc = target_desc(samples, 0x8058u);
     uint32_t bad_target = EU4_NO_TARGET;
     int32_t bad_tex = -1;
     check(metal_incremental_create_target(res, &msaa_desc, true, &bad_target,
                                           &bad_tex, reason, sizeof reason) ==
                   EU4_UNSUPPORTED &&
               bad_target == EU4_NO_TARGET && bad_tex == -1,
-          c, "sampleable 4x MSAA incremental target must be refused");
-    const Eu4Target msaa8_desc = target_desc(8u, 0x8058u);
-    check(metal_incremental_create_target(res, &msaa8_desc, false, &bad_target,
+          c, "sampleable MSAA incremental target must be refused");
+    const Eu4Target msaa2_desc = target_desc(2u, 0x8058u);
+    check(metal_incremental_create_target(res, &msaa2_desc, false, &bad_target,
                                           &bad_tex, reason, sizeof reason) ==
               EU4_UNSUPPORTED,
-          c, "unsupported 8x MSAA incremental target must be refused");
+          c, "unsupported 2x MSAA incremental target must be refused");
     uint32_t msaa_target = EU4_NO_TARGET, resolve_target = EU4_NO_TARGET,
              rgb8_target = EU4_NO_TARGET;
     int32_t msaa_tex = 99, resolve_tex = -1, rgb8_tex = -1;
@@ -3069,7 +3073,7 @@ void control_incremental_msaa_lifetime_controls() {
               metal_incremental_create_target(res, &rgb8_desc, true, &rgb8_target,
                                               &rgb8_tex, reason, sizeof reason) == EU4_OK &&
               rgb8_tex >= 0,
-          c, "incremental 4x MSAA and single-sample resolve target creation failed");
+          c, "incremental MSAA and single-sample resolve target creation failed");
     uint8_t zero_rgba[4 * 2 * 4] = {};
     Eu4TextureLevel st_level = {};
     st_level.width = 4;
@@ -3164,7 +3168,7 @@ void control_incremental_msaa_lifetime_controls() {
                                                     4, 2, cmd1, reason, sizeof reason) ==
                           EU4_UNSUPPORTED &&
                       std::strstr(reason, "format") != nullptr,
-                  c, "RGBA8 4x MSAA resolve into incompatible RGB8 target must be refused");
+                  c, "RGBA8 MSAA resolve into incompatible RGB8 target must be refused");
             check(metal_incremental_resolve_texture(res, msaa_target,
                                                     static_cast<uint32_t>(resolve_tex),
                                                     4, 2, cmd1, reason, sizeof reason) == EU4_OK &&
@@ -4614,12 +4618,14 @@ int main() {
         control_partial_failure_and_retry();
         control_settings_walk();
         control_default_target_and_resource_registries();
-        control_native_presentation_refusals();
+        control_native_presentation_refusals(1);
+        control_native_presentation_refusals(8);
         control_engine_resource_creation();
         control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();
         control_blend_alpha_normalization();
-        control_incremental_msaa_lifetime_controls();
+        control_incremental_msaa_lifetime_controls(4);
+        control_incremental_msaa_lifetime_controls(8);
         control_site_table_guards_and_hardening();
         control_patch_transaction();
         control_reconstructed_gl_entry();

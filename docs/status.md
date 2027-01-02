@@ -79,7 +79,7 @@ and [evidence rules](evidence.md); the plan is
   Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL (Allman
   `\)\s*([;{])`, arity-aware overload pruning), 6-slot/64-vec4 uniforms, 4 vertex
   streams, 16 samplers, 16-bit indexed draws, anisotropy, offscreen targets
-  (RGBA8/RGB8/R32F/fmt=9), 4× MSAA targets/partial clears/incremental resolve
+  (RGBA8/RGB8/R32F/fmt=9), 4× and 8× MSAA targets/partial clears/incremental resolve
   and standalone 2D texture transfers,
   BC mip chains incl. sub-4×4 low mips, `GL_RGB8` opaque-alpha and `GL_LUMINANCE8`
   uploads/updates, non-separate `blend[2]==0` alpha normalization, `_GfxResolve`,
