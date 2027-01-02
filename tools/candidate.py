@@ -467,6 +467,11 @@ def _exported_symbols(library: Path, *, cancelled=None, deadline=None) -> set[st
             if len(parts := line.split()) >= 2}
 
 
+def is_metal_shadow(library: Path) -> bool:
+    """Whether the shadow library's candidate is exclusive Metal."""
+    return "_eu4_metal_live_shadow_attach" in _exported_symbols(library)
+
+
 def verify_exported_symbols(library: Path, symbols: list[str], *, cancelled=None,
                             deadline=None) -> None:
     """Confirm all symbols are defined external exports in one inspection."""

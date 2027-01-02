@@ -87,8 +87,9 @@ class ScenarioReplayTests(unittest.TestCase):
         self.recorder = build / "eu4-live-host"
         self.library = build / "libeu4-gl-live.dylib"
         self.substitute = build / "libeu4-gl-live-control.dylib"
-        if not all(path.is_file() for path in
-                   (self.recorder, self.library, self.substitute, replay.SCENARIO_HOST)):
+        self.metal = build / "libeu4-metal-shadow.dylib"
+        if not all(path.is_file() for path in (self.recorder, self.library, self.substitute,
+                                               self.metal, replay.SCENARIO_HOST)):
             self.skipTest("the x86-64 replay artifacts are not built")
         self.scratch = support.scratch(self)
         recording = self.scratch / "recording"
@@ -191,7 +192,13 @@ class ScenarioReplayTests(unittest.TestCase):
                  str(second): {"gl": {"viewport": [0, 0, 4, 4]}, "changed": 3, "digest": "b"}}
         wrong = json.loads(json.dumps(drawn))
         wrong[str(second)] = {"gl": {"viewport": [0, 0, 4, 2]}, "changed": 2, "digest": "c"}
-        answer = lambda status: (f"""echo '{json.dumps(drawn)}' > "$4"; """
+        pixels = self.scratch / "pixels"
+        pixels.mkdir()
+        target = bytes(range(8)) + struct.pack("<II", 1, 2)
+        (pixels / "other").write_bytes(target)
+        (pixels / "candidate").write_bytes(target[:6] + b"\x09" + target[7:])
+        answer = lambda status: (f"""echo '{json.dumps(drawn)}' > "$5"; """
+                                 f"""cp {pixels}/other "$5.pixels"; """
                                  f"""echo '{{"status": "{status}", "reason": ""}}'""")
         for name, original, expected in (
                 ("clean", answer("clean"), {"viewport": 1, "pixels_changed": 1}),
@@ -199,10 +206,11 @@ class ScenarioReplayTests(unittest.TestCase):
                 ("endless", "sleep 60", None)):
             with self.subTest(name):
                 host.write_text(f"""#!/bin/sh
-if [ "$5" = original ]; then
+if [ "$6" = original ]; then
   {original}
 else
-  echo '{json.dumps(wrong)}' > "$4"; echo '{json.dumps(verdict)}'
+  [ -z "$5" ] || {{ echo '{json.dumps(wrong)}' > "$5"; cp {pixels}/candidate "$5.pixels"; }}
+  echo '{json.dumps(verdict)}'
 fi
 """)
                 host.chmod(0o755)
@@ -216,6 +224,37 @@ fi
                     continue
                 self.assertEqual(report["draws"]["first"]["invocation"], second)
                 self.assertEqual(report["draws"]["differing"], expected)
+                self.assertEqual(report["draws"]["first"]["pixels"], {
+                    "differing": 1, "box": [0, 1, 0, 1], "largest_rgba": [3, 0, 0, 0],
+                    "examples": [{"at": [0, 1], "candidate": [9, 5, 4, 7],
+                                  "original": [6, 5, 4, 7]}]})
+
+    def test_metal_is_judged_by_the_original_and_located_by_g(self):
+        source = self.acquired("metal")
+        present = candidate.gl_live_selectors().index("present")
+        presented = next(call.invocation for call in self.calls if call.site == present)
+        # Metal lacks the same body. G has to replay that frame before it is a reference.
+        for name, reference, refused in (("usable", self.substitute, False),
+                                         ("gap", self.library, True)):
+            with self.subTest(name):
+                report = self.run_replay(name, source, self.metal, reference=reference)
+                self.assertEqual((report["result"], report["frame_end"]),
+                                 ("reproduced", self.issue["invocation"]), report["replay"])
+                self.assertEqual("reference_failed" in report, refused)
+        report = self.run_replay("presented", source, self.metal, until=presented)
+        self.assertEqual((report["result"], report["replay"]["matched_presents"]),
+                         ("passed", 1), report["replay"])
+        # One other pixel in the original's frame is a Metal difference.
+        offset = next(at for at in range(8, len(self.stream))
+                      if self.stream[at:at + 5] == b"K" + struct.pack("<I", 72)
+                      and self.stream[at + 45:at + 109].isalnum())
+        payload = bytearray(self.stream[offset + 37:offset + 109])
+        payload[8] ^= 1  # the frame digest that follows the extent
+        other = (self.stream[:offset + 5] + hashlib.sha256(payload).digest() + bytes(payload) +
+                 self.stream[offset + 109:])
+        report = self.run_replay("frame", self.acquired("frame-in", other), self.metal)
+        self.assertEqual((report["result"], report["replay"]["issue"]["kind"],
+                          report["frame_end"]), ("different", "frame_divergence", presented))
 
     def test_damaged_or_unplaceable_input_is_not_a_result(self):
         self.assertEqual(self.calls[-1].invocation, self.issue["invocation"])

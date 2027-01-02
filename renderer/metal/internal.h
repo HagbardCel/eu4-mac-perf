@@ -45,6 +45,7 @@ static inline Eu4Operation metal_resolve_operation(uint32_t source, uint32_t des
 
 id<MTLTexture> metal_texture(Eu4MetalResources *resources,
                              uint32_t texture_index);
+id<MTLBuffer> metal_buffer(const Eu4MetalResources *resources, uint32_t index);
 
 #ifdef __cplusplus
 }

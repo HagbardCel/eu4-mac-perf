@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
 #include <new>
 #include <pthread.h>
 #include <string>
@@ -274,49 +273,18 @@ void apply_external_master_inputs(const uint8_t *o_bytes, uint8_t *g_bytes) {
     g_bytes[kWireframeByteOffset] = o_bytes[kWireframeByteOffset];
 }
 
-bool observe_shadow_capabilities(Call &call, uint8_t *master) {
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (previous == nullptr) {
-        stop_isolation_failure("isolation_failure", call.site,
-                               "original context unavailable for capability observation");
-    }
-    if (!set_current_context(g_shadow_context)) {
-        stop_restoration_failure(call.site, "shadow context activation failed");
-        return false;
-    }
-    const bool ok = query_shadow_capabilities(master + kGfxMasterCapsOffset);
-    // The state snapshots come from original engine queries, which a replay
-    // cannot call.
+bool observe_initial_state(Call &call, uint8_t *master) {
     constexpr std::size_t kSnapshotBytes = kGfxMasterRasterSnapshotOffset +
         EU4_GFX_RASTER_SNAPSHOT_SIZE - kGfxMasterBlendSnapshotOffset;
-    std::vector<uint8_t> recalled;
-    if (ok && recall_value(EU4_VALUE_ENGINE_STATE, recalled, kSnapshotBytes))
-        std::memcpy(master + kGfxMasterBlendSnapshotOffset, recalled.data(),
-                    kSnapshotBytes);
-    else if (ok && g_image_base != 0) {
-        using QueryState = void (*)(void *);
-        reinterpret_cast<QueryState>(
-            g_image_base + kRvaGetOpenGLContextRasterizerState)(
-            master + kGfxMasterRasterSnapshotOffset);
-        reinterpret_cast<QueryState>(
-            g_image_base + kRvaGetOpenGLContextDepthStencilState)(
-            master + kGfxMasterDepthSnapshotOffset);
-        reinterpret_cast<QueryState>(
-            g_image_base + kRvaGetOpenGLContextBlendState)(
-            master + kGfxMasterBlendSnapshotOffset);
-    }
-    if (ok)
-        record_value(EU4_VALUE_ENGINE_STATE, master + kGfxMasterBlendSnapshotOffset,
-                     kSnapshotBytes);
-    if (!set_current_context(previous)) {
-        stop_restoration_failure(call.site, "original context restoration failed");
-        return false;
-    }
-    if (!ok) {
+    if (!candidate_initialize(master)) {
         stop_shadow("missing_harness_input", call.site,
-                    "shadow GL capabilities are unavailable");
+                    "shadow device capabilities are unavailable");
         return false;
     }
+    std::vector<uint8_t> recalled;
+    if (recall_value(EU4_VALUE_ENGINE_STATE, recalled, kSnapshotBytes))
+        std::memcpy(master + kGfxMasterBlendSnapshotOffset, recalled.data(), kSnapshotBytes);
+    record_value(EU4_VALUE_ENGINE_STATE, master + kGfxMasterBlendSnapshotOffset, kSnapshotBytes);
     return true;
 }
 
@@ -348,11 +316,7 @@ bool build_initial_master(Call &call, const uint8_t *o_bytes, uint32_t *missing,
         std::memcpy(&window, o_bytes + kGfxMasterWindowOffset, sizeof window);
         std::memcpy(master + kGfxMasterWindowOffset, &window, sizeof window);
     }
-    if (!observe_shadow_capabilities(call, master)) return false;
-    {
-        void *context = g_shadow_context;
-        std::memcpy(master + kGfxMasterBackendContextOffset, &context, sizeof context);
-    }
+    if (!observe_initial_state(call, master)) return false;
     // Pair the original default state objects with independently produced G
     // default objects; no original state bytes enter the G master.
     struct DefaultSlot {
@@ -537,6 +501,9 @@ bool sync_master(Call &call, void *o_master, uint32_t *missing_fields,
     return true;
 }
 
+// The engine passes its master, whose first word points to itself, as the handle.
+void **shadow_handle() { return reinterpret_cast<void **>(g_master.data()); }
+
 void reset_master_ptr() {
     g_shadow_master = g_master.empty() ? nullptr : g_master.data();
     if (!g_master.empty()) {
@@ -663,13 +630,6 @@ void *mapped_state_object(void *o_object) {
     MappedObject *mapping = find_mapping(o_object);
     return mapping != nullptr && mapping->kind == ObjectKind::State
         ? mapping->shadow : nullptr;
-}
-
-void *(*g_optional_body)(const char *name) =
-    [](const char *name) { return dlsym(RTLD_SELF, name); };
-extern "C" {
-void eu4_gl_live_shutdown_body(void *master, void (*delete_context)(void *),
-                               void (*free_master)(void *), void *master_slot);
 }
 
 std::int32_t g_vertex_count = 0;
@@ -808,7 +768,7 @@ void finish_rendering_call(Call &call, Body body) {
     glFinish();
     finish_master_call(call, [&](Call &active) {
         body(active);
-        glFinish();
+        candidate_complete();
     });
 }
 
@@ -853,14 +813,14 @@ bool shadow_prepare_depth_state(Call &call, void *, const void *description) {
 void shadow_finish_blend_state(Call &call, void *result, void *, const void *description) {
     finish_state_object(call, result, description, 0x24, kBlendExtent,
                         [](const void *d) {
-                            return eu4_gl_live_create_blend_state(nullptr, d);
+                            return eu4_gl_live_create_blend_state(g_master.data(), d);
                         });
 }
 
 void shadow_finish_depth_state(Call &call, void *result, void *, const void *description) {
     finish_state_object(call, result, description, 0x28, kDepthExtent,
                         [](const void *d) {
-                            return eu4_gl_live_create_depth_stencil_state(nullptr, d);
+                            return eu4_gl_live_create_depth_stencil_state(g_master.data(), d);
                         });
 }
 
@@ -902,7 +862,7 @@ bool shadow_prepare_shader(Call &call, void **handle, void *shader) {
 
 void shadow_finish_shader(Call &call, void **, void *) {
     finish_master_call(call, [&](Call &) {
-        eu4_gl_live_set_shader(&g_shadow_master,
+        eu4_gl_live_set_shader(shadow_handle(),
                                static_cast<void *>(call.shadow_objects[0]));
     });
 }
@@ -930,7 +890,7 @@ bool shadow_prepare_link_shader(Call &call, void *, void *shader) {
 void shadow_finish_link_shader(Call &call, int result, void *, void *shader) {
     int g_result = 0;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        g_result = eu4_gl_live_link_shader(nullptr, call.shadow_objects[0]);
+        g_result = eu4_gl_live_link_shader(g_master.data(), call.shadow_objects[0]);
     });
     if (g_stopped) return;
     if ((result != 0) != (g_result != 0)) {
@@ -1040,7 +1000,7 @@ bool compare_initialized_textures(Call &call, const uint8_t *o_header,
 void shadow_finish_initialize_texture(Call &call, void *, void *header, const void *, const void *, std::uint32_t count) {
     void *shadow = call.shadow_objects[0];
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        eu4_gl_live_initialize_texture(nullptr, shadow,
+        eu4_gl_live_initialize_texture(g_master.data(), shadow,
             call.snapshot[0].data(), call.snapshot[1].data(), count);
     });
     if (g_stopped) return;
@@ -1087,7 +1047,7 @@ bool shadow_prepare_update_texture(Call &call, void *, const void *data, std::in
 
 void shadow_finish_update_texture(Call &call, void *, const void *data, std::int32_t width, std::int32_t height, void *, void *header) {
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        eu4_gl_live_update_texture(nullptr,
+        eu4_gl_live_update_texture(g_master.data(),
             call.snapshot[0].empty() ? data : call.snapshot[0].data(),
             width, height, nullptr, call.shadow_objects[0]);
     });
@@ -1234,7 +1194,7 @@ bool shadow_prepare_set_render_target(Call &call, void *handle, void *target) {
 
 void shadow_finish_set_render_target(Call &call, void *, void *target) {
     finish_master_call(call, [&](Call &) {
-        eu4_gl_live_set_render_target(&g_shadow_master, call.shadow_objects[0]);
+        eu4_gl_live_set_render_target(shadow_handle(), call.shadow_objects[0]);
     });
 }
 
@@ -1262,7 +1222,7 @@ bool shadow_prepare_clear(Call &call, void *handle, std::uint32_t flags, const f
 
 void shadow_finish_clear(Call &call, void *, std::uint32_t flags, const float *) {
     finish_rendering_call(call, [&](Call &) {
-        eu4_gl_live_clear(&g_shadow_master, flags,
+        eu4_gl_live_clear(shadow_handle(), flags,
             call.snapshot[0].empty() ? nullptr
                 : reinterpret_cast<const float *>(call.snapshot[0].data()));
     });
@@ -1335,7 +1295,7 @@ bool shadow_prepare_set_textures(Call &call, void **handle, std::uint32_t count,
 
 void shadow_finish_set_textures(Call &call, void **, std::uint32_t count, void *const *textures, std::uint32_t flags, std::uint32_t base_unit, void *const *samplers) {
     finish_master_call(call, [&](Call &) {
-        eu4_gl_live_set_textures(&g_shadow_master, count,
+        eu4_gl_live_set_textures(shadow_handle(), count,
             call.object_array[0].empty() ? nullptr
                 : const_cast<void *const *>(call.object_array[0].data()),
             flags, base_unit,
@@ -1436,13 +1396,13 @@ bool shadow_prepare_draw(Call &call, void **handle, std::int32_t, std::int32_t) 
 
 void shadow_finish_draw(Call &call, void **, std::int32_t count_arg, std::int32_t first_arg) {
     finish_rendering_call(call, [&](Call &) {
-        eu4_gl_live_draw(&g_shadow_master, count_arg, first_arg);
+        eu4_gl_live_draw(shadow_handle(), count_arg, first_arg);
     });
 }
 
 void shadow_finish_draw_indexed(Call &call, void **, std::int32_t count_arg, std::uint64_t, std::int32_t base_vertex) {
     finish_rendering_call(call, [&](Call &) {
-        eu4_gl_live_draw_indexed(&g_shadow_master, count_arg, 0, base_vertex);
+        eu4_gl_live_draw_indexed(shadow_handle(), count_arg, 0, base_vertex);
     });
 }
 
@@ -1491,7 +1451,7 @@ bool shadow_prepare_vertex_buffers(Call &call, void **handle, std::int32_t count
 void shadow_finish_vertex_buffers(Call &call, void **, std::int32_t count, void *const *, std::uint32_t first_slot, const std::uint32_t *, const std::uint32_t *) {
     const auto n = static_cast<std::uint32_t>(count);
     finish_master_call(call, [&](Call &) {
-        eu4_gl_live_set_vertex_buffers(&g_shadow_master, count,
+        eu4_gl_live_set_vertex_buffers(shadow_handle(), count,
             n == 0 ? nullptr : call.object_array[0].data(), first_slot,
             call.snapshot[0].empty() ? nullptr
                 : reinterpret_cast<const std::uint32_t *>(call.snapshot[0].data()),
@@ -1588,7 +1548,7 @@ bool shadow_prepare_update_vertex_buffer(Call &call, void **handle, const void *
 void shadow_finish_update_vertex_buffer(Call &call, void **, const void *buffer, const void *data, std::int32_t count_arg, std::uint32_t offset, std::int32_t mode) {
     if (buffer == nullptr || load_u32(buffer, kGfxVertexBufferIdentityOffset) == 0) return;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        eu4_gl_live_update_vertex_buffer(&g_shadow_master,
+        eu4_gl_live_update_vertex_buffer(shadow_handle(),
             call.shadow_objects[0],
             call.snapshot[0].empty() ? data : call.snapshot[0].data(),
             count_arg, offset, mode);
@@ -1621,14 +1581,13 @@ void shadow_finish_create_index_buffer(Call &call, void *result, void *, const v
         [&] {
             MappedObject *previous = find_mapping(result);
             if (previous != nullptr && previous->kind == ObjectKind::IndexBuffer) {
-                const uint32_t old_name = load_u32(previous->shadow, 4);
-                if (old_name != 0) glDeleteBuffers(1, &old_name);
+                candidate_delete_index_buffer(previous->shadow);
                 if (g_index_state.top != nullptr && g_index_state.cache != nullptr &&
                     *g_index_state.top < g_index_state.capacity)
                     g_index_state.cache[(*g_index_state.top)++] = previous->shadow;
                 remove_mapping(result);
             }
-            return eu4_gl_live_create_index_buffer(nullptr,
+            return eu4_gl_live_create_index_buffer(g_master.data(),
                 call.snapshot[0].empty() ? nullptr : call.snapshot[0].data(), count);
         });
     eu4_gl_live_index_state = nullptr;
@@ -1668,7 +1627,7 @@ bool shadow_prepare_update_index_buffer(Call &call, void *, const void *buffer, 
 void shadow_finish_update_index_buffer(Call &call, void *, const void *buffer, const void *data, std::int32_t count_arg) {
     if (buffer == nullptr) return;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        eu4_gl_live_update_index_buffer(nullptr, call.shadow_objects[0],
+        eu4_gl_live_update_index_buffer(g_master.data(), call.shadow_objects[0],
             call.snapshot[0].data(), count_arg);
     });
     if (g_stopped) return;
@@ -1705,7 +1664,7 @@ bool shadow_prepare_set_index_buffer(Call &call, void *handle, void *buffer) {
 
 void shadow_finish_set_index_buffer(Call &call, void *, void *) {
     finish_master_call(call, [&](Call &) {
-        eu4_gl_live_set_index_buffer(&g_shadow_master, call.shadow_objects[0]);
+        eu4_gl_live_set_index_buffer(shadow_handle(), call.shadow_objects[0]);
     });
 }
 
@@ -1723,7 +1682,7 @@ bool shadow_prepare_resolve(Call &call, void *, void *header) {
 
 void shadow_finish_resolve(Call &call, void *, void *) {
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        eu4_gl_live_resolve(nullptr, call.shadow_objects[0]);
+        eu4_gl_live_resolve(g_master.data(), call.shadow_objects[0]);
     });
     if (g_stopped) return;
     // The O header pointer was retained in the caller's original argument;
@@ -1753,28 +1712,13 @@ bool shadow_prepare_present(Call &call, void *o_master) {
     return true;
 }
 
-bool read_shadow_frame(std::vector<uint8_t> &pixels, uint32_t &width, uint32_t &height) {
-    if (g_shadow_drawable == nullptr) return false;
-    width = g_shadow_width;
-    height = g_shadow_height;
-    const std::uint64_t bytes64 = static_cast<std::uint64_t>(width) * height * 4u;
-    if (bytes64 > SIZE_MAX || bytes64 == 0) return false;
-    pixels.resize(static_cast<std::size_t>(bytes64));
-    return eu4_gl_read_framebuffer_color(
-               0, GL_BACK, static_cast<GLint>(width), static_cast<GLint>(height),
-               1, GL_RGBA8, pixels.data()) == GL_NO_ERROR;
-}
-
 void shadow_finish_present(Call &call, int, void *) {
-    std::vector<uint8_t> pixels;
-    uint32_t width = 0, height = 0;
+    const uint32_t width = g_shadow_width, height = g_shadow_height;
+    std::vector<uint8_t> pixels(std::size_t{width} * height * 4u);
     bool frame_ok = false;
     char digest[65] = {};
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        frame_ok = read_shadow_frame(pixels, width, height);
-        if (g_shadow_drawable != nullptr)
-            eu4_gl_native_drawable_flush(g_shadow_drawable);
-        frame_ok = frame_ok && eu4_sha256_bytes(pixels.data(), pixels.size(), digest);
+        frame_ok = candidate_present(pixels) && eu4_sha256_bytes(pixels.data(), pixels.size(), digest);
     });
     if (g_stopped) return;
     if (!frame_ok) {
@@ -1800,7 +1744,7 @@ void shadow_finish_present(Call &call, int, void *) {
         std::snprintf(actual, sizeof actual, "frame %ux%u sha256 %s", width, height,
                       digest);
         record_issue_effect("completed frame", expected, actual);
-        stop_shadow("frame_divergence", call.site, "completed G frame differs from O");
+        stop_shadow("frame_divergence", call.site, "completed candidate frame differs from O");
     } else if (comparison < 0) {
         record_issue_effect("completed frame", "corresponding O presentation available",
                             "no corresponding O presentation");
@@ -1822,7 +1766,9 @@ bool shadow_prepare_raster_state(Call &call, void *, const void *description) {
 
 void shadow_finish_raster_state(Call &call, void *result, void *, const void *description) {
     finish_state_object(call, result, description, kGfxRasterDescriptorSize,
-                        kRasterExtent, gfx_create_rasterizer_state);
+                        kRasterExtent, [](const void *d) {
+                            return eu4_gl_live_create_rasterizer_state(g_master.data(), d);
+                        });
 }
 
 bool snapshot_source(Call &call, const char *source) {
@@ -1852,7 +1798,7 @@ bool shadow_prepare_create_shader(Call &call, void *) {
 
 void shadow_finish_create_shader(Call &call, void *result, void *) {
     void *g_result = produce_object(call, result, "shader creation result differs",
-                                    [] { return eu4_gl_live_create_shader(nullptr); });
+                                    [] { return eu4_gl_live_create_shader(g_master.data()); });
     if (g_stopped || result == nullptr) return;
     if (!eu4_live_range_readable(result, kShaderExtent)) {
         stop_shadow("unsupported_observation", call.site, "shader result is unreadable");
@@ -1890,10 +1836,10 @@ void finish_add_shader(Call &call, int result, void *shader, bool vertex) {
     int g_result = 0;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
         if (vertex)
-            g_result = eu4_gl_live_add_vertex_shader(nullptr, shadow_shader,
+            g_result = eu4_gl_live_add_vertex_shader(g_master.data(), shadow_shader,
                                                      reinterpret_cast<const char *>(call.snapshot[0].data()));
         else
-            g_result = eu4_gl_live_add_pixel_shader(nullptr, shadow_shader,
+            g_result = eu4_gl_live_add_pixel_shader(g_master.data(), shadow_shader,
                                                     reinterpret_cast<const char *>(call.snapshot[0].data()));
     });
     if (g_stopped) return;
@@ -1951,7 +1897,7 @@ void shadow_finish_create_vertex_buffer(Call &call, void *result, void *, const 
     void *g_result = produce_object(
         call, result, "vertex-buffer creation result differs",
         [&] {
-            return eu4_gl_live_create_vertex_buffer(nullptr,
+            return eu4_gl_live_create_vertex_buffer(g_master.data(),
                 call.snapshot[0].empty() ? data : call.snapshot[0].data(),
                 size, stride, usage, nullptr);
         });
@@ -2048,21 +1994,6 @@ void shadow_finish_reset(Call &call, int result, void *) {
     finish_master(call);
 }
 
-void shadow_delete_context(void *) {
-    if (g_shadow_drawable != nullptr) {
-        eu4_gl_native_drawable_close(&g_shadow_drawable);
-        g_shadow_context = nullptr;
-        g_shadow_drawable_spec = {};
-        g_shadow_width = 0;
-        g_shadow_height = 0;
-    }
-}
-
-void shadow_free_master(void *) {
-    g_master.clear();
-    g_shadow_master = nullptr;
-}
-
 bool shadow_prepare_shutdown(Call &call, void *master) {
     if (!prepare_master_handle(call, master, false, -1,
                                "shutdown master is unreadable", master) ||
@@ -2075,34 +2006,27 @@ bool shadow_prepare_shutdown(Call &call, void *master) {
 
 void shadow_finish_shutdown(Call &call, void *) {
     if (g_stopped) return;
-    // O's shutdown destroys the original context; G still owns its independent
-    // context until the reconstructed shutdown disposes it.
-    eu4_gl_live_shadow_trap = true;
-    eu4_gl_live_shadow_reason[0] = '\0';
-    bool activated = false;
-    if (g_shadow_drawable != nullptr && g_shadow_context != nullptr) {
-        if (eu4_gl_native_drawable_make_current(g_shadow_drawable)) activated = true;
-        else stop_restoration_failure(call.site, "shadow shutdown context activation failed");
-    }
-    if (activated) {
-        call.dispatched = true;
-        g_shadow_phase = 2;
-        try {
-            eu4_gl_live_shutdown_body(g_master.data(), shadow_delete_context,
-                                      shadow_free_master, &g_shadow_master);
-        } catch (const Eu4GlLiveFailure &) {
-            stop_shadow("candidate_refusal", call.site, eu4_gl_live_shadow_reason[0]
-                        ? eu4_gl_live_shadow_reason : "shutdown entry refused");
-        } catch (...) {
-            stop_shadow("candidate_refusal", call.site,
-                        "unexpected reconstructed shutdown failure");
-        }
-        g_shadow_phase = 0;
-    } else {
+    // O's shutdown has destroyed the original context, so there is none to return to.
+    if (!candidate_activate()) {
         stop_shadow("missing_harness_input", call.site,
-                    "shadow context is unavailable for shutdown");
+                    "the candidate is unavailable for shutdown");
+        return;
     }
-    eu4_gl_live_shadow_trap = false;
+    call.dispatched = true;
+    backend_arm_reconstruction();
+    try {
+        candidate_shutdown();
+    } catch (const Eu4GlLiveFailure &) {
+        stop_shadow("candidate_refusal", call.site, eu4_gl_live_shadow_reason[0]
+                    ? eu4_gl_live_shadow_reason : "shutdown entry refused");
+    } catch (...) {
+        stop_shadow("candidate_refusal", call.site, "unexpected reconstructed shutdown failure");
+    }
+    backend_disarm_reconstruction();
+    g_master.clear();
+    g_shadow_master = nullptr;
+    g_shadow_drawable_spec = {};
+    g_shadow_width = g_shadow_height = 0;
     if (CGLSetCurrentContext(nullptr) != kCGLNoError)
         stop_restoration_failure(call.site, "shadow shutdown context restoration failed");
 }
@@ -2117,7 +2041,7 @@ bool shadow_prepare_##sel(Call &c, void *handle, const void *state) { \
     return prepare_state_setter(c, static_cast<void **>(handle), state, field, extent); \
 } \
 void shadow_finish_##sel(Call &c, void *, const void *) { \
-    finish_master_call(c, [&](Call &) { live(&g_shadow_master, c.shadow_objects[0]); }); \
+    finish_master_call(c, [&](Call &) { live(shadow_handle(), c.shadow_objects[0]); }); \
 }
 EU4_GL_SHADOW_STATE_SETTER(set_blend_state, 0x80, kBlendExtent,
                            eu4_gl_live_set_blend_state)
@@ -2163,7 +2087,7 @@ void shadow_finish_destroy_index_buffer(Call &call, Body body, void *header) {
     eu4_gl_live_index_state = &g_index_state;
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
         body(call.shadow_objects[0]);
-        survived = name != 0 && glIsBuffer(name) == GL_TRUE;
+        survived = header != nullptr && candidate_buffer_exists(name);
     });
     eu4_gl_live_index_state = nullptr;
     if (!g_stopped && survived) {
@@ -2193,16 +2117,16 @@ bool shadow_prepare_generate_mipmaps(Call &call, void **handle, void *header) {
 }
 template <typename Body>
 void shadow_finish_generate_mipmaps(Call &call, Body body, void **, void *header) {
-    finish_master_call(call, [&](Call &) { body(&g_shadow_master, call.shadow_objects[0]); });
+    finish_master_call(call, [&](Call &) { body(shadow_handle(), call.shadow_objects[0]); });
     if (g_stopped || header == nullptr) return;
     const auto *original = static_cast<const uint8_t *>(header);
     const bool flat = load_u32(original, 0x18) == 0;
     Eu4GlTextureLevel base = {};
     std::vector<uint8_t> pixels;
     char why[256] = {};
-    if (!read_texture_content(g_original_context, original,
-                              flat ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0,
-                              base, pixels, why, sizeof why)) {
+    if (!read_original_texture(original,
+                               flat ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0,
+                               base, pixels, why, sizeof why)) {
         stop_shadow("unsupported_observation", call.site, why);
         return;
     }
@@ -2244,11 +2168,12 @@ template <typename Body>
 void shadow_finish_set_scissor(Call &call, Body body, void **, const void *) {
     GLint original[4] = {}, candidate[4] = {};
     original_scissor(original);
+    bool observed = false;
     finish_master_call(call, [&](Call &) {
-        body(&g_shadow_master, call.snapshot[0].data());
-        glGetIntegerv(GL_SCISSOR_BOX, candidate);
+        body(shadow_handle(), call.snapshot[0].data());
+        observed = candidate_scissor(candidate);
     });
-    if (g_stopped || std::memcmp(original, candidate, sizeof original) == 0) return;
+    if (g_stopped || !observed || std::memcmp(original, candidate, sizeof original) == 0) return;
     char expected[96] = {}, actual[96] = {};
     std::snprintf(expected, sizeof expected, "%d,%d %dx%d", original[0], original[1],
                   original[2], original[3]);
@@ -2260,8 +2185,8 @@ void shadow_finish_set_scissor(Call &call, Body body, void **, const void *) {
 
 // A draw has no memory effect of its own, so its render target is compared
 // around the call: a difference before it belongs to an earlier G effect.
-bool read_original_target(Call &call, std::vector<uint8_t> &pixels) {
-    if (read_draw_target(CGLGetCurrentContext(), true, pixels)) return true;
+bool require_original_target(Call &call, std::vector<uint8_t> &pixels) {
+    if (read_original_target(pixels)) return true;
     stop_shadow("unsupported_observation", call.site,
                 "original render target cannot be observed");
     return false;
@@ -2270,12 +2195,12 @@ bool read_original_target(Call &call, std::vector<uint8_t> &pixels) {
 template <typename Body>
 void finish_optional_draw(Call &call, Body body) {
     std::vector<uint8_t> original, before, after;
-    if (!read_original_target(call, original)) return;
+    if (!require_original_target(call, original)) return;
     bool observed = false;
     finish_master_call(call, [&](Call &) {
-        observed = read_draw_target(g_shadow_context, false, before);
+        observed = candidate_target(before);
         body();
-        observed = observed && read_draw_target(g_shadow_context, false, after);
+        observed = observed && candidate_target(after);
     });
     if (g_stopped) return;
     if (!observed) {
@@ -2307,12 +2232,12 @@ void finish_optional_draw(Call &call, Body body) {
 bool shadow_prepare_draw_indexed_instanced(Call &call, void **handle, std::int32_t count_arg,
                                            std::int32_t) {
     return shadow_prepare_draw(call, handle, count_arg, 0) &&
-        read_original_target(call, call.original_target);
+        require_original_target(call, call.original_target);
 }
 template <typename Body>
 void shadow_finish_draw_indexed_instanced(Call &call, Body body, void **,
                                           std::int32_t count_arg, std::int32_t instances) {
-    finish_optional_draw(call, [&] { body(&g_shadow_master, count_arg, instances); });
+    finish_optional_draw(call, [&] { body(shadow_handle(), count_arg, instances); });
 }
 
 bool shadow_prepare_draw_2d_lines(Call &call, void **handle, std::int32_t count,
@@ -2321,13 +2246,13 @@ bool shadow_prepare_draw_2d_lines(Call &call, void **handle, std::int32_t count,
     return snapshot_boundary_input(call, 0, vertices, bytes, "line vertices are unreadable") &&
         snapshot_boundary_input(call, 1, color, 16, "line color is unreadable") &&
         shadow_prepare_draw(call, handle, count, 0) &&
-        read_original_target(call, call.original_target);
+        require_original_target(call, call.original_target);
 }
 template <typename Body>
 void shadow_finish_draw_2d_lines(Call &call, Body body, void **, std::int32_t count,
                                  const float *, const float *, float width) {
     finish_optional_draw(call, [&] {
-        body(&g_shadow_master, count,
+        body(shadow_handle(), count,
              reinterpret_cast<const float *>(call.snapshot[0].data()),
              reinterpret_cast<const float *>(call.snapshot[1].data()), width);
     });
@@ -2398,7 +2323,7 @@ void shadow_finish_update_vertex_buffer_multiple(Call &call, Body body, void **,
                                                  void *const *, const std::int32_t *,
                                                  std::int32_t range_count) {
     run_reconstructed(call, "candidate_refusal", [&](Call &) {
-        body(&g_shadow_master, call.shadow_objects[0], call.object_array[0].data(),
+        body(shadow_handle(), call.shadow_objects[0], call.object_array[0].data(),
              reinterpret_cast<const std::int32_t *>(call.snapshot[0].data()), range_count);
     });
     if (g_stopped) return;
@@ -2423,22 +2348,21 @@ void observe_generate_mipmaps(Call &, void **, void *header) {
     if (header == nullptr) return;
     const auto *original = static_cast<const uint8_t *>(header);
     const bool flat = load_u32(original, 0x18) == 0;
-    const CGLContextObj context = CGLGetCurrentContext();
     const auto face = [&](uint32_t index) -> GLenum {
         return flat ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP_POSITIVE_X + index;
     };
     Eu4GlTextureLevel base = {}, level_description = {};
     std::vector<uint8_t> pixels;
     char why[256] = {};
-    if (!read_texture_content(context, original, face(0), 0, base, pixels, why, sizeof why))
+    if (!read_original_texture(original, face(0), 0, base, pixels, why, sizeof why))
         return;
     for (uint32_t index = 0; index < (flat ? 1u : 6u); ++index) {
         uint32_t width = base.width, height = base.height;
         for (uint32_t level = 1; width > 1 || height > 1; ++level) {
             width = width > 1 ? width / 2 : 1;
             height = height > 1 ? height / 2 : 1;
-            if (!read_texture_content(context, original, face(index), level,
-                                      level_description, pixels, why, sizeof why))
+            if (!read_original_texture(original, face(index), level, level_description,
+                                       pixels, why, sizeof why))
                 return;
         }
     }
@@ -2449,19 +2373,19 @@ void observe_set_scissor(Call &, void **, const void *) {
 }
 void observe_draw_indexed_instanced(Call &call, void **, std::int32_t, std::int32_t) {
     std::vector<uint8_t> pixels;
-    read_original_target(call, pixels);
+    require_original_target(call, pixels);
 }
 void observe_draw_2d_lines(Call &call, void **, std::int32_t, const float *, const float *,
                            float) {
     std::vector<uint8_t> pixels;
-    read_original_target(call, pixels);
+    require_original_target(call, pixels);
 }
 void observe_update_vertex_buffer_multiple(Call &, void **, void *buffer, void *const *,
                                            const std::int32_t *, std::int32_t) {
     if (load_u32(buffer, kGfxVertexBufferIdentityOffset) == 0) return;
     std::vector<uint8_t> bytes;
-    read_buffer_content(CGLGetCurrentContext(), GL_ARRAY_BUFFER,
-                        load_u32(buffer, kGfxVertexBufferIdentityOffset), bytes);
+    read_original_buffer(GL_ARRAY_BUFFER, load_u32(buffer, kGfxVertexBufferIdentityOffset),
+                         bytes);
 }
 
 }  // namespace eu4::gl_shadow

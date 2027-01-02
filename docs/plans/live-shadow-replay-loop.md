@@ -254,5 +254,5 @@ goal-driven session (`dsh/run.py`, its plugin, profile, brief and tests) is gone
 | Deadline, cancellation, settlement | Loop deadline, process-group cancellation in `tools/process.py` and `dsh/inner.py` |
 | Live restoration and isolation | Unchanged in `tools/live_session.py` and `tools/original_process.py` |
 | Validator ABI drift warning at launch | `validation.qualify` refuses a drifted candidate; the early warning is gone |
-| G before M gating inside a session | Ends with the session: the loop has G assignments only |
+| G before M gating inside a session | One fixed mode per loop; in mode `m` G has to replay the frame of every issue |
 | Goal ownership, continuation rounds, reserve, native persistence gate | End with the session; one assignment is one bounded run |

@@ -1135,8 +1135,8 @@ static void shadow_drop_rows(NSMutableArray *rows, NSString *order,
 
 // Folding discards rows, so whatever the reader would reject on them is decided
 // here first: a row made for a call outside the engine context or on a startup
-// path, an original effect the candidate did not repeat, and a top-level call
-// without a caller.
+// path, an original effect that G did not repeat, and a top-level call without
+// a caller. A Metal candidate has no context here and no GL effect to repeat.
 static NSString *shadow_frame_problem(Transaction &tx) {
     NSString *engine = [NSString stringWithFormat:@"%p", tx.context];
     NSMutableSet<NSNumber *> *dispatched = [NSMutableSet set];
@@ -1153,6 +1153,7 @@ static NSString *shadow_frame_problem(Transaction &tx) {
             if (![row[@"context"] isEqual:engine] || row[@"startup_path"] != nil)
                 return @"shadow_row_outside_engine_context";
         }
+    if (g_shadow_context == nullptr) return nil;
     for (NSDictionary *effect in tx.shadow_effects) {
         if (![effect[@"role"] isEqual:@"O"] ||
             ![dispatched containsObject:effect[@"invocation"]])
@@ -3607,7 +3608,7 @@ static int shadow_probe_setup_state(const char *directory) {
     g_shadow_present_observed = false;
     g_shadow_last_valid = false;
     g_shadow_last_consumed = false;
-    g_shadow_context = nullptr;
+    g_shadow_context = (CGLContextObj)&g_shadow_context;  // never current
     g_shadow_drawable_observed = false;
     g_finished = false;
     Transaction *tx = new Transaction{};

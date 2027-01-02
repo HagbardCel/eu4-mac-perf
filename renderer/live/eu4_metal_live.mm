@@ -38,6 +38,7 @@
 #include "engine/gfx_state.hpp"
 #include "adapter_metal_common.h"
 #include "eu4_metal_live.h"
+#include "live/gl_live_runtime.h"
 #include "live/live_patch.h"
 #include "live/readable_range.h"
 #include "live/metal_live_adapter.h"
@@ -366,6 +367,10 @@ void format_caller(const void *ret_addr, char *out, size_t cap, uint64_t *rva_ou
 
 __attribute__((noreturn)) void stop_ex(StopKind disp, uint64_t rva, const char *symbol,
                                        const char *reason, const void *ret_addr) {
+    if (eu4_gl_live_shadow_trap) {
+        eu4_gl_live_record_shadow_failure(reason);
+        throw Eu4GlLiveFailure{};
+    }
     bool expected = false;
     if (!g_stopping.compare_exchange_strong(expected, true)) _exit(1);
     uint64_t caller_rva = 0;
@@ -691,8 +696,8 @@ void *wrapper_init(void *handle, uint8_t *success) {
                              sizeof reason) != EU4_OK) {
         return fail_with_master(reason);
     }
-    eu4_live_metal_set_backbuffer_size(st.ctx, static_cast<uint32_t>(width),
-                                       static_cast<uint32_t>(height));
+    eu4_live_metal_set_backbuffer(st.ctx, static_cast<uint32_t>(width),
+                                  static_cast<uint32_t>(height), 1);
     // Once fill starts it owns rollback of the adopted adapter.
     st.window = window;
     st.width = width;
@@ -835,7 +840,8 @@ void *create_engine_state(void *handle, const void *description,
     return header;
 }
 
-void *wrapper_create_raster(void *handle, const void *description) {
+extern "C" __attribute__((visibility("default")))
+void *eu4_metal_live_create_rasterizer_state(void *handle, const void *description) {
     return create_engine_state(handle, description, eu4::re::gfx::kGfxRasterDescriptorSize, 0x15e9db2, "_GfxCreateRasterizerState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_rasterizer_state);
@@ -860,9 +866,10 @@ void adjust_ib_count(int delta) {
     *count += delta;
 }
 
-void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size,
-                                   uint32_t stride, uint32_t usage,
-                                   const char *name) {
+extern "C" __attribute__((visibility("default")))
+void *eu4_metal_live_create_vertex_buffer(void *handle, const void *data, uint32_t size,
+                                          uint32_t stride, uint32_t usage,
+                                          const char *name) {
     constexpr uint64_t rva = 0x15ebcb3;
     const void *ra = __builtin_return_address(0);
     (void)usage;
@@ -1048,7 +1055,8 @@ void wrapper_destroy_blend(void *p) { check_destroy_state(p, 0x15ec3dd, "_GfxDes
 void wrapper_destroy_depth(void *p) { check_destroy_state(p, 0x15ec419, "_GfxDestroyDepthStencilState", __builtin_return_address(0)); }
 void wrapper_destroy_raster(void *p) { check_destroy_state(p, 0x15ec42a, "_GfxDestroyRasterizerState", __builtin_return_address(0)); }
 
-void wrapper_shutdown(void *master) {
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_shutdown(void *master) {
     const void *ra = __builtin_return_address(0);
     if (pthread_main_np() == 0) {
         stop_ex(StopKind::Invariant, 0x15ea42c, "_GfxShutdown", "shutdown off main thread", ra);
@@ -1095,12 +1103,14 @@ void wrapper_shutdown(void *master) {
     pthread_mutex_unlock(&g_report_lock);
 }
 
-int wrapper_reset(void *master) {
+extern "C" __attribute__((visibility("default")))
+int eu4_metal_live_reset(void *master) {
     require_active_master(master, false, 0x15ea46b, "_GfxReset", __builtin_return_address(0));
     return 1;
 }
 
-void wrapper_on_reset_master(void *master) {
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_on_reset_master_context(void *master) {
     constexpr uint64_t rva = 0x15ea49b;
     const void *ra = __builtin_return_address(0);
     require_active_master(master, false, rva, "_GfxOnResetMasterContext", ra);
@@ -1303,7 +1313,8 @@ void capture_stage(bool vertex, void *shader, const char *source, uint64_t rva,
 
 /* Reserve the bounded shader record before allocating the engine header, then
  * publish the header exactly once. */
-void *wrapper_create_shader(void *handle) {
+extern "C" __attribute__((visibility("default")))
+void *eu4_metal_live_create_shader(void *handle) {
     constexpr uint64_t rva = 0x15eae97;
     const void *ra = __builtin_return_address(0);
     require_active_master(handle, false, rva, "_GfxCreateShader", ra);
@@ -1406,7 +1417,8 @@ uint32_t gl_filter(uint32_t value) {
  * anisotropy and identity fields established by the startup descriptor are
  * reconstructed; sampler execution and shader-visible sampling remain
  * unqualified, and the sampling/lifecycle entries stay guarded. */
-void *wrapper_create_sampler(void *handle, const void *info) {
+extern "C" __attribute__((visibility("default")))
+void *eu4_metal_live_create_sampler(void *handle, const void *info) {
     constexpr uint64_t rva = 0x15ecf12;
     const void *ra = __builtin_return_address(0);
     void *master = require_active_master(handle, false, rva, "_GfxCreateSampler", ra);
@@ -1447,14 +1459,16 @@ void *wrapper_create_sampler(void *handle, const void *info) {
     return header;
 }
 
-int wrapper_add_vertex_shader(void *unused, void *shader, const char *source) {
+extern "C" __attribute__((visibility("default")))
+int eu4_metal_live_add_vertex_shader(void *unused, void *shader, const char *source) {
     (void)unused;
     constexpr uint64_t rva = 0x15eafae;
     capture_stage(true, shader, source, rva, __builtin_return_address(0));
     return 1;
 }
 
-int wrapper_add_pixel_shader(void *unused, void *shader, const char *source) {
+extern "C" __attribute__((visibility("default")))
+int eu4_metal_live_add_pixel_shader(void *unused, void *shader, const char *source) {
     (void)unused;
     constexpr uint64_t rva = 0x15eb425;
     capture_stage(false, shader, source, rva, __builtin_return_address(0));
@@ -2166,7 +2180,8 @@ void eu4_metal_live_update_texture(void *handle, const void *data,
     }
 }
 
-void wrapper_set_viewport(void *handle, const void *rectangle) {
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_set_viewport(void *handle, const void *rectangle) {
     constexpr uint64_t rva = 0x15ea4f8;
     const void *ra = __builtin_return_address(0);
     void *master = require_active_master(handle, false, rva, "_GfxSetViewPort", ra);
@@ -2325,22 +2340,17 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
     operation.value.clear = clear;
     uint64_t caller_rva = 0;
     eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
-    Eu4LiveMetalReport before = {};
-    eu4_live_metal_get_report(adapter, &before);
+    const bool checkpoint_due =
+        bound_target == nullptr && eu4_live_metal_checkpoint_due(adapter);
     if (eu4_live_metal_submit_op_at_program(adapter, &operation, caller_rva,
                                             nullptr, reason, sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }
-    Eu4LiveMetalReport after = {};
-    eu4_live_metal_get_report(adapter, &after);
-    const bool write_checkpoint =
-        !eu4_live_metal_direct_capture(adapter) &&
-        !before.checkpoint_reached && bound_target == nullptr;
     const Eu4Status submitted =
-        write_checkpoint && after.checkpoint_reached
+        checkpoint_due && !eu4_live_metal_checkpoint_due(adapter)
             ? EU4_OK
-            : write_checkpoint
+            : checkpoint_due
                 ? eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear",
                                                       reason, sizeof reason)
                 : eu4_live_metal_commit_pending(adapter, reason, sizeof reason);
@@ -2348,12 +2358,12 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "clear submission failed", ra);
     }
-    if (write_checkpoint) {
+    if (checkpoint_due) {
         @autoreleasepool {
             record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
         }
     }
-    if (eu4_live_metal_take_direct_transition(adapter) && !write_checkpoint)
+    if (eu4_live_metal_take_direct_transition(adapter) && !checkpoint_due)
         publish_report();
     (void)ra;
 }
@@ -2865,6 +2875,7 @@ extern "C" const GLubyte *wrapper_gl_get_string(GLenum name) {
     return reinterpret_cast<const GLubyte *>("Apple");
 }
 
+#ifndef EU4_METAL_SHADOW  // the original keeps its GL while M shadows it
 #define EU4_LIVE_INTERPOSE(name) {(const void *)trap_##name, (const void *)name},
 __attribute__((used)) static const struct {
     const void *replacement;
@@ -2874,6 +2885,7 @@ __attribute__((used)) static const struct {
     {(const void *)wrapper_gl_get_string, (const void *)glGetString},
 };
 #undef EU4_LIVE_INTERPOSE
+#endif
 
 #define EU4_GUARD_SITES(X)                                                                           \
     X(guard_draw_indexed_inst, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6, StopKind::Boundary) \
@@ -3390,23 +3402,23 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ec42a, "_GfxDestroyRasterizerState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_raster)},
         {0x15e9d11, "_GfxCreateBlendState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_blend_state)},
         {0x15e9d61, "_GfxCreateDepthStencilState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_depth_stencil_state)},
-        {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_raster)},
+        {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_rasterizer_state)},
         {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_begin_scene)},
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_clear)},
         {0x15ea6cb, "_GfxPresent", 11, kPresent11, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_present)},
         {0x15ea789, "_GfxDraw", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_draw)},
         {0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_draw_indexed)},
-        {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
-        {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},
+        {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_viewport)},
+        {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_shader)},
         {0x1511f65, "_GfxAddVertexLayout callsite", 5, nullptr, 0x15eaec7, "callsite", "replacement", FN_PTR(wrapper_add_vertex_layout)},
-        {0x15eafae, "_GfxAddVertexShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_add_vertex_shader)},
-        {0x15eb425, "_GfxAddPixelShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_add_pixel_shader)},
+        {0x15eafae, "_GfxAddVertexShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_add_vertex_shader)},
+        {0x15eb425, "_GfxAddPixelShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_add_pixel_shader)},
         {0x15eb884, "_GfxLinkShader", 7, kLinkShader7, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_link_shader)},
         {0x15ebb1c, "_GfxDestroyShader", 6, kDestroyShader6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_destroy_shader)},
         {0x15ec43b, "_GfxInitializeTexture", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_initialize_texture)},
         {0x15ecb7f, "_GfxCreateRenderTargetTexture", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_render_target_texture)},
-        {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_sampler)},
-        {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
+        {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_sampler)},
+        {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_vertex_buffer)},
         {0x15ec154, "_GfxCreateIndexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_index_buffer)},
         {0x15ec836, "_GfxClearTexture", 9, kClearTex9, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_clear_texture)},
         {0x15ec66f, "_GfxUpdateTexture", 9, kUpdateTex9, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_update_texture)},
@@ -3419,9 +3431,9 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ecbf2, "_GfxSetTextures", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_textures)},
         {0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_vertex_buffers)},
         {0x15ed004, "_GfxSetRenderTarget", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_render_target)},
-        {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},
-        {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_reset)},
-        {0x15ea49b, "_GfxOnResetMasterContext", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_on_reset_master)},
+        {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_shutdown)},
+        {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_reset)},
+        {0x15ea49b, "_GfxOnResetMasterContext", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_on_reset_master_context)},
         {0x12cadf0, "_SDL_CreateWindow", 11, kCreateWin11, 0, "replacement", "replacement", FN_PTR(wrapper_sdl_create_window)},
         {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 5, nullptr, 0x12cb110, "callsite", "replacement", FN_PTR(wrapper_swap_interval)},
         {0x13cc309, "SDL_CreateRenderer splash callsite", 5, nullptr, 0x12ca0d0, "callsite", "replacement", FN_PTR(wrapper_create_renderer_splash)},
@@ -3606,7 +3618,18 @@ __attribute__((noreturn)) void fail_request(StopKind kind, uint32_t rva, const c
 
 }  // namespace
 
+#ifdef EU4_METAL_SHADOW
+// The shadow supplies the adapter and the master that `_GfxInit` would create.
+extern "C" void eu4_metal_live_shadow_attach(const eu4::re::gfx::GfxInitMetalState *init) {
+    g_rt.init = *init;
+    g_rt.master_state = MasterState::Active;
+}
+#endif
+
 __attribute__((constructor)) static void eu4_live_constructor(void) {
+#ifdef EU4_METAL_SHADOW
+    return;  // the shadow installs its own hooks
+#endif
     int site_count = 0;
     const Eu4LiveSite *sites = eu4_live_sites(&site_count);
 #ifdef EU4_LIVE_TESTING

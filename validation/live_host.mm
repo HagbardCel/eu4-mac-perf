@@ -716,7 +716,7 @@ void control_default_target_and_resource_registries() {
     check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
               adapter != nullptr, c, "adoption failed");
     if (adapter == nullptr) return;
-    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
     uint32_t first = EU4_NO_TARGET, second = EU4_NO_TARGET;
     check(eu4_live_metal_default_target(adapter, &first, reason, sizeof reason) == EU4_OK &&
               eu4_live_metal_default_target(adapter, &second, reason, sizeof reason) == EU4_OK &&
@@ -809,7 +809,7 @@ void control_native_presentation_refusals() {
               adapter != nullptr,
           c, "adapter setup for presentation refusals failed");
     if (adapter == nullptr) return;
-    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
     check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED &&
               std::strstr(reason, "undefined") != nullptr,
           c, "lazy undefined default target must be refused");
@@ -825,10 +825,10 @@ void control_native_presentation_refusals() {
     check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED,
           c, "non-BGRA8Unorm layers must be refused");
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-    eu4_live_metal_set_backbuffer_size(adapter, 0, 0);
+    eu4_live_metal_set_backbuffer(adapter, 0, 0, 1);
     check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_INVALID_INPUT,
           c, "a missing backbuffer extent must be refused");
-    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
     Eu4Operation clear_op = {};
     clear_op.kind = EU4_OP_CLEAR;
     clear_op.value.clear.target = target;
@@ -948,7 +948,7 @@ void control_native_presentation_refusals() {
     check(eu4_live_metal_adopt(layer, &workload_config, &work_adapter, reason, sizeof reason) == EU4_OK,
           c, reason);
     if (work_adapter) {
-        eu4_live_metal_set_backbuffer_size(work_adapter, 8, 4);
+        eu4_live_metal_set_backbuffer(work_adapter, 8, 4, 1);
         auto work_state = [](uint32_t width, uint32_t height) {
             Eu4State state = {};
             for (int i = 0; i < 4; ++i) state.color_mask[i] = 1;
@@ -1270,7 +1270,7 @@ void control_native_presentation_refusals() {
     check(eu4_live_metal_adopt(layer, &later_config, &later_adapter, reason, sizeof reason) == EU4_OK,
           c, "later workload adapter setup failed");
     if (later_adapter) {
-        eu4_live_metal_set_backbuffer_size(later_adapter, 8, 4);
+        eu4_live_metal_set_backbuffer(later_adapter, 8, 4, 1);
         uint32_t later_target = EU4_NO_TARGET;
         check(eu4_live_metal_default_target(later_adapter, &later_target, reason, sizeof reason) == EU4_OK,
               c, "later workload target setup failed");
@@ -1327,7 +1327,7 @@ void control_native_presentation_refusals() {
     check(eu4_live_metal_adopt(layer, &timeout_config, &timeout_adapter, reason, sizeof reason) == EU4_OK,
           c, "timeout workload adapter setup failed");
     if (timeout_adapter) {
-        eu4_live_metal_set_backbuffer_size(timeout_adapter, 8, 4);
+        eu4_live_metal_set_backbuffer(timeout_adapter, 8, 4, 1);
         uint32_t timeout_target = EU4_NO_TARGET;
         check(eu4_live_metal_default_target(timeout_adapter, &timeout_target, reason,
                                              sizeof reason) == EU4_OK,
@@ -2572,7 +2572,7 @@ void control_first_engine_clear_checkpoint() {
         HostAlloc::cur = nullptr;
         return;
     }
-    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
     store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset, 4);
     store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 4, 8);
     store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x10, 0);
@@ -2898,7 +2898,7 @@ void control_first_engine_clear_checkpoint() {
                   direct_adapter != nullptr,
               c, "direct clear wrapper adapter setup failed");
         if (direct_adapter != nullptr) {
-            eu4_live_metal_set_backbuffer_size(direct_adapter, 8, 4);
+            eu4_live_metal_set_backbuffer(direct_adapter, 8, 4, 1);
             void *no_target = nullptr;
             std::memcpy(static_cast<uint8_t *>(master) + kGfxDrawTargetOffset,
                         &no_target, sizeof no_target);
@@ -2968,7 +2968,7 @@ void control_blend_alpha_normalization() {
         HostAlloc::cur = nullptr;
         return;
     }
-    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    eu4_live_metal_set_backbuffer(adapter, 8, 4, 1);
     auto *mbytes = static_cast<uint8_t *>(master);
     store_u32(mbytes, kGfxInitViewportOffset + 0x00, 2);
     store_u32(mbytes, kGfxInitViewportOffset + 0x04, 4);
@@ -4294,7 +4294,7 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
          backbuffer_width == 0 || backbuffer_height == 0 ||
          backbuffer_width > 64 || backbuffer_height > 64))
         return fail(4);
-    eu4_live_metal_set_backbuffer_size(adapter, backbuffer_width, backbuffer_height);
+    eu4_live_metal_set_backbuffer(adapter, backbuffer_width, backbuffer_height, 1);
     uint32_t target = EU4_NO_TARGET;
     if (std::getenv("EU4_TEST_METAL_CLEAR_TARGET") != nullptr &&
         std::getenv("EU4_TEST_METAL_CLEAR_TARGET_AFTER_OVERFLOW") == nullptr) {
@@ -4553,7 +4553,7 @@ static int run_simple_presentation_fixture(const char *out_dir) {
     if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
         adapter == nullptr) return 1;
     const uint64_t caller = fixture_env_hex("EU4_TEST_SIMPLE_FRAME_CALLER", 0x1234u);
-    eu4_live_metal_set_backbuffer_size(adapter, 4, 4);
+    eu4_live_metal_set_backbuffer(adapter, 4, 4, 1);
     uint32_t target = EU4_NO_TARGET;
     if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK) {
         eu4_live_metal_shutdown(&adapter);
@@ -4593,7 +4593,7 @@ static int run_simple_resolve_fixture(const char *out_dir) {
     char reason[256] = {};
     if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
         adapter == nullptr) return 1;
-    eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
+    eu4_live_metal_set_backbuffer(adapter, 4, 2, 1);
     uint32_t target = EU4_NO_TARGET;
     if (fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_MSAA", 0)) {
         Eu4Target source = {};

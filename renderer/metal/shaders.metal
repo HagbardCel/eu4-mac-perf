@@ -99,6 +99,16 @@ vertex CopyOut eu4_copy_vertex(uint vertex_id [[vertex_id]]) {
     return out;
 }
 
+/* GL averages samples in the shader. The fixed-function resolve rounds otherwise. */
+fragment float4 eu4_resolve_fragment(CopyOut in [[stage_in]],
+                                     texture2d_ms<float> source [[texture(0)]]) {
+    float4 sum = 0.0;
+    for (uint i = 0; i < source.get_num_samples(); i++) {
+        sum += source.read(uint2(in.position.xy), i);
+    }
+    return sum / float(source.get_num_samples());
+}
+
 fragment float4 eu4_copy_fragment(CopyOut in [[stage_in]],
                                   texture2d<float> source [[texture(0)]],
                                   sampler sourceSampler [[sampler(0)]],

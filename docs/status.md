@@ -45,6 +45,22 @@ and [evidence rules](evidence.md); the plan is
   paused (`dsh-gl-88cm_awa`) and Venice paused (`dsh-gl-npp9xmjj`). The running
   game needs [equal render
   passes](knowledge/renderer/live-seams.md#scenario-record-and-replay).
+- `"mode": "m"` runs the same loop for exclusive Metal, with G from the same build
+  as reference ([operation](../dsh/README.md#metal-mode)). Without a correction
+  Metal stops at call 84, a texture without its mip levels. With a sample
+  correction it matches 70 presentations offline and live, then refuses a base vertex
+  ([runs](plans/autonomous-inner-loop.md#metal-assignments)).
+- **Metal migration is open.** The operator approved the
+  [G completion review](architecture.md#complete-g-before-resuming-metal-migration)
+  on 2027-01-02, for the revision of PR #406. This is a decision to proceed, not
+  evidence that G is complete. Still open against its conditions: the six
+  entries without a body and the four with an unestablished ABI listed above, the
+  review of the two bodies on `candidate/gl-loop`, and clean live coverage beyond
+  the Venice save, which needed that branch. The loop still stops a Metal
+  assignment whose frame G does not replay itself.
+- Next for Metal: render framebuffer objects in GL's
+  [row order](knowledge/gfx/init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02).
+  Until then edges and interpolated values in offscreen targets differ.
 
 ## Migration orientation
 

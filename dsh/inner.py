@@ -71,6 +71,11 @@ def compose(home: Path, dsh: str, environment: dict) -> None:
         raise InnerError("the inner profile must not wait for interactive approval")
 
 
+def brief(mode: str) -> str:
+    """The brief without the section of any other mode."""
+    return re.sub(rf"(?ms)^## Mode (?!{mode}$).*?(?=^## )", "", BRIEF.read_text(encoding="utf-8"))
+
+
 def finished(document: dict) -> str | None:
     """Why the assignment needs no further turn, from the trusted records."""
     directory = Path(document["directory"])
@@ -119,7 +124,7 @@ def run(path: Path, *, invocations: int = INVOCATIONS, dsh: str | None = None,
                    "EU4_INNER_BINDINGS": json.dumps(bindings)}
     environment.pop("RIPGREP_CONFIG_PATH", None)
     compose(home, dsh, environment)
-    task = (BRIEF.read_text(encoding="utf-8")
+    task = (brief(document["mode"])
             + f"\nEditable: {', '.join(document['editable'])}\n"
             + f"The issue: {json.dumps(scenario_check.inspect(path, {}))}\n")
     session, stopped = None, finished(document)

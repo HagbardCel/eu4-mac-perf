@@ -1,18 +1,22 @@
 """The outer loop stops on a run that is not clean, or verifies one correction."""
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 
-from tools import live_session, scenario_check, shadow_loop
+from tests import support
+from tools import assignment, live_session, scenario_check, shadow_loop
 
 
 def config(root: Path, situations: int = 2) -> dict:
     for name in shadow_loop.FILES:
         (root / name).write_bytes(name.encode())
     return {**{name: str(root / name) for name in shadow_loop.FILES},
-            "candidate": str(root), "deadline_seconds": 600,
+            "mode": "g", "candidate": str(root), "deadline_seconds": 600,
             "situations": [{"name": f"s{index}", "duration_ms": 1000,
                             "max_bytes": 1 << 20, "limit_seconds": 60,
                             "continue_save": str(root / "executable")}
@@ -57,12 +61,16 @@ class ShadowLoopTests(unittest.TestCase):
             (candidate / body).write_text("new body")
             (candidate / installer).write_text("reports every hook")
             (candidate / "renderer/live/added.cpp").write_text("always matched")
-            identity = scenario_check.snapshot(candidate, built, trusted)
+            identity = scenario_check.snapshot(candidate, built, "g", trusted)
             self.assertEqual((built / body).read_text(), "new body")
             self.assertEqual((built / installer).read_text(), "original")
             self.assertFalse((built / "renderer/live/added.cpp").exists())
             self.assertEqual(list(identity["editable"]), [body])
-            self.assertEqual(scenario_check.unbuilt(candidate, trusted),
+            # A Metal candidate does not bring its own reference.
+            identity = scenario_check.snapshot(candidate, built, "m", trusted)
+            self.assertEqual(((built / body).read_text(), identity["editable"]),
+                             ("original", {}))
+            self.assertEqual(scenario_check.unbuilt(candidate, "g", trusted),
                              ["renderer/live/added.cpp", installer])
 
     def test_correction_must_pass_the_former_failure_live(self):
@@ -119,6 +127,74 @@ class ShadowLoopTests(unittest.TestCase):
                 settings, time.time() + 600, Path("/before"),
                 acquire=lambda *_, **__: failed,
                 correct=lambda *_: (None, {"stopped": "escalated"}))[0], "discrepancy")
+
+    def test_a_metal_candidate_edits_nothing_its_reference_compiles(self):
+        build = support.REPO_ROOT / ".build/x86_64"
+        if not (build / "build.ninja").is_file():
+            self.skipTest("the x86-64 build is absent")
+        listing = subprocess.run(["ninja", "-C", build, "-t", "deps"], check=True,
+                                 capture_output=True, text=True).stdout
+        compiled, reference = set(), False
+        for line in listing.splitlines():
+            if not line.startswith(" "):
+                reference = line.startswith("CMakeFiles/eu4-gl-live.dir/")
+            elif reference:
+                compiled.add(os.path.relpath(build / line.strip(), support.REPO_ROOT))
+        self.assertIn("renderer/engine/gfx_set_constant_buffer.hpp", compiled)
+        editable = assignment.access(support.REPO_ROOT, "m")["editable"]
+        self.assertEqual(compiled.intersection(editable), set())
+
+    def test_metal_catches_up_with_g_offline_before_any_launch(self):
+        issue = {"kind": "frame_divergence", "selector": "present", "invocation": 9}
+        found = {"replay": {"status": "issue", "issue": issue}, "frame_end": 12}
+        clean = {"replay": {"status": "clean", "reason": ""}}
+        recordings = [{"acquisition": f"/evidence/{name}/gl-shadow"} for name in "ab"]
+        with tempfile.TemporaryDirectory() as scratch:
+            settings = {**config(Path(scratch).resolve(), 1), "mode": "m",
+                        "inner": {"corrections": 1, "checks": 2, "minutes": 5}}
+            launched, corrected = [], []
+
+            def acquire(operator, *_, **__):
+                launched.append(operator["candidateGl"]["path"])
+                return {"ok": True, "shadow": {"outcome": "clean_coverage"}}
+
+            def correct(_config, acquisition, _deadline, offline):
+                corrected.append((str(acquisition), offline["frame_end"]))
+                return Path("/after"), {"stopped": "passed"}
+
+            for replays, outcome, runs in (
+                    ([found, clean, clean], "clean_coverage", ["a", "a", "b", "s0"]),
+                    ([found, clean, found], "discrepancy", ["a", "a", "b"]),
+                    ([{"replay": {"status": "incomplete", "reason": "host exit 1"}}],
+                     "incomplete", ["a"])):
+                with self.subTest(runs=runs), mock.patch.object(
+                        scenario_check, "replayed", side_effect=replays):
+                    launched.clear()
+                    reached, results = shadow_loop.run(
+                        settings, time.time() + 600, Path("/before"), recordings,
+                        acquire=acquire, correct=correct)
+                    self.assertEqual((reached, [item["situation"] for item in results]),
+                                     (outcome, runs))
+                    self.assertEqual(launched, ["/after"] * (runs[-1] == "s0"))
+            self.assertEqual(set(corrected), {("/evidence/a/gl-shadow", 12)})
+            with mock.patch.object(scenario_check, "replayed",
+                                   side_effect=TimeoutError("process exceeded 600s")):
+                reached, results = shadow_loop.run(
+                    settings, time.time() + 600, Path("/before"), recordings)
+            self.assertEqual((reached, len(results)), ("incomplete", 1))
+            self.assertIn("does not end", results[0]["problems"][0])
+            # Without a recording or a situation nothing is covered.
+            self.assertEqual(shadow_loop.run({**settings, "situations": []},
+                                             time.time() + 600, Path("/before")),
+                             ("incomplete", []))
+            # Without G for that frame there is nothing to correct Metal against.
+            with mock.patch.object(shadow_loop.assignments, "git", return_value=""):
+                library, record = shadow_loop.correct(
+                    settings, Path("/evidence/a/gl-shadow"), time.time() + 600,
+                    {**found, "result": "different", "recorded_calls": 1, "recorded_issue": {},
+                     "reference_failed": {"status": "issue"}}, inner=self.fail)
+            self.assertIsNone(library)
+            self.assertIn("G does not replay this frame", record["stopped"])
 
     def test_refused_run_and_exhausted_deadline_are_not_coverage(self):
         with tempfile.TemporaryDirectory() as scratch:

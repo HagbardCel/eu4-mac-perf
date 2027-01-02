@@ -522,8 +522,12 @@ class _Effects:
                 f"a shadow {label.replace('-', ' ')} has no consecutive order")
             self.owned(event)
 
-    def pairs(self, effects: object) -> None:
-        """Each clear and transfer of O has its equal in G, and the reverse."""
+    def pairs(self, effects: object, metal: bool) -> None:
+        """Each clear and transfer of O has its equal in G, and the reverse.
+
+        Metal makes no GL call: its clears and transfers are judged by the contents
+        they leave, and a GL effect of its own refuses the evidence.
+        """
         require(isinstance(effects, list), "the shadow effect evidence is malformed")
         found: dict[tuple, dict] = {}
         for index, event in enumerate(effects):
@@ -557,7 +561,10 @@ class _Effects:
             found[identity] = event
         for (role, *identity), event in found.items():
             other = found.get(("G" if role == "O" else "O", *identity))
+            require(not metal or role == "O", "the Metal candidate made a GL call")
             if other is None:
+                if metal:
+                    continue
                 require(role == "O", "a G effect has no corresponding O effect")
                 record = self.calls.by_id.get(identity[0])
                 require(event.get("post_issue") is True or
@@ -794,7 +801,8 @@ def verify(request: dict, observation: dict, scientific: list[str], directory: P
         effects = _Effects(calls, context, issue is not None, scientific)
         effects.events(observation, "submissions", "submission", "sequence")
         effects.events(observation, "lifecycle", "resource-mutation", "order")
-        effects.pairs(report.get("effects", []))
+        effects.pairs(report.get("effects", []),
+                      artifacts.is_metal_shadow(Path(request["library"]["path"])))
     _unsupported(submissions, outcome, context)
 
     shown = _presentations(calls)

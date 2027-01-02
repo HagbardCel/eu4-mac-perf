@@ -1,10 +1,12 @@
 """Trusted check of one candidate against recorded first issues.
 
-The checker builds the live library and its offline hosts from this checkout,
+The checker builds the shadow library and its offline hosts from this checkout,
 overlaid with the candidate's editable files only, so hooks, recording and
-comparison are never candidate content. Compilation and execution are confined
-to the check directory without network. A pass is written as a receipt beside
-the assignment; nothing else can establish one.
+comparison are never candidate content. A Metal candidate is compared with the
+original like G, and G from the same build locates and qualifies its
+differences. Compilation and execution are confined to the check directory
+without network. A pass is written as a receipt beside the assignment; nothing
+else can establish one.
 
     python3 -m tools.scenario_check check ASSIGNMENT
     python3 -m tools.scenario_check inspect ASSIGNMENT REQUEST_JSON
@@ -26,8 +28,8 @@ from tools.evidence import EvidenceError, sha256_file, verified_file
 TRUSTED = Path(__file__).resolve().parents[1]
 # Everything CMake configures. Only the editable files below come from the candidate.
 BUILD_TREES = ("CMakeLists.txt", "renderer", "validation", "tools", "tests/direct_workload.mm")
-TARGETS = ("eu4-gl-live", "eu4-scenario-host", "eu4-live-host")
-LIBRARY = "libeu4-gl-live.dylib"
+HOSTS = ("eu4-scenario-host", "eu4-live-host")
+SHADOWS = {"g": "eu4-gl-live", "m": "eu4-metal-shadow"}
 SANDBOX = "/usr/bin/sandbox-exec"
 SYSTEM = ("/bin", "/usr", "/System", "/Library/Developer", "/Library/Apple", "/dev",
           "/private/etc", "/private/var/db", "/private/var/select", "/opt/homebrew",
@@ -40,6 +42,11 @@ class Blocked(RuntimeError):
     """A check could not run. Weakening it cannot resolve that."""
 
 
+def library(work: Path, mode: str) -> Path:
+    """The shadow library of one candidate in its check directory."""
+    return work / "build" / f"lib{SHADOWS[mode]}.dylib"
+
+
 def _sources(root: Path) -> dict[str, Path]:
     found = {}
     for entry in BUILD_TREES:
@@ -50,11 +57,11 @@ def _sources(root: Path) -> dict[str, Path]:
     return found
 
 
-def snapshot(edits: Path, destination: Path, trusted: Path = TRUSTED) -> dict:
+def snapshot(edits: Path, destination: Path, mode: str, trusted: Path = TRUSTED) -> dict:
     """Bring `destination` to the trusted sources plus the editable files of `edits`."""
     files = _sources(trusted)
-    candidate = assignment.access(edits)["editable"]
-    for relative in {*assignment.access(trusted)["editable"], *candidate}:
+    candidate = assignment.access(edits, mode)["editable"]
+    for relative in {*assignment.access(trusted, mode)["editable"], *candidate}:
         files.pop(relative, None)
     files.update({relative: edits / relative for relative in candidate})
     digests = {}
@@ -73,9 +80,9 @@ def snapshot(edits: Path, destination: Path, trusted: Path = TRUSTED) -> dict:
     return {"sha256": identity, "editable": {name: digests[name] for name in candidate}}
 
 
-def unbuilt(workspace: Path, trusted: Path = TRUSTED) -> list[str]:
+def unbuilt(workspace: Path, mode: str, trusted: Path = TRUSTED) -> list[str]:
     """Candidate renderer files that differ from trusted and are never built."""
-    editable = set(assignment.access(workspace)["editable"])
+    editable = set(assignment.access(workspace, mode)["editable"])
     ours, theirs = _sources(trusted), _sources(workspace)
     return sorted(
         name for name in {*ours, *theirs} - editable
@@ -113,13 +120,14 @@ def _bounded(command: list, deadline: float, **options):
     return process.run(command, timeout=min(remaining, 900), **options)
 
 
-def build(source: Path, work: Path, deadline: float) -> str | None:
+def build(source: Path, work: Path, mode: str, deadline: float) -> str | None:
     """Build the check targets; return the compiler's diagnostics if they fail."""
     build_dir, temporary = work / "build", work / "tmp"
     temporary.mkdir(parents=True, exist_ok=True)
     environment = {**os.environ, "TMPDIR": str(temporary)}
     confine = confinement(work, (SHADER_DEPS.expanduser(),), execute=False)
-    commands = [["cmake", "--build", build_dir, "--target", *TARGETS]]
+    targets = [*dict.fromkeys((SHADOWS["g"], SHADOWS[mode])), *HOSTS]
+    commands = [["cmake", "--build", build_dir, "--target", *targets]]
     if not (build_dir / "build.ninja").is_file():
         commands.insert(0, ["cmake", "-S", source, "-B", build_dir, "-G", "Ninja",
                             "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_BUILD_TYPE=Release"])
@@ -128,7 +136,9 @@ def build(source: Path, work: Path, deadline: float) -> str | None:
         if completed.returncode != 0:
             if "sandbox_apply" in completed.stderr:
                 raise Blocked(completed.stderr.strip())
-            return (completed.stdout + completed.stderr)[-6000:]
+            # Apple's compiler wrapper complains about its cache in the sandbox.
+            return "\n".join(line for line in (completed.stdout + completed.stderr).splitlines()
+                             if "couldn't create cache file" not in line)[-6000:]
     return None
 
 
@@ -160,18 +170,20 @@ def controls(work: Path, deadline: float) -> list[str] | None:
     return (failed or lines[-20:])[:20]
 
 
-def replayed(acquisition: Path, work: Path, name: str, deadline: float) -> dict:
+def replayed(required: dict, work: Path, name: str, mode: str, deadline: float) -> dict:
+    """Replay one scenario, up to its `until` if it has one, on the built candidate."""
     out, scratch = work / "replay" / name, work / "scratch" / name
     for directory in (out, scratch):
         shutil.rmtree(directory, ignore_errors=True)
     scratch.mkdir(parents=True)
     try:
         return replay.replay_scenario(
-            acquisition, work / "build" / LIBRARY, out,
+            Path(required["acquisition"]), library(work, mode), out,
             binary=work / "build/eu4-scenario-host",
             timeout=max(1.0, min(600.0, deadline - time.time())),
             confine=lambda inputs: confinement(scratch, (inputs,), execute=True),
-            scratch=scratch)
+            scratch=scratch, issue=required.get("issue"), until=required.get("until"),
+            reference=library(work, "g") if mode != "g" else None)
     except TimeoutError:
         raise
     except (EvidenceError, OSError) as error:
@@ -188,31 +200,32 @@ def difference(report: dict) -> dict:
             "reached": issue if issue is not None else {"reason": host.get("reason")},
             "recorded": {key: recorded.get(key) for key in
                          ("kind", "selector", "invocation", "detail")},
-            **({"draws": report["draws"]} if "draws" in report else {})}
+            **{key: report[key] for key in ("draws", "reference_failed") if key in report}}
 
 
-def prepare(workspace: Path, edits: Path, deadline: float) -> tuple[Path, dict, str | None]:
+def prepare(workspace: Path, edits: Path, mode: str,
+            deadline: float) -> tuple[Path, dict, str | None]:
     """Snapshot and build one candidate in its check directory.
 
     `workspace` owns the directory; `edits` holds the editable files to build.
     """
     work = workspace / ".build/checked"
     work.mkdir(parents=True, exist_ok=True)
-    identity = snapshot(edits, work / "source")
-    return work, identity, build(work / "source", work, deadline)
+    identity = snapshot(edits, work / "source", mode)
+    return work, identity, build(work / "source", work, mode, deadline)
 
 
-def verify_library(library: Path) -> None:
+def verify_library(built: Path) -> None:
     try:
-        artifacts.verify_dependencies(library)
-        artifacts.verify_snapshot(library, mode="gl-shadow")
+        artifacts.verify_dependencies(built)
+        artifacts.verify_snapshot(built, mode="gl-shadow")
     except (artifacts.Refused, ValueError) as error:
         raise Blocked(f"the built library is not admissible: {error}") from None
 
 
 def evaluate(document: dict, work: Path, deadline: float) -> tuple[str, dict, dict | None]:
     """Controls, then the active scenario, then every earlier pass on the same build."""
-    verify_library(work / "build" / LIBRARY)
+    verify_library(library(work, document["mode"]))
     failed = controls(work, deadline)
     if failed is not None:
         return "controls", {"failures": failed}, None
@@ -222,7 +235,7 @@ def evaluate(document: dict, work: Path, deadline: float) -> tuple[str, dict, di
                              for index, item in enumerate(document["regressions"]))]:
         stage = name.partition("-")[0]
         try:
-            report = replayed(Path(required["acquisition"]), work, name, deadline)
+            report = replayed(required, work, name, document["mode"], deadline)
         except TimeoutError as error:
             return stage, {"scenario": required["acquisition"], "result": "incomplete",
                            "reached": {"reason": f"the replay does not end: {error}"}}, None
@@ -250,7 +263,8 @@ def check(path: Path) -> dict:
     # An interrupted check is spent too.
     assignment.write(checks / f"{number}.json", {**summary, "result": "interrupted"})
     try:
-        work, source, diagnostics = prepare(workspace, Path(document["view"]), deadline)
+        work, source, diagnostics = prepare(
+            workspace, Path(document["view"]), document["mode"], deadline)
         summary["source"] = source["sha256"]
         if diagnostics is not None:
             summary.update(result="failed", stage="build", difference={"diagnostics": diagnostics})
@@ -277,9 +291,9 @@ def _receipt(document: dict, number: int, work: Path, source: dict, results: dic
         "source": {**source, "candidate_head": document["head"], "trusted_head": trusted_head,
                    "trusted_dirty": bool(assignment.git(TRUSTED, "status", "--porcelain").strip())},
         "toolchain": _toolchain(work),
-        "library": {"path": str(work / "build" / LIBRARY),
+        "library": {"path": str(library(work, document["mode"])),
                     "sha256": active["library"]["sha256"]},
-        "host": active["host"],
+        "host": active["host"], "reference": active.get("reference"),
         "active": {**document["active"], "result": active["result"]},
         "regressions": [{**required, "result": results[f"regression-{index}"]["result"]}
                         for index, required in enumerate(document["regressions"])]})
@@ -292,12 +306,12 @@ def settled_problems(receipt: dict, document: dict, workspace: Path) -> list[str
     if assignment.git(workspace, "status", "--porcelain").strip():
         problems.append("the candidate has unsettled changes")
     editable = receipt["source"]["editable"]
-    if set(editable) != set(assignment.access(workspace)["editable"]):
+    if set(editable) != set(assignment.access(workspace, document["mode"])["editable"]):
         problems.append("the settled editable files differ from the checked set")
     problems += [f"{name} changed after the check" for name, digest in editable.items()
                  if not (workspace / name).is_file() or sha256_file(workspace / name) != digest]
-    library = Path(receipt["library"]["path"])
-    if not library.is_file() or sha256_file(library) != receipt["library"]["sha256"]:
+    built = Path(receipt["library"]["path"])
+    if not built.is_file() or sha256_file(built) != receipt["library"]["sha256"]:
         problems.append("the checked library changed")
     required = [item["scenario_sha256"] for item in document["regressions"]]
     if (receipt["active"]["scenario_sha256"] != document["active"]["scenario_sha256"]
@@ -306,13 +320,15 @@ def settled_problems(receipt: dict, document: dict, workspace: Path) -> list[str
     return problems
 
 
-def function(selector: str) -> dict:
+def function(selector: str, mode: str) -> dict:
     """What the issue's function is called, exports and is already known to do."""
     inventory = artifacts.gl_live_registration_inventory()
     row = inventory["live"].get(selector) or inventory["boundaries"].get(selector) or {}
-    symbol = row.get("symbol", "")
+    symbol, declaration = row.get("symbol", ""), row.get("declaration")
+    if mode == "m" and declaration:  # M exports the same signatures under its own names
+        declaration = declaration.replace("eu4_gl_live_", "eu4_metal_live_")
     return {"symbol": symbol, "entry_rva": f"{row.get('entry', 0):#x}",
-            "declaration": row.get("declaration"),
+            "declaration": declaration,
             "knowledge": sorted(path.relative_to(TRUSTED).as_posix() for path in
                                 (TRUSTED / "docs/knowledge/gfx").glob(f"*/{symbol}.md"))}
 
@@ -332,7 +348,7 @@ def inspect(path: Path, request: dict) -> dict:
         return {"view": "issue", "acquisition": item["acquisition"], "issue": item["issue"],
                 # Another function than the one it surfaced at drew a difference.
                 **({"draws": drawn} if drawn and drawn.get("first") else
-                   {"function": function(item["issue"].get("selector"))}),
+                   {"function": function(item["issue"].get("selector"), document["mode"])}),
                 "regressions": [other["acquisition"] for other in document["regressions"]],
                 "checks_used": len(checks), "check_budget": document["checks"],
                 "seconds_left": max(0, int(document["deadline"] - time.time())),
@@ -341,6 +357,8 @@ def inspect(path: Path, request: dict) -> dict:
     observation = json.loads((acquisition / "observation.json").read_text())
     row, = [row for row in observation["artifacts"] if row["path"] == scenario.FILE]
     calls = scenario.parse(verified_file(acquisition, scenario.FILE, row["bytes"], row["sha256"]))
+    until = item.get("until")
+    calls = [call for call in calls if until is None or call.invocation <= until]
     return scenario.view(calls, artifacts.gl_live_selectors(), request)
 
 

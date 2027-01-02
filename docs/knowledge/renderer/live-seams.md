@@ -106,8 +106,8 @@ when it ends in an issue. The record format is declared in
   the recorded one may leave values unused, as it can cut its call short; it
   stays `different`.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
-  <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
-  `eu4-scenario-host`, which maps the recorded addresses, loads the library,
+  <shadow library> --out <dir>` verifies the scenario and runs
+  `eu4-scenario-host` up to a given last call, by default the recorded one. It maps the recorded addresses, loads the library,
   answers for the observer and the originals and calls the same shadow entries.
   Its 1.75 GB zero-fill reserve, linked without ASLR, covers the engine image
   and nearby allocations. The host exits 75 for an occupied address, which is
@@ -123,9 +123,25 @@ when it ends in an issue. The record format is declared in
   and draws) to the original functions, which run on the candidate's objects in
   its context. Both runs note the GL state after every drawing call, and in the
   last frame a digest of the changed pixels; the first difference and a count
-  per value become `draws`. The second run serves as reference only if it
+  per value become `draws`. If that call left other pixels, both runs are repeated
+  up to it and the two images compared. The second run serves as reference only if it
   reproduces the whole recording, otherwise `draws` says why not. It is a
   diagnosis and never part of a result. Both runs are confined like any other.
+  The operator approved running the original's functions for this on 2027-01-02.
+- **Metal candidate.** `libeu4-metal-shadow.dylib` links the same installer,
+  adapters and comparison with `metal_shadow_candidate.mm` instead of
+  `gl_shadow_candidate.cpp`. Those two files hold everything that depends on the
+  candidate: opening its drawable, its initial state, presenting, and reading its
+  buffers, textures and targets in the layout GL returns. Every
+  `eu4_gl_live_<selector>` the adapters call is the exported
+  `eu4_metal_live_<selector>`. No GL context is current while Metal runs, so GL use
+  fails at once. Recordings are the same for both, and the issue that Metal stops at
+  is usually far before the recorded one. Metal storage may be larger than the
+  original's buffer; the original's extent is compared. Its reference for `draws` is
+  G from the same build, which must replay the frame cleanly. Live, every clear
+  and transfer of O needs its equal among G's GL calls. Metal makes none: its
+  clears and transfers are judged at the next resolve or presentation, and a GL
+  effect of its own refuses the evidence (approved on 2027-01-02).
 - **Results.** `reproduced` (same kind, selector, invocation and detail after
   the same matched presentations), `passed` (every recorded call is clean and
   every recorded presentation matches), `different` or `incomplete`. The first

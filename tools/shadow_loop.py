@@ -8,6 +8,10 @@ passing change and repeats the situation until the frame of the former failure
 is presented and matches. Exit status is 0 for clean coverage, 1 for a
 discrepancy and 2 otherwise.
 
+With `mode` "m" the candidate is the Metal renderer and G is its reference. The loop
+then first replays every recording G has passed and corrects Metal there, offline,
+until it is as far as G; only then does it run the situations, which may be empty.
+
     python3 -m tools.shadow_loop loop.json
 
 loop.json names executable, capture_library, placement_library, isolate_library,
@@ -15,7 +19,8 @@ window_probe and candidate (the checkout to correct), deadline_seconds and a
 list of situations, each with name, duration_ms, max_bytes and limit_seconds
 (15..120) and optionally continue_save, game_arguments, speed (1..5, which
 starts a loaded save running instead of paused), graphics (values that replace
-those of dsh/live-settings.txt) and mods (names; the default mods if absent). `inner` is optional:
+those of dsh/live-settings.txt) and mods (names; the default mods if absent).
+`mode` is optional, "g" by default, and fixed for the loop. So is `inner`:
 corrections (assignments per loop), checks and minutes (per assignment). The
 launch needs the same display isolation as every live acquisition.
 The library is built from this checkout plus the candidate's editable bodies.
@@ -48,9 +53,13 @@ def load(path: Path) -> dict:
     """Read the loop configuration and refuse anything it does not name."""
     config = json.loads(path.read_text())
     required = {*FILES, "candidate", "situations", "deadline_seconds"}
-    if not required <= set(config) <= required | {"inner"} or not config["situations"]:
+    if not required <= set(config) <= required | {"inner", "mode"}:
         raise ValueError(f"the configuration requires exactly: {', '.join(sorted(required))}"
-                         " and optionally inner")
+                         " and optionally inner and mode")
+    if config.setdefault("mode", "g") not in assignments.MODES:
+        raise ValueError(f"mode is one of: {', '.join(assignments.MODES)}")
+    if config["mode"] == "g" and not config["situations"]:
+        raise ValueError("a G loop requires situations")
     if "inner" in config and (set(config["inner"]) != INNER or not all(
             type(value) is int and value > 0 for value in config["inner"].values())):
         raise ValueError(f"inner requires positive integers: {', '.join(sorted(INNER))}")
@@ -67,12 +76,12 @@ def load(path: Path) -> dict:
     return config
 
 
-def build(candidate: Path, deadline: float) -> Path:
+def build(candidate: Path, mode: str, deadline: float) -> Path:
     """Build and verify the library the next run shadows."""
-    work, _, diagnostics = scenario_check.prepare(candidate, candidate, deadline)
+    work, _, diagnostics = scenario_check.prepare(candidate, candidate, mode, deadline)
     if diagnostics is not None:
         raise RuntimeError(f"the candidate build failed:\n{diagnostics}")
-    library = work / "build" / scenario_check.LIBRARY
+    library = scenario_check.library(work, mode)
     scenario_check.verify_library(library)
     return library
 
@@ -142,44 +151,77 @@ def settle(document: dict) -> Path:
     return Path(receipt["library"]["path"])
 
 
-def correct(config: dict, acquisition: Path, deadline: float, *,
+def rehearse(config: dict, recording: dict, deadline: float) -> dict:
+    """Replay a recording G has passed on the candidate, reported like an acquisition."""
+    try:
+        offline = scenario_check.replayed(
+            {"acquisition": recording["acquisition"]},
+            Path(config["candidate"]).resolve() / ".build/checked", "recorded",
+            config["mode"], deadline)
+    except TimeoutError as error:
+        offline = {"replay": {"status": "incomplete",
+                              "reason": f"the replay does not end: {error}"}}
+    host = offline["replay"]
+    return {"ok": host["status"] != "incomplete", "acquisition": recording["acquisition"],
+            "offline": offline, "scientific": {"problems": [host["reason"]] if
+                                               host["status"] == "incomplete" else []},
+            "shadow": {"outcome": "discrepancy" if host.get("issue") else "clean_coverage",
+                       "issue": host.get("issue")}}
+
+
+def correct(config: dict, acquisition: Path, deadline: float, offline: dict | None = None, *,
             inner=inner_loop.run) -> tuple[Path | None, dict]:
-    """Hand one recorded discrepancy to the inner loop; the corrected library or why not."""
-    candidate = Path(config["candidate"]).resolve()
+    """Hand one discrepancy to the inner loop; the corrected library or why not.
+
+    `offline` is the replay that found it; a live one has to reproduce first.
+    """
+    candidate, mode = Path(config["candidate"]).resolve(), config["mode"]
     limits = config["inner"]
     if candidate == TRUSTED:
         return None, {"stopped": "the candidate must not be the trusted checkout"}
     # The assignment may not use the time its verification run needs.
     end = min(time.time() + limits["minutes"] * 60,
-              deadline - max(item["limit_seconds"] for item in config["situations"])
+              deadline - max((item["limit_seconds"] for item in config["situations"]), default=0)
               - RESERVE_SECONDS)
     if end <= time.time():
         return None, {"stopped": "no time remains for an assignment and its verification"}
     if assignments.git(candidate, "status", "--porcelain").strip():
         return None, {"stopped": "the candidate has uncommitted changes"}
-    offline = scenario_check.replayed(acquisition, candidate / ".build/checked", "recorded", end)
-    if offline["result"] != "reproduced":
-        return None, {"stopped": "the recording does not reproduce offline",
+    found = {} if offline is None else {
+        "issue": offline["replay"]["issue"], "until": offline["frame_end"]}
+    if offline is None:
+        offline = scenario_check.replayed({"acquisition": str(acquisition)},
+                                          candidate / ".build/checked", "recorded", mode, end)
+        if offline["result"] != "reproduced":
+            return None, {"stopped": "the recording does not reproduce offline",
+                          "difference": scenario_check.difference(offline)}
+    if "reference_failed" in offline:
+        return None, {"stopped": "G does not replay this frame either and has to come first",
                       "difference": scenario_check.difference(offline)}
-    path = assignments.create(candidate, acquisition, deadline=end, checks=limits["checks"],
-                              trusted=TRUSTED, draws=offline.get("draws"))
+    path = assignments.create(candidate, acquisition, mode=mode, deadline=end,
+                              checks=limits["checks"], trusted=TRUSTED,
+                              draws=offline.get("draws"), **found)
     record = {"assignment": str(path), **inner(path)}
     if record["stopped"] != "passed":
         return None, record
     return settle(assignments.load(path)), record
 
 
-def run(config: dict, deadline: float, library: Path, *,
+def run(config: dict, deadline: float, library: Path, recordings: list[dict] = (), *,
         acquire=capture._acquire_direct, correct=correct) -> tuple[str, list[dict]]:
     """Return the loop outcome and one summary per started run."""
     results: list[dict] = []
-    remaining = list(config["situations"])
+    remaining = [*({"name": Path(item["acquisition"]).parent.name, "limit_seconds": 1,
+                    "recording": item} for item in recordings), *config["situations"]]
     corrections, unverified = config.get("inner", {}).get("corrections", 0), []
+    if not remaining:  # nothing ran, so nothing is covered
+        return "incomplete", results
     while remaining:
         situation = remaining[0]
         if deadline - time.time() < situation["limit_seconds"]:
             return "deadline", results
-        result = acquire(
+        offline = "recording" in situation
+        result = rehearse(config, situation["recording"], deadline) if offline else acquire(
             operator(config, situation, deadline, library), "gl-shadow",
             selection={key: situation[key] for key in ("duration_ms", "max_bytes")})
         shadow = result.get("shadow") or {}
@@ -206,13 +248,15 @@ def run(config: dict, deadline: float, library: Path, *,
             return outcome, results
         corrections -= 1
         try:
-            library, record = correct(config, Path(result["acquisition"]), deadline)
+            library, record = correct(config, Path(result["acquisition"]), deadline,
+                                      result.get("offline"))
         except (OSError, RuntimeError, EvidenceError) as error:
             library, record = None, {"stopped": f"the assignment failed: {error}"}
         results[-1]["assignment"] = record
         if library is None:
             return outcome, results
-        unverified.append(shadow["issue"])
+        if not offline:  # the check replayed an offline one already
+            unverified.append(shadow["issue"])
     return "clean_coverage", results
 
 
@@ -227,10 +271,11 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the executable is not the pinned original")
         deadline = time.time() + config["deadline_seconds"]
         candidate = Path(config["candidate"]).resolve()
-        library = build(candidate, deadline)
-        outcome, results = run(config, deadline, library)
+        library = build(candidate, config["mode"], deadline)
+        outcome, results = run(config, deadline, library, assignments.passed("g")
+                               if config["mode"] == "m" else [])
         report = {"outcome": outcome, "situations": results,
-                  "not_built": scenario_check.unbuilt(candidate)}
+                  "not_built": scenario_check.unbuilt(candidate, config["mode"])}
     except (OSError, ValueError, RuntimeError, original_process.LaunchError,
             live_session.SessionError) as error:
         print(f"shadow_loop: {error}", file=sys.stderr)

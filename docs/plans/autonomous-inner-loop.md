@@ -138,7 +138,7 @@ observation beyond the failure. Exercise applicable DSH integration controls
 for denied access, stale outcomes, cancellation and settlement alongside
 this work. A successful cycle advances G reconstruction. Only the separate
 [G completion review](../architecture.md#complete-g-before-resuming-metal-migration)
-can reopen Metal migration.
+can reopen Metal migration. The operator approved it on 2027-01-02.
 
 ## Cost and retirement
 
@@ -180,7 +180,8 @@ Choices that differ from the text above:
   closes editing; no in-session checkpoint is needed.
 - No live tools are mounted. The plan permits them; the outer loop performs
   every live run, and no assignment has yet needed another observation.
-- Only G assignments exist.
+- An M assignment ends with the frame of its issue, because a Metal candidate
+  stops long before the recorded end. G recordings that passed are its input.
 
 ### Runs with the real agent
 
@@ -218,3 +219,25 @@ A third seed, a body that ignores the separate alpha blend factors, ran clean
 live. That was correct: in the recordings of that situation no drawing call uses
 such factors (0 of 9,232, in the original's run as well). Clean coverage says
 nothing about paths that a situation does not take.
+
+### Metal assignments
+
+The same agent and model got two sample sessions in mode m on 2027-01-02, offline
+on the recording of `dsh-gl-ys1pruvt`. Their changes stay on sample branches.
+
+| Assignment | Result |
+| --- | --- |
+| `_GfxInitializeTexture` keeps only the first mip level (call 84) | Passed on its second check, 4.5 min and 2.9 M tokens |
+| Third presentation differs in two pixels by one level | No correction in 13 min, stopped. The cause was the backend's [resolve](../knowledge/gfx/init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02), corrected with the harness |
+| `_GfxDrawIndexed` refuses a base vertex (call 24,527) | Implemented by its second check after 5.5 min. The assignment stayed open: 4,000 calls later the same frame resolves an offscreen target whose drawing differs |
+
+- With G's pixels as reference the last check named the cause's location by itself:
+  the first drawing call into a framebuffer object differs in five pixels by one
+  level. That is the open row order of the same section. It crosses the backend,
+  the live adapter and both translators, so it needs its own change before
+  assignments beyond the first map frame can pass.
+- An assignment ends with a frame, the smallest unit that the original confirms.
+  A frame with several causes needs all of them in one session.
+- A live launch with the Metal shadow (`dsh-gl-3dp8xz15`, with the first
+  correction) matched 70 of 70 presentations and stopped at call 24,527, as the
+  offline replay of the earlier recording had. Its own recording reproduces it.

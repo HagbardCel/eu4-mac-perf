@@ -120,7 +120,7 @@ target_link_options(eu4-metal-live PRIVATE
 add_executable(eu4-live-host validation/live_host.mm validation/shadow_controls.mm ${EU4_LIVE_SOURCES}
   renderer/live/eu4_gl_live.cpp renderer/live/gl_live_install.cpp
   renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
-  renderer/live/shadow_core.cpp
+  renderer/live/gl_shadow_candidate.cpp renderer/live/shadow_core.cpp
   renderer/gl/drawable.mm
   tools/capture/gl_observation.c tools/capture/gl_serialize.mm
   validation/recorder_probes.mm)
@@ -152,11 +152,14 @@ endforeach()
 add_library(eu4-trace-display SHARED validation/trace_display.cpp)
 set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
 
+# The shadow that runs a candidate beside the original; the candidate is G or M.
+set(EU4_SHADOW_SOURCES
+  renderer/live/gl_live_install.cpp renderer/live/eu4_gl_shadow.cpp
+  renderer/live/gl_shadow_sites.cpp renderer/live/shadow_core.cpp)
+
 # Live reconstructed OpenGL entries, the shared patcher and state helpers.
 set(EU4_GL_LIVE_SOURCES
-  renderer/live/eu4_gl_live.cpp renderer/live/gl_live_install.cpp
-  renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
-  renderer/live/shadow_core.cpp
+  renderer/live/eu4_gl_live.cpp renderer/live/gl_shadow_candidate.cpp ${EU4_SHADOW_SOURCES}
   renderer/live/live_patch.cpp
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_set_depth_state.cpp
@@ -179,6 +182,12 @@ endforeach()
 target_link_options(eu4-gl-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-gl-live.map)
 
+# The same shadow with the Metal bodies as its candidate.
+add_library(eu4-metal-shadow SHARED ${EU4_LIVE_SOURCES} ${EU4_SHADOW_SOURCES}
+  renderer/live/metal_shadow_candidate.mm)
+set_target_properties(eu4-metal-shadow PROPERTIES OSX_ARCHITECTURES x86_64)
+target_compile_definitions(eu4-metal-shadow PRIVATE EU4_METAL_SHADOW)
+
 # Offline replay of a recorded shadow scenario. Without ASLR its reserve covers
 # the recorded executable's fixed addresses.
 add_executable(eu4-scenario-host validation/scenario_host.mm renderer/gl/drawable.mm)
@@ -191,7 +200,7 @@ target_link_options(eu4-scenario-host PRIVATE -Wl,-no_pie)
 target_link_libraries(eu4-scenario-host PRIVATE
   "-framework AppKit" "-framework OpenGL" "-framework Foundation")
 
-foreach(target eu4-metal-live eu4-live-host)
+foreach(target eu4-metal-live eu4-metal-shadow eu4-live-host)
   target_include_directories(${target} PRIVATE renderer tools)
   target_compile_options(${target} PRIVATE
     $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wno-deprecated-declarations -Wall)

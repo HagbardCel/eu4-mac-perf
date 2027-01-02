@@ -135,8 +135,8 @@ uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter);
 int eu4_live_metal_settings_walk(int count, void *settings);
 
 /* The lazily materialized default back buffer. It has no engine header. */
-void eu4_live_metal_set_backbuffer_size(Eu4LiveMetalAdapter *adapter,
-                                        uint32_t width, uint32_t height);
+void eu4_live_metal_set_backbuffer(Eu4LiveMetalAdapter *adapter, uint32_t width,
+                                   uint32_t height, uint32_t samples);
 Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
                                         uint32_t *out_target_index,
                                         char *reason, size_t reason_size);
@@ -302,7 +302,8 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
                                              size_t reason_size);
 Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *a, char *r, size_t n);
 bool eu4_live_metal_take_direct_transition(Eu4LiveMetalAdapter *adapter);
-bool eu4_live_metal_direct_capture(const Eu4LiveMetalAdapter *adapter);
+/* Whether the next default-target clear writes the configured checkpoint. */
+bool eu4_live_metal_checkpoint_due(const Eu4LiveMetalAdapter *adapter);
 void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
                                Eu4LiveMetalReport *out);
 

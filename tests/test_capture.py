@@ -4815,6 +4815,23 @@ class ShadowCaptureTests(unittest.TestCase):
         self.assertIn("clear or transfer operation differs between O and G",
                       " ".join(all_problems(result)))
 
+        def original_only(observation):
+            effects(False)(observation)
+            observation["gl_shadow"]["effects"].pop()
+
+        self.assertFalse(artifacts.is_metal_shadow(fixture.candidate))
+        self.assertTrue(artifacts.is_metal_shadow(
+            support.build("x86_64") / "libeu4-metal-shadow.dylib"))
+        for metal, mutate, problem in (
+                (False, original_only, "no corresponding G effect"),
+                (True, original_only, None),
+                (True, effects(False), "the Metal candidate made a GL call")):
+            with self.subTest(metal=metal, problem=problem), \
+                    mock.patch.object(artifacts, "is_metal_shadow", return_value=metal):
+                result, _ = self.acquire(fixture, report=report, pixels=pixels, mutate=mutate)
+                self.assertEqual(result["ok"], problem is None, result)
+                self.assertIn(problem or "", " ".join(all_problems(result)))
+
     def test_shadow_render_target_contract_evidence(self):
         fixture = self.fixture()
         compiled, _installed_text, _hooks = self.records(fixture)

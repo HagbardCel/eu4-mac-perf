@@ -10,7 +10,7 @@ This section holds the binding harness rules for [AGENTS.md §4](../AGENTS.md#4-
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The approved ceiling is **97,500 maintained LOC** ([PR #404](#consolidation-after-phase-4-2027-01-02-approved-with-the-merge-of-pr-404)). The entries below record each phase of the [loop](plans/live-shadow-replay-loop.md). Only measured harness savings free capacity for other work. Preserve [historical records](budget-history.md). Report any breach and resolve it before further growth. Promotion and merge require compliance with the approved ceiling.
+**Harness limits.** The approved ceiling is **98,600 maintained LOC** ([PR #406](#metal-mode-of-the-shadow-loop-2027-01-02)). The entries below record each phase of the [loop](plans/live-shadow-replay-loop.md). Only measured harness savings free capacity for other work. Preserve [historical records](budget-history.md). Report any breach and resolve it before further growth. Promotion and merge require compliance with the approved ceiling.
 
 The [temporary overlap terms](budget-history.md#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
@@ -222,6 +222,29 @@ inferred the cause of a wrong frame from recorded memory
 ([measurements](plans/autonomous-inner-loop.md#runs-with-the-real-agent)). The
 recording alone cannot supply it, because it holds no GL state, and the original
 functions are the only reference that needs no expectation of our own.
+
+### Metal mode of the shadow loop (2027-01-02)
+
+Census: **97,441**, +673 over the inner loop tuning and **1,159 below** the
+ceiling of **98,600** that the operator approved on 2027-01-02.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (mode in assignment, check and loop; replay up to a call; image comparison; live evidence) | 14,735 | 14,904 | +169 |
+| Live runtime (Metal candidate of the shadow, sample count of the window) | 13,888 | 14,203 | +315 |
+| Metal and engine (resolve like GL, buffer access) | 10,194 | 10,222 | +28 |
+| Qualification (replay host: last call, image output) | 15,182 | 15,193 | +11 |
+| Agent, build | 675 | 689 | +14 |
+| Tests | 24,974 | 25,110 | +136 |
+
+The review before merging added 35 of these lines: a Metal candidate may no
+longer edit a header that G compiles, a replay that does not end costs no verdict
+or report, and a loop that ran nothing is not clean coverage.
+
+Installer, adapters, comparison, recording, replay, assignment, checker, agent
+session and outer loop are shared with G. The largest item is the Metal side of
+the candidate interface, which replaces nothing because exclusive Metal never ran
+beside the original before.
 
 ### Reproducing the census
 
