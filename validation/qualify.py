@@ -88,10 +88,10 @@ ENGINE_TRANSLATION_INPUT_SHA256 = (
 
 TYPED_FIXTURE_SOURCES = {
     "validation/lifecycle_fixture.h": (
-        "1c8a277bfc4b2a183718e1476d0b946f5c4ffffc0c73e6a1efdd7179d6966822"
+        "a81592b2dbeed2714db36d4f2198dab3ab1a1e5cfe30c3b216a75f1db7b1377e"
     ),
     "validation/host.mm": (
-        "036e1dbf05d8bb4e95d33b28487a91946e23ed81ff7888c555d0c42274f95f4b"
+        "844ba77e79b1f358eb5a908e8c466fffbbc9bd8ff591a9076fbda97facd32822"
     ),
 }
 
@@ -284,7 +284,7 @@ CASES["incremental-metal-lifecycle"] = {
         "eu4_lifecycle_vertex_glsl": "b77043118fdf511883b67f9a31bcf2a583330ab804bf25c35f6c21fd7439609f",
         "eu4_lifecycle_fragment_glsl": "03e703479230ceb9e2f32ab1bab2ed6765db912f001cc5b94a19d00ea1f3accc",
         "eu4_lifecycle_vertex_msl": "e4732020b8852a8655051a36c2fded4660f5ba7992588d81c9d53663ad0576c1",
-        "eu4_lifecycle_fragment_msl": "a6d87d0c1a09a6c81dbc32570a948c6471fcb47fbfbcf9e60459105bba216966",
+        "eu4_lifecycle_fragment_msl": "21201aba74ce1a84fafeb6e69e221c32f4350d9172814e1123c0da269ae39567",
     },
     "runs": (("incremental-lifecycle", "run-0", 10, 11),
              ("incremental-lifecycle", "run-1", 10, 11),
@@ -1779,7 +1779,7 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
         statistics = {
             "post_vs_reference": compare_native(
                 prepared["reference"], results[0], case, width, height,
-                "top_left"),
+                "lower_left"),
             "pixels": width * height}
         if reports:
             statistics["ordered_observations"] = [
@@ -1791,15 +1791,15 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
     reference, seed = prepared["reference"], prepared["images"][0][0]
 
     def compare_seed(actual):
-        return compare_image(seed, actual, "top_left")
+        return compare_image(seed, actual, "lower_left")
 
     omission = results[2]
     statistics = {
         "post_vs_reference": compare_native(reference, results[0], case, width,
-                                            height, "top_left"),
+                                            height, "lower_left"),
         "omitted_post_vs_seed": compare_seed(omission),
         "omitted_post_vs_reference": compare_native(
-            reference, omission, case, width, height, "top_left")}
+            reference, omission, case, width, height, "lower_left")}
     if incremental:
         restores = [read_observation(item[3], "restore.bgra") for item in executed]
         restoration_stats = [compare_seed(restore) for restore in restores]
@@ -1865,7 +1865,7 @@ def run_metal_typed(case: dict, executable: Path, workdir: Path,
             phase = ref["phase"]
             actual = read_observation(run_dir, phase)
             mode_bytes[phase] = actual
-            stat = compare_image(prepared["images"][(mode, phase)], actual, "top_left")
+            stat = compare_image(prepared["images"][(mode, phase)], actual, "lower_left")
             phase_stats[f"{dirname}/{phase}"] = stat
             require_exact(problems, f"{dirname}/{phase} differs from pinned reference", stat)
         if mode not in first_by_mode:

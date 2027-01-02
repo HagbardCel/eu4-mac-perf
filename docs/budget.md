@@ -260,10 +260,10 @@ approved 98,600.
 | Shader translation (Python sampling rewrite) | 1,426 | 1,240 | -186 |
 | Tests | 25,530 | 25,440 | -90 |
 
-The qualification pins of `validation/lifecycle_fixture.h`, `validation/host.mm`
-and the lifecycle fragment shader, and the origin label of Metal results in
-`validation/qualify.py`, are not updated: that change needs the operator's
-approval.
+The operator approved the matching qualification update on 2027-01-02: the pins
+of `validation/lifecycle_fixture.h`, `validation/host.mm` and the lifecycle
+fragment shader, and origin `lower_left` for Metal's results in
+`validation/qualify.py`. Reference pixels and tolerances are unchanged.
 
 ### Reproducing the census
 
