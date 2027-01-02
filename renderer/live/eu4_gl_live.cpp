@@ -968,6 +968,48 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw_indexed(
                               static_cast<GLint>(base_vertex));
 }
 
+// `_GfxDrawIndexedInstanced` (`0x15eac9c`): a nonpositive count selects
+// `master+0x68`; dirty uniforms are uploaded across the six shader slots,
+// dirty attributes are enabled for the current shader, then the 16-bit index
+// buffer is drawn with the given instance count.
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_draw_indexed_instanced(void **handle, std::int32_t count_arg,
+                                   std::int32_t instance_count) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the instanced-draw handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr ||
+        !eu4_live_range_readable(master, kGfxDrawMasterMinSize)) {
+        refuse("the instanced-draw master is null or unreadable");
+    }
+    const auto *bytes = static_cast<const std::uint8_t *>(master);
+    auto *writable = static_cast<std::uint8_t *>(master);
+    const std::int32_t effective_count =
+        gfx_effective_upload_count(load_i32(master, kGfxDrawIndexCountOffset), count_arg);
+    if (bytes[kDirtyOffset] != 0) {
+        const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+        if (shader == nullptr ||
+            !eu4_live_range_readable(shader, kGfxDrawShaderMinSize)) {
+            refuse("the current shader header is null or unreadable");
+        }
+        gl_upload_dirty_uniforms(master, shader);
+    }
+    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+    if (shader != nullptr && bytes[kGfxDrawVertexDirtyOffset] != 0) {
+        if (!eu4_live_range_readable(shader, kGfxDrawShaderMinSize)) {
+            refuse("the current shader header is unreadable");
+        }
+        gl_enable_vertex_attribute_arrays(master, shader);
+        writable[kGfxDrawVertexDirtyOffset] = 0;
+    }
+    glDrawElementsInstancedARB(
+        static_cast<GLenum>(load_u32(master, kGfxDrawModeOffset)),
+        static_cast<GLsizei>(effective_count), GL_UNSIGNED_SHORT, nullptr,
+        static_cast<GLsizei>(instance_count));
+}
+
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_buffers(
     void **handle, std::int32_t count, void *const *buffers, std::uint32_t first_slot,
     const std::uint32_t *offsets, const std::uint32_t *strides) {
