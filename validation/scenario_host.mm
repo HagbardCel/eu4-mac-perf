@@ -393,6 +393,17 @@ int recall(int kind, const void **data, std::size_t *size) {
     static std::vector<uint8_t> assembled;
     assembled.resize(value->size + 1);
     value->copy_to(assembled.data());
+    // Candidates read the extent from the end of a target; empty means unreadable.
+    if (kind == EU4_VALUE_TARGET && value->size != 0) {
+        uint32_t extent[2] = {};
+        if (value->size >= sizeof extent)
+            std::memcpy(extent, assembled.data() + value->size - sizeof extent, sizeof extent);
+        if (extent[0] - 1u >= 8192u || extent[1] - 1u >= 8192u ||
+            value->size != std::size_t{extent[0]} * extent[1] * 4u + sizeof extent) {
+            g_incomplete = "a recorded draw target is malformed";
+            return 0;
+        }
+    }
     *data = assembled.data();
     *size = value->size;
     return 1;

@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -238,13 +239,20 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise EvidenceError(f"the acquisition has no usable replay scenario: {error}") from error
     out_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(binary), str(acquisition / scenario.FILE), str(library)]
-    if executable_row is not None:
-        command.append(executable_row["path"])
-    for placement in range(1, _PLACEMENTS + 1):
-        completed = process.run(command, timeout=timeout)
-        if completed.returncode != _OCCUPIED:
-            break
+    source = artifacts.source(str(REPO_ROOT))
+    # A rebuild during the run must not change what the verdict names.
+    with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as scratch:
+        ran, provenance = {}, {}
+        for role, path in (("host", binary), ("library", library)):
+            ran[role] = str(shutil.copy2(path, Path(scratch) / path.name))
+            provenance[role] = {"path": str(path), "sha256": sha256_file(Path(ran[role]))}
+        command = [ran["host"], str(acquisition / scenario.FILE), ran["library"]]
+        if executable_row is not None:
+            command.append(executable_row["path"])
+        for placement in range(1, _PLACEMENTS + 1):
+            completed = process.run(command, timeout=timeout)
+            if completed.returncode != _OCCUPIED:
+                break
     try:
         host = json.loads(completed.stdout.strip().splitlines()[-1]) \
             if completed.returncode == 0 else None
@@ -257,9 +265,7 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
     report = {"result": _scenario_result(issue, host), "recorded_issue": issue,
               "replay": host, "recorded_calls": len(calls), "placements": placement,
               "scenario_sha256": row["sha256"], "scenario_bytes": row["bytes"],
-              "library": {"path": str(library), "sha256": sha256_file(library)},
-              "host": {"path": str(binary), "sha256": sha256_file(binary)},
-              "source": artifacts.source(str(REPO_ROOT))}
+              **provenance, "source": source}
     (out_dir / "replay.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 

@@ -84,7 +84,9 @@ when it ends in an issue. The record format is declared in
   including those of folded frames.
 - **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
   scenario is refused by name. Presentation and draw target records both carry
-  width and height.
+  width and height; the host answers `incomplete` for a target whose size does
+  not match them. Replay runs copies of the host and library, so the reported
+  digests name what ran.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
   <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
   `eu4-scenario-host`, which maps the recorded addresses, loads the library,

@@ -3,13 +3,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import unittest
 from unittest import mock
 
 from tests import support
-from tools import capture, replay, scenario
+from tools import capture, process, replay, scenario
 from tools.evidence import EvidenceError
 
 
@@ -116,6 +117,29 @@ class ScenarioReplayTests(unittest.TestCase):
                                  self.library)
         self.assertEqual((report["result"], report["replay"]["issue"]["kind"]),
                          ("different", "frame_divergence"))
+        # The verdict names the library that ran, whatever replaces it meanwhile.
+        rebuilt = Path(shutil.copy2(self.library, self.scratch / "rebuilt.dylib"))
+        run = process.run
+
+        def replaced(command, **options):
+            if Path(command[0]).name == replay.SCENARIO_HOST.name:
+                shutil.copyfile(self.substitute, rebuilt)
+            return run(command, **options)
+
+        with mock.patch.object(process, "run", replaced):
+            report = self.run_replay("rebuilt-out", source, rebuilt)
+        self.assertEqual((report["result"], report["library"]["sha256"]),
+                         ("reproduced",
+                          hashlib.sha256(self.library.read_bytes()).hexdigest()))
+        # A draw target that is not its extent's pixels is no observation.
+        target = next(offset for tag, offset, _ in records(self.stream)
+                      if tag == b"v" and struct.unpack_from("<Q", self.stream, offset + 6)[0] == 7)
+        malformed = bytearray(self.stream)
+        struct.pack_into("<I", malformed, target + 2, 0)  # the first payload
+        report = self.run_replay("malformed-out",
+                                 self.acquired("malformed", bytes(malformed)), self.library)
+        self.assertEqual((report["result"], report["replay"]["reason"]),
+                         ("incomplete", "a recorded draw target is malformed"))
 
     def test_damaged_or_unplaceable_input_is_not_a_result(self):
         self.assertEqual(self.calls[-1].invocation, self.issue["invocation"])
