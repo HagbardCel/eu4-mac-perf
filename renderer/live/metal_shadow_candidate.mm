@@ -118,7 +118,7 @@ static void flip_rows(uint8_t *pixels, std::size_t row, std::size_t rows) {
         std::swap_ranges(pixels + y * row, pixels + (y + 1) * row, pixels + (rows - 1 - y) * row);
 }
 
-// GL reads a color buffer as BGRA from its lowest row, Metal stores the highest row first.
+// GL reads a color buffer as BGRA from its lowest row. Only the window is stored otherwise.
 static bool read_target(uint32_t target, std::vector<uint8_t> &out, uint32_t (&extent)[2]) {
     id<MTLTexture> texture = target_contents(target);
     if (texture == nil || texture.pixelFormat != MTLPixelFormatBGRA8Unorm) return false;
@@ -128,7 +128,8 @@ static bool read_target(uint32_t target, std::vector<uint8_t> &out, uint32_t (&e
     out.resize(row * texture.height);
     [texture getBytes:out.data() bytesPerRow:row
            fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0];
-    flip_rows(out.data(), row, texture.height);
+    if (metal_target_drawable(eu4_live_metal_resources(g_adapter), target))
+        flip_rows(out.data(), row, texture.height);
     return true;
 }
 
@@ -232,7 +233,6 @@ bool candidate_texture(const uint8_t *header, GLenum target, uint32_t level,
     [texture getBytes:out.data() bytesPerRow:row bytesPerImage:0
            fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:level
                 slice:target == GL_TEXTURE_2D ? 0 : target - GL_TEXTURE_CUBE_MAP_POSITIVE_X];
-    if (drawn) flip_rows(out.data(), row, rows);
     if (texture.pixelFormat == MTLPixelFormatBGRA8Unorm)
         for (std::size_t i = 0; i < out.size(); i += 4) std::swap(out[i], out[i + 2]);
     if (format == GL_RGB8)

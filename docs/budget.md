@@ -246,6 +246,25 @@ session and outer loop are shared with G. The largest item is the Metal side of
 the candidate interface, which replaces nothing because exclusive Metal never ran
 beside the original before.
 
+### Framebuffer objects in GL's row order (2027-01-02)
+
+Census: **97,308**, -976 from the Metal mode of the shadow loop, within the
+approved 98,600.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition | 14,877 | 14,870 | -7 |
+| Live runtime (oriented program variants) | 14,203 | 14,062 | -141 |
+| Metal (sampling rewrite, sampling parameters) | 7,463 | 7,042 | -421 |
+| Qualification (native controls and replay host) | 15,144 | 15,013 | -131 |
+| Shader translation (Python sampling rewrite) | 1,426 | 1,240 | -186 |
+| Tests | 25,530 | 25,440 | -90 |
+
+The qualification pins of `validation/lifecycle_fixture.h`, `validation/host.mm`
+and the lifecycle fragment shader, and the origin label of Metal results in
+`validation/qualify.py`, are not updated: that change needs the operator's
+approval.
+
 ### Reproducing the census
 
 The census script below is the working-tree census: it enumerates tracked paths

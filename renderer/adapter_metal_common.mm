@@ -99,7 +99,7 @@ static Eu4Status load_attributes(NSDictionary *records, Eu4MetalProgram *program
     return EU4_OK;
 }
 
-/* A sampler record carries its unit, name and orientation. */
+/* A sampler record carries its unit, name and stages. */
 static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
                                char *reason, size_t reason_size) {
     if (records == nil) {
@@ -116,7 +116,6 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
         uint32_t unit = 0;
         uint32_t stages = EU4_STAGE_FRAGMENT;
         bool cube = false;
-        bool flip = false;
         id value = record[@"stages"];
         if (value != nil && value != [NSNull null] &&
             !eu4_io_decode(value, &stages)) {
@@ -133,11 +132,6 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
             return parser_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program sampler type is invalid");
         }
-        value = record[@"flip_v"];
-        if (value != nil && value != [NSNull null] && !eu4_io_decode(value, &flip)) {
-            return parser_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program sampler orientation is invalid");
-        }
         if (!eu4_io_name(record, @"name", name, sizeof(name)) || name[0] == 0 ||
             !eu4_io_field(record, @"unit", &unit) ||
             unit > EU4_METAL_MAX_SAMPLER_INDEX) {
@@ -151,7 +145,6 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
         memcpy(program->samplers[unit].name, name, sizeof(name));
         program->samplers[unit].stages = stages;
         program->samplers[unit].cube = cube;
-        program->samplers[unit].flip_v = flip;
     }
     return EU4_OK;
 }

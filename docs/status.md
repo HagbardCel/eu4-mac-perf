@@ -58,9 +58,10 @@ and [evidence rules](evidence.md); the plan is
   review of the two bodies on `candidate/gl-loop`, and clean live coverage beyond
   the Venice save, which needed that branch. The loop still stops a Metal
   assignment whose frame G does not replay itself.
-- Next for Metal: render framebuffer objects in GL's
-  [row order](knowledge/gfx/init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02).
-  Until then edges and interpolated values in offscreen targets differ.
+- Metal renders framebuffer objects in GL's row order, which removed the
+  sampled-target mirroring. Next for Metal: the differences that remain in the
+  first map frame
+  ([row order](knowledge/gfx/init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02)).
 
 ## Migration orientation
 
@@ -75,8 +76,8 @@ and [evidence rules](evidence.md); the plan is
   Pair fresh O/G destination observations with the shared logical resolve selector. Retain the cumulative framebuffer check.
 
 - **Integrated renderer (`redevelopment`, Windows 1–10 + C1–C5 + V1/T1/T3 + PR #376):**
-  Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL (`flip_v` incl. Allman
-  `\)\s*([;{])`, `sampler2D` params, arity-aware overload pruning), 6-slot/64-vec4 uniforms, 4 vertex
+  Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL (Allman
+  `\)\s*([;{])`, arity-aware overload pruning), 6-slot/64-vec4 uniforms, 4 vertex
   streams, 16 samplers, 16-bit indexed draws, anisotropy, offscreen targets
   (RGBA8/RGB8/R32F/fmt=9), 4× MSAA targets/partial clears/incremental resolve
   and standalone 2D texture transfers,

@@ -233,9 +233,10 @@ on the recording of `dsh-gl-ys1pruvt`. Their changes stay on sample branches.
 
 - With G's pixels as reference the last check named the cause's location by itself:
   the first drawing call into a framebuffer object differs in five pixels by one
-  level. That is the open row order of the same section. It crosses the backend,
-  the live adapter and both translators, so it needs its own change before
-  assignments beyond the first map frame can pass.
+  level. Framebuffer objects are now rendered in GL's row order, which did not
+  change these five pixels: their cause, and the later
+  [map differences](../knowledge/gfx/init/_GfxPresent.md#row-order-and-resolve-rounding-explain-the-residual-2027-01-02),
+  are open before assignments beyond the first map frame can pass.
 - An assignment ends with a frame, the smallest unit that the original confirms.
   A frame with several causes needs all of them in one session.
 - A live launch with the Metal shadow (`dsh-gl-3dp8xz15`, with the first

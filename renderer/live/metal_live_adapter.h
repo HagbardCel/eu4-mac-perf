@@ -55,7 +55,7 @@ typedef struct {
 
 typedef struct {
     uint32_t caller, occurrence, texture, width, height, format, samples;
-    bool bgra, target_backed;
+    bool bgra;
     char sha256[65];
     uint32_t source_width, source_height, source_format, source_samples;
     uint32_t resolve_width, resolve_height;
@@ -251,12 +251,6 @@ Eu4Status eu4_live_metal_shader_set_attributes(
     Eu4LiveMetalAdapter *adapter, const void *header,
     const struct Eu4ShaderAttributeInput *attributes,
     size_t attribute_count, char *reason, size_t reason_size);
-/* Return a program variant whose active samplers flip V on the requested
- * canonical texture units. Mask zero returns the linked canonical program. */
-Eu4Status eu4_live_metal_shader_oriented_program(
-    Eu4LiveMetalAdapter *adapter, const void *header, uint32_t flip_v_mask,
-    uint32_t *program_index, const Eu4MetalProgram **program, char *reason,
-    size_t reason_size);
 Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
                                         const void *header,
                                         uint32_t *program_index,

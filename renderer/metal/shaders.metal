@@ -73,12 +73,10 @@ fragment float4 eu4_clear_fragment(constant float4 &color [[buffer(0)]]) {
 }
 )MSL";
 
-/* Full-extent colour copy for a standalone texture destination. The source is
- * a resolved render-target texture (Metal top-left rows). The destination is
- * an uploaded texture whose row 0 follows GL texture memory; GL copy semantics
- * write the source image bottom row to destination row 0, so UV is flipped
- * vertically relative to destination rows. Nearest sampling at pixel centres
- * copies each texel exactly and converts BGRA8Unorm source to RGBA8Unorm. */
+/* Colour copy of a rectangle between textures. The drawable is stored
+ * top-down and every other texture in GL's row order, so the source rectangle
+ * runs backwards when the two differ. Nearest sampling at pixel centres copies
+ * each texel exactly and converts BGRA8Unorm source to RGBA8Unorm. */
 static const char kCopyShaderSource[] = R"MSL(
 #include <metal_stdlib>
 using namespace metal;

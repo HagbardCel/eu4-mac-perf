@@ -32,8 +32,7 @@ Established semantics:
   member table. Captured textures resolve by sampler name and captured texture
   unit; units are never inferred from declaration order. Workload and program
   linkage are compared by name, location and width for every draw that references
-  a program. A derived sampler record may declare `flip_v`; the backend requires
-  it exactly when the bound texture is render-target storage.
+  a program.
 - **Executable interface.** The compiled vertex function's active attributes
   must be declared float inputs of the admitted width. After pipeline
   construction, Metal reflection distinguishes implicit vertex-fetch bindings
@@ -147,18 +146,18 @@ The ordered backend adds:
 - RGB8 colour targets use four-channel storage with the alpha channel absent:
   alpha writes are masked off, initial and recorded clear colours and seeds force
   alpha to one, and target-backed sampling and readback observe one.
-- Target-backed sampling through the owner's native texture. The translator
-  emits `eu4_target_uv` for a direct target-backed sampler and
-  `eu4_orient_uv` for a sampler-typed parameter, evaluates each transformed
-  coordinate once, and passes the proven orientation through nested calls as an
-  extra bool argument. Indirect provenance is refused. The derived sampler
+- **Row order.** Every target except the drawable is rendered and stored in GL's
+  row order (a negative-height viewport, reversed front-face winding), so
+  sampling, uploads and readback use the shader's and workload's coordinates
+  unchanged. The drawable is stored top-down.
+- Target-backed sampling through the owner's native texture. The derived sampler
   record carries the declaring stage mask and the backend binds vertex and/or
   fragment arguments accordingly. Explicit LOD-only, vertex-stage, cube and
   plain-derivative forms are admitted; captured array-prefix extents are
   reconciled only when every source access is inside the prefix. Biased,
   gradient, projective and Fine/Coarse derivative forms are not part of the
-  current subset. `dFdy` is negated in the derived fragment stage because the
-  clip-space fixup flips the window-origin convention. Functions unreachable
+  current subset. `dFdy` is multiplied in the derived fragment stage by the
+  target's row direction, which the backend supplies. Functions unreachable
   from `main` are removed before captured array-prefix reconciliation; an
   out-of-prefix access in reachable code is still refused.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only

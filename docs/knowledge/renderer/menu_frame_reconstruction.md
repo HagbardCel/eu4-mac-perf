@@ -141,8 +141,7 @@ translate. The translator refuses seven draws using programs 262 and 346
 because equivalent inactivity of the declared array tail remains unproven
 in the translated path. [Authentic interface evidence and compiler findings](#acquisition-coverage-and-active-interface).
 
-Sampler-typed function parameters carry a propagated orientation argument, so a
-target-backed sampler keeps its orientation through nested calls; explicit
+Explicit
 LOD-only sampling, vertex-stage sampling, cube sampling, fragment derivatives,
 captured active uniform-array prefixes, normalized integer and constant vertex
 attributes, and default attribute components are represented in the derived

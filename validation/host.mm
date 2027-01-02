@@ -195,13 +195,7 @@ static Eu4Status run_dynamic_lifecycle(
                     "program creation")) return EU4_EXECUTION_ERROR;
         for (auto &bytes : caller_bytes) memset(bytes.data(), 0, bytes.size());
     }
-    Eu4MetalProgram alias_program = fixture.program;
-    strcpy(alias_program.fragment_entry, "fmain_target");
-    alias_program.samplers[0].flip_v = true;
-    uint32_t alias_program_index = UINT32_MAX;
-    if (!expect(create_program(fixture.source, alias_program, alias_program_index),
-                EU4_OK, "target-oriented program creation")) return EU4_EXECUTION_ERROR;
-    for (uint32_t i = 2; i <= 8; i++) {
+    for (uint32_t i = 1; i <= 8; i++) {
         if (!expect(create_program(fixture.source, fixture.program, next_program), EU4_OK,
                     "program table growth") || next_program != i) return EU4_EXECUTION_ERROR;
     }
@@ -220,7 +214,7 @@ static Eu4Status run_dynamic_lifecycle(
     auto sample = eu4_lifecycle_make_draw(&fixture, &attr[1], vertex, &binding[1],
                                          (uint32_t)alias, destination, false, 0);
     draw.value.draw.program = program;
-    sample.value.draw.program = alias_program_index;
+    sample.value.draw.program = program;
     auto color = clear(color_depth, EU4_CLEAR_COLOR);
     auto depth = clear(color_depth, EU4_CLEAR_DEPTH);
     cmd = [queue commandBuffer];

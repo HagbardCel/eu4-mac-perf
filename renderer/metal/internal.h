@@ -22,8 +22,7 @@ Eu4Status metal_prepare_observed(id<MTLDevice> device, const Eu4Workload *worklo
                                 const Eu4ObservationSchedule *schedule, Eu4MetalResources **out,
                                 char *reason, size_t reason_size);
 
-uint32_t metal_texture_format(Eu4MetalResources *resources, uint32_t texture_index,
-                              bool *target_backed);
+uint32_t metal_texture_format(Eu4MetalResources *resources, uint32_t texture_index);
 bool metal_target_drawable(Eu4MetalResources *resources, uint32_t target_index);
 int metal_buffer_liveness(const Eu4MetalResources *resources, uint32_t index);
 

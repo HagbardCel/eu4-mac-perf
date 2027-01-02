@@ -68,13 +68,6 @@ struct PreparedProgram {
     char engine_attributes_sha256[65] = "";
 };
 
-struct ShaderProgramVariant {
-    uint32_t flip_v_mask = 0;
-    uint32_t program_index = EU4_NO_PROGRAM;
-    const Eu4MetalProgram *program = nullptr;
-    Eu4TranslatedProgram *translated = nullptr;
-};
-
 struct ShaderRecord {
     void *header = nullptr;
     uint8_t *vertex = nullptr;
@@ -88,7 +81,6 @@ struct ShaderRecord {
     Eu4TranslatedProgram *translated = nullptr;
     std::vector<Eu4ShaderAttributeInput> attributes;
     bool attributes_set = false;
-    std::vector<ShaderProgramVariant> variants;
     eu4::re::gfx::GfxRetainedUniforms retained_uniforms = {};
     bool reserved = false;
     bool linked = false;
@@ -104,10 +96,6 @@ void release_shader_stages(ShaderRecord &record) {
     record.fragment_size = 0;
     eu4_translated_program_free(record.translated);
     record.translated = nullptr;
-    for (ShaderProgramVariant &variant : record.variants) {
-        eu4_translated_program_free(variant.translated);
-    }
-    record.variants.clear();
     record.attributes.clear();
     record.attributes_set = false;
     record.program = nullptr;
@@ -386,8 +374,7 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         const Eu4MetalSampler &sampler = program_meta->samplers[unit];
         if (sampler.name[0] == 0) continue;
-        [samplers addObject:@{@"name": text(sampler.name), @"unit": @(unit),
-                              @"flip_v": @(sampler.flip_v ? YES : NO)}];
+        [samplers addObject:@{@"name": text(sampler.name), @"unit": @(unit)}];
     }
     j.programs[(NSUInteger)index] = @{@"id": program_id,
         @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment},
@@ -1695,11 +1682,10 @@ Eu4Status eu4_live_metal_shader_translate_link(
         }
         record->attributes_set = true;
     }
-    uint8_t flip_v[16] = {};
     Eu4TranslatedProgram *translated = nullptr;
     Eu4Status status = eu4_shader_translate_program(
         record->vertex, record->vertex_size, record->fragment,
-        record->fragment_size, attributes, attribute_count, flip_v,
+        record->fragment_size, attributes, attribute_count,
         &translated, reason, reason_size);
     if (status != EU4_OK) return status;
     eu4_translated_program_set_identity(translated, record->vertex_sha256,
@@ -1741,12 +1727,8 @@ bool eu4_live_metal_attribute_unbound(const Eu4LiveMetalAdapter *adapter,
                                        uint32_t location) {
     const ShaderRecord *record = find_shader(adapter, header);
     if (record == nullptr) return false;
-    const Eu4TranslatedProgram *translated = nullptr;
-    if (record->program_index == program_index) translated = record->translated;
-    for (const ShaderProgramVariant &variant : record->variants) {
-        if (variant.program_index == program_index) translated = variant.translated;
-    }
-    return eu4_translated_program_attribute_unbound(translated, location);
+    return record->program_index == program_index &&
+        eu4_translated_program_attribute_unbound(record->translated, location);
 }
 
 Eu4Status eu4_live_metal_shader_set_attributes(
@@ -1784,82 +1766,6 @@ Eu4Status eu4_live_metal_shader_set_attributes(
     return EU4_OK;
 }
 
-Eu4Status eu4_live_metal_shader_oriented_program(
-    Eu4LiveMetalAdapter *adapter, const void *header, uint32_t flip_v_mask,
-    uint32_t *program_index, const Eu4MetalProgram **program, char *reason,
-    size_t reason_size) {
-    if (adapter == nullptr || header == nullptr || program_index == nullptr ||
-        program == nullptr || (flip_v_mask & ~0xffffu) != 0) {
-        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
-                               "the oriented program inputs are incomplete");
-    }
-    *program_index = EU4_NO_PROGRAM;
-    *program = nullptr;
-    ShaderRecord *record = find_shader(adapter, header);
-    if (record == nullptr || !record->linked || record->program == nullptr) {
-        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
-                               "the shader has no admitted linked Metal program");
-    }
-    if (flip_v_mask == 0u) {
-        *program_index = record->program_index;
-        *program = record->program;
-        return EU4_OK;
-    }
-    for (const ShaderProgramVariant &variant : record->variants) {
-        if (variant.flip_v_mask != flip_v_mask) continue;
-        *program_index = variant.program_index;
-        *program = variant.program;
-        return EU4_OK;
-    }
-    if (!record->attributes_set || record->vertex == nullptr ||
-        record->fragment == nullptr) {
-        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
-                               "the shader lacks retained sources or attributes for orientation");
-    }
-    uint8_t flip_v[16] = {};
-    for (uint32_t unit = 0; unit < 16u; unit++) {
-        if ((flip_v_mask & (1u << unit)) != 0u) flip_v[unit] = 1u;
-    }
-    Eu4TranslatedProgram *translated = nullptr;
-    Eu4Status status = eu4_shader_translate_program(
-        record->vertex, record->vertex_size, record->fragment,
-        record->fragment_size, record->attributes.data(),
-        record->attributes.size(), flip_v, &translated, reason, reason_size);
-    if (status != EU4_OK) return status;
-    eu4_translated_program_set_identity(translated, record->vertex_sha256,
-                                        record->fragment_sha256);
-    Eu4Program source = {};
-    source.vertex = Eu4Bytes{record->vertex, record->vertex_size};
-    source.fragment = Eu4Bytes{record->fragment, record->fragment_size};
-    std::snprintf(source.vertex_identity, sizeof source.vertex_identity, "%s",
-                  record->vertex_sha256);
-    std::snprintf(source.fragment_identity, sizeof source.fragment_identity, "%s",
-                  record->fragment_sha256);
-    uint32_t index = EU4_NO_PROGRAM;
-    status = metal_incremental_create_program(
-        adapter->resources, &source, eu4_translated_program(translated), &index,
-        reason, reason_size);
-    if (status != EU4_OK) {
-        eu4_translated_program_free(translated);
-        return status;
-    }
-    capture_program(adapter, index, source, eu4_translated_program(translated));
-    try {
-        ShaderProgramVariant variant;
-        variant.flip_v_mask = flip_v_mask;
-        variant.program_index = index;
-        variant.program = eu4_translated_program(translated);
-        variant.translated = translated;
-        record->variants.push_back(variant);
-    } catch (const std::exception &) {
-        eu4_translated_program_free(translated);
-        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
-                               "the oriented program record could not be retained");
-    }
-    *program_index = index;
-    *program = eu4_translated_program(translated);
-    return EU4_OK;
-}
 #endif
 
 eu4::re::gfx::GfxRetainedUniforms *
@@ -1871,15 +1777,8 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
         return nullptr;
     }
     ShaderRecord *record = find_shader(adapter, shader);
-    if (record == nullptr || !record->linked) return nullptr;
-    bool owns_program = (record->program_index == program_index);
-    for (const ShaderProgramVariant &variant : record->variants) {
-        if (variant.program_index == program_index) {
-            owns_program = true;
-            break;
-        }
-    }
-    if (!owns_program) return nullptr;
+    if (record == nullptr || !record->linked || record->program_index != program_index)
+        return nullptr;
     record->retained_uniforms.shader = shader;
     record->retained_uniforms.program_index = program_index;
     return &record->retained_uniforms;
@@ -1926,7 +1825,6 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
     uint32_t target = EU4_NO_TARGET;
     uint32_t level = 0;
     uint32_t output_target = EU4_NO_TARGET;
-    bool top_left = true;
     bool texture_destination = false;
     Eu4Status status = EU4_OK;
     if (op.kind == EU4_OP_CLEAR) {
@@ -1947,14 +1845,10 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
             texture_destination = true;
             level = transfer.destination_level;
             readable = metal_texture(adapter->resources, target);
-            bool target_backed = false;
-            if (readable == nil ||
-                !metal_texture_format(adapter->resources, target,
-                                      &target_backed)) {
+            if (readable == nil || !metal_texture_format(adapter->resources, target)) {
                 return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                                        "direct transfer destination is unavailable");
             }
-            top_left = target_backed;
         } else {
             target = output_target = transfer.destination_target;
             status = metal_prepare_readback(adapter->resources, target,
@@ -2070,6 +1964,9 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
     observation.width = width;
     observation.height = height;
     observation.caller_rva = caller_rva;
+    // Only the drawable is stored top-down.
+    const bool top_left = !texture_destination &&
+        (adapter->default_target == target || metal_target_drawable(adapter->resources, target));
     observation.top_left = top_left;
     std::snprintf(observation.layout, sizeof observation.layout, "%s",
                   layout.UTF8String);
@@ -2302,8 +2199,7 @@ Eu4Status eu4_live_metal_resolve_texture(
     if (!selected || expired || capture_timed_out(adapter)) return EU4_OK;
 
     id<MTLTexture> texture = metal_texture(adapter->resources, texture_index);
-    bool target_backed = false;
-    uint32_t format = metal_texture_format(adapter->resources, texture_index, &target_backed);
+    uint32_t format = metal_texture_format(adapter->resources, texture_index);
     uint64_t size = texture.width * texture.height * 4u;
     if (!format || !size || !eu4_retained_bytes_fit(adapter->capture.max_bytes,
                                                     adapter->captured_bytes, size))
@@ -2320,7 +2216,7 @@ Eu4Status eu4_live_metal_resolve_texture(
     if (status != EU4_OK) return status;
     Eu4LiveMetalDestination destination = {(uint32_t)caller_rva, adapter->resolve_count, texture_index,
         (uint32_t)texture.width, (uint32_t)texture.height, format,
-        (uint32_t)texture.sampleCount, [layout isEqual:@"BGRA8"] != NO, target_backed};
+        (uint32_t)texture.sampleCount, [layout isEqual:@"BGRA8"] != NO};
     destination.resolve_width = width;
     destination.resolve_height = height;
     if (!eu4_sha256_bytes(image.contents, size, destination.sha256))
@@ -2336,11 +2232,11 @@ Eu4Status eu4_live_metal_resolve_texture(
     if (source_before != nil && destination.source_format != 0)
         destination.source_before_valid = image_digest(
             source_before, destination.source_width, destination.source_height,
-            source_layout, false, destination.source_before_sha256);
+            source_layout, !destination.source_drawable, destination.source_before_sha256);
     if (destination_before != nil && format != 0)
         destination.destination_before_valid = image_digest(
             destination_before, destination.width, destination.height,
-            destination_layout, !target_backed, destination.destination_before_sha256);
+            destination_layout, true, destination.destination_before_sha256);
     if (capture_timed_out(adapter)) return EU4_OK;
     status = write_named(adapter->checkpoint_dir, "destination-post.bgra",
                          image.contents, size, reason, reason_size);
