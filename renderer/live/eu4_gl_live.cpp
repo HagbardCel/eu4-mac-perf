@@ -1272,6 +1272,47 @@ eu4_gl_live_set_viewport(void *master, const void *viewport) {
                load_i32(viewport, 0x04), load_i32(viewport, 0x00));
 }
 
+// `_GfxDraw2dLines` (`0x15ead87`): a connected line through `count` points in
+// target pixels, drawn without a program, which is bound again afterwards.
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_draw_2d_lines(void **handle, std::int32_t count, const float *points,
+                          const float *color, float width) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the line-draw handle is unreadable");
+    }
+    const void *master = *handle;
+    if (master == nullptr || !eu4_live_range_readable(master, kGfxDrawMasterMinSize)) {
+        refuse("the line-draw master is null or unreadable");
+    }
+    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+    if (!eu4_live_range_readable(shader, sizeof(std::uint32_t))) {
+        refuse("the line-draw program is unreadable");
+    }
+    if (!eu4_live_range_readable(color, 4 * sizeof(float)) ||
+        (count > 0 && !eu4_live_range_readable(
+                          points, static_cast<std::size_t>(count) * 2 * sizeof(float)))) {
+        refuse("the line-draw color or points are unreadable");
+    }
+    glUseProgram(0);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, load_u32(master, 0xb0), load_u32(master, 0xac), 0.0, 0.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glLineWidth(width);
+    glBegin(GL_LINES);
+    glColor4f(color[0], color[1], color[2], color[3]);
+    for (std::int32_t i = 0; i < count; ++i) {
+        glVertex2f(points[2 * i], points[2 * i + 1]);
+        // Interior points end one segment and start the next.
+        if (i != 0 && i + 1 < count) glVertex2f(points[2 * i], points[2 * i + 1]);
+    }
+    glEnd();
+    glUseProgram(load_u32(shader, kGfxShaderProgramOffset));
+}
+// end lines
+
 extern "C" __attribute__((visibility("default"))) void
 eu4_gl_live_clear(void *handle, std::uint32_t flags, const float *color) {
     if (handle == nullptr || !eu4_live_range_readable(handle, sizeof(void *))) {
