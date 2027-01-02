@@ -53,6 +53,67 @@ Use exact symbol matches to open the function that owns the current effect. For 
 - Add the one source row to `EU4_GL_LIVE_SITES`; its live and shadow wrappers, entry/hook RVAs, and both embedded selector indexes are derived from that row.
 - Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`. Use `site: "all"` for cumulative dispatch, and cite the trace for each exercised site claimed.
 
+### Scenario record and replay
+
+A shadow run writes `scenario.bin` beside its observation and keeps it only
+when it ends in an issue. The record format is declared in
+`renderer/live/shadow_contract.h`.
+
+- **Recorded.** Per top-level call: invocation, site, thread, caller and
+  arguments; every range an adapter validates through
+  `eu4_live_range_readable`, before and after the original; the return value;
+  and what was observed from the original context (buffers, texture levels,
+  scissor, draw targets, drawable, sRGB, the engine state snapshots and the
+  presentation digest). Payloads are stored as 4 KiB chunks, each kept once.
+  Nested calls are part of their parent's recorded effects. The G body's own
+  reads are not recorded; constants of the engine image (the attribute name
+  formats of `link_shader`, for one) come from the pinned executable's `__TEXT`,
+  which replay verifies and loads.
+- **Limits.** The scenario counts against `max_bytes`. A run that cannot record
+  is incomplete (`shadow_scenario_byte_limit` or `shadow_scenario_unrecorded`),
+  and the observer writes bytes per record kind to `game.stderr`. Recording
+  stops at the first issue. A scenario that fails to close leaves the run
+  incomplete.
+  The pinned in-game situation needs 1.5–1.6 GB (mostly
+  input ranges and texture readbacks), so it requires `max_bytes` 2 GiB and
+  `duration_ms` 105,000: recording roughly doubles the time to the issue, which
+  has taken 85–89 s, and one 90 s run ended 1,880 calls short.
+- **Completeness.** Verification and replay require the recorded calls to end at
+  the first issue and to match the observation's `top_level_sha256`, which the
+  observer takes over (invocation, site) of every top-level call in order,
+  including those of folded frames.
+- **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
+  scenario is refused by name. Presentation and draw target records both carry
+  width and height. An original that could not be read leaves no value.
+- **What runs.** Replay copies the host, library, scenario and executable into a
+  private directory, verifies the copies and runs those, so the reported digests
+  name what ran. Copies are APFS clones where the volume allows it.
+- **Original observations.** A replay never falls back to its stand-in context.
+  A value that an adapter asks for and the recording lacks, one of the wrong
+  size, and one that a call left unused each give `incomplete`. This includes
+  whether the original's drawable was queried again. Only an issue other than
+  the recorded one may leave values unused, as it can cut its call short; it
+  stays `different`.
+- **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
+  <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
+  `eu4-scenario-host`, which maps the recorded addresses, loads the library,
+  answers for the observer and the originals and calls the same shadow entries.
+  Its 1.75 GB zero-fill reserve, linked without ASLR, covers the engine image
+  and nearby allocations. The host exits 75 for an occupied address, which is
+  tried again in up to eight new processes under one deadline and then reported
+  `incomplete`. Every other exit, including the library's own exit 3 after an
+  isolation or restoration failure, ends the replay.
+- **Results.** `reproduced` (same kind, selector, invocation and detail after
+  the same matched presentations), `passed` (every recorded call is clean and
+  every recorded presentation matches), `different` or `incomplete`. The first
+  two require the host to have run as many calls as were verified. A read that
+  skips the range check would replay stale bytes; it shows only where it changes
+  an effect.
+- **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
+  bound RGBA8 render target before and after the call. A difference before the
+  call belongs to an earlier G effect. Other target formats are refused, as is
+  any enabled draw buffer other than the one read.
+
 ### Live shadow outer loop (`renderer/live/eu4_gl_shadow.cpp`, `gl_shadow_sites.cpp`, `gl_live_sites.h`, `gl_live_runtime.h`, `live_patch.{h,cpp}`)
 
 - **Mode and launch.** `mode: "gl-shadow"` requests the complete registered

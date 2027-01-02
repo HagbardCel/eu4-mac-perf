@@ -167,6 +167,72 @@ void report_outcome(Call &call, int outcome);
     observer_emit_issue("restoration_failure", site, reason);
     std::_Exit(3);
 }
+namespace {
+
+thread_local std::vector<std::pair<const void *, std::size_t>> g_recorded_ranges;
+thread_local bool g_record_post = false;
+
+void record_words(int tag, std::initializer_list<uint64_t> words,
+                  const void *payload = nullptr, std::size_t size = 0) {
+    if (g_observer.record != nullptr)
+        g_observer.record(tag, words.begin(), words.size(), payload, size);
+}
+
+void record_range(const void *address, std::size_t size) {
+    if (g_shadow_phase == 2) return;  // the candidate's own objects
+    if (!g_record_post) g_recorded_ranges.emplace_back(address, size);
+    record_words(g_record_post ? EU4_SCENARIO_POST : EU4_SCENARIO_PRE,
+                 {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(address))},
+                 address, size);
+}
+
+}  // namespace
+
+void record_begin(const Call &call) {
+    if (g_observer.record == nullptr) return;
+    record_words(EU4_SCENARIO_CALL,
+                 {call.invocation, static_cast<uint64_t>(call.site), call.thread,
+                  call.caller_rva, call.args[0], call.args[1], call.args[2],
+                  call.args[3], call.args[4], call.args[5]});
+    g_recorded_ranges.clear();
+    g_record_post = false;
+    eu4_live_range_recorder = record_range;
+}
+
+void record_pause() { eu4_live_range_recorder = nullptr; }
+
+void record_original_done(const Call &call) {
+    if (g_observer.record == nullptr) return;
+    g_record_post = true;
+    eu4_live_range_recorder = record_range;
+    for (const auto &range : g_recorded_ranges)
+        (void)eu4_live_range_readable(range.first, range.second);
+    record_words(EU4_SCENARIO_RETURN, {call.return_value});
+}
+
+void record_end(const Call &call) {
+    eu4_live_range_recorder = nullptr;
+    record_words(EU4_SCENARIO_END, {call.invocation});
+}
+
+// Payloads stay unprefixed so that a readback shares the blob of the input it
+// equals. An unreadable original records nothing.
+void record_value(int kind, const void *data, std::size_t size) {
+    record_words(EU4_SCENARIO_VALUE, {static_cast<uint64_t>(kind)},
+                 size == 0 ? "" : data, size);
+}
+
+bool recall_value(int kind, std::vector<uint8_t> &out, std::size_t expected) {
+    const void *data = nullptr;
+    std::size_t size = 0;
+    out.clear();
+    if (g_observer.recall == nullptr || !g_observer.recall(kind, expected, &data, &size))
+        return false;
+    const auto *bytes = static_cast<const uint8_t *>(data);
+    out.assign(bytes, bytes + size);
+    return true;
+}
+
 uint64_t caller_rva(const void *address) {
     uint64_t rva = 0;
     if (eu4_caller_identity(address, g_image_base, &rva)) return rva;
@@ -472,6 +538,10 @@ bool snapshot_boundary_input(Call &call, int index, const void *data,
     record_issue_effect("shadow boundary", "callable boundary established",
                         "uncertain dependency blocks attribution");
     report_preparation(call);
+    // The run ends here, and its scenario has to hold this call too.
+    record_begin(call);
+    record_pause();
+    record_end(call);
     stop_shadow("unsupported_dependency", site, reason);
     g_active_call = nullptr;
     std::_Exit(3);

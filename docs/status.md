@@ -21,8 +21,12 @@ and [evidence rules](evidence.md); the plan is
   invocation 48,049. Process reaped and display settings restored.
 - The harness guard does not cover hook installation in `eu4_gl_live.cpp`; use
   a pinned, reviewed build.
-- The loop stops at the first discrepancy. Offline replay and the inner loop are
-  not built.
+- The loop stops at the first discrepancy. A run that finds one now records
+  `scenario.bin`, and `tools.replay --scenario` replays it offline
+  ([live-seams](knowledge/renderer/live-seams.md#scenario-record-and-replay)).
+  An authentic recording of 2027-01-02 (acquisition `dsh-gl-8unrdzup`, 47,855
+  calls) reproduces the missing `_GfxDraw2dLines` offline after 72 matching
+  presentations. The inner loop is not built.
 
 ## Migration orientation
 

@@ -413,6 +413,46 @@ changes the harness. Census: 101,339 (`95b03d4b`) to 101,624 (**+285**: live
 dropped because each one removed a check or diagnostic; no reduction results.
 The ceiling was unapproved at this point; see the next entry.
 
+### Phase 1 scenario record and replay (2027-01-01, approved)
+
+The operator approved [phase 1](plans/boundary-scenario-replay.md): recording
+the first issue's inputs in a live shadow run and replaying them offline, with a
+ceiling of **103,300 maintained LOC**, an estimate of 1,000 to 1,550 net lines
+and up to three live runs. No consolidation precedes it. Census: **103,200**,
++1,488 over 101,712 and **100 below** the ceiling.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Live shadow runtime (record, draw check, bind) | 13,424 | 13,812 | +388 |
+| Acquisition and replay | 13,887 | 14,277 | +390 |
+| Qualification (replay host and controls) | 14,259 | 14,848 | +589 |
+| Tests | 28,409 | 28,512 | +103 |
+| Build | 325 | 343 | +18 |
+
+Nothing is retired: no earlier path reproduces a live issue offline.
+
+The PR #398 review fixes (completeness check, draw buffer refusal, original
+presentation size, close failure) were approved with one further live run and a
+ceiling of **103,450**. Census: **103,337**, +137 (acquisition +20, live +23,
+qualification +38, tests +56), **113 below** the ceiling.
+
+The second review's fixes (call order digest, draw target extent, `EU4SCN2`):
+census **103,398**, +61 (acquisition +10, live +9, qualification +14, tests +28),
+**52 below** the ceiling.
+
+The third review's fixes (run snapshots, recalled draw target size): census
+**103,439**, +41 (acquisition +6, qualification +11, tests +24), **11 below**
+the ceiling.
+
+The fourth review's fixes (verified copies of every input, strict original
+observations, a separate occupied status with one deadline, role-named copies):
+census **103,447**, +8 (live −15, acquisition +8, qualification −24, tests +39),
+**3 below** the ceiling. Removing value fallbacks that no recording used and
+sharing one drawable setup between the fixtures pays for most of the controls.
+
+The fifth review's fix (an observation left unused by the issue call): census
+**103,450**, +3 (acquisition +1, qualification +2), **at** the ceiling.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This
@@ -2991,7 +3031,7 @@ groups = {
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
         or p.startswith("tools/capture") or p == "tools/candidate.py"
-        or p in ("tools/replay.py", "tools/shadow_loop.py"),
+        or p in ("tools/replay.py", "tools/scenario.py", "tools/shadow_loop.py"),
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",

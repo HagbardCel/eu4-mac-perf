@@ -12,17 +12,22 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-from tools import candidate as artifacts, process
+from tools import candidate as artifacts, process, scenario
 from tools.evidence import (EvidenceError, admit_output, sha256_file,
-                            unavailable)
+                            unavailable, verified_file)
 from tools.workload_view import (attribute_manifest,
                                  prepare as prepare_workload)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
          "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
+SCENARIO_HOST = REPO_ROOT / ".build/x86_64/eu4-scenario-host"
+# The host exits 75 when a recorded address is taken; a new process places its
+# own allocations elsewhere.
+_OCCUPIED, _PLACEMENTS = 75, 8
 
 
 class ReplayUnavailable(EvidenceError): pass
@@ -192,10 +197,93 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     return report
 
 
+def _scenario_result(recorded: dict, host: dict, calls: int) -> str:
+    """Judge a host report against the verified issue and call count."""
+    presented = recorded.get("site_presentation", 0)
+    if host.get("status") == "clean":
+        whole = (host.get("replayed"), host.get("matched_presents")) == (calls, presented)
+        return "passed" if whole else "incomplete"
+    if host.get("status") != "issue":
+        return "incomplete"
+    issue = host.get("issue", {})
+    # Presentations before the issue must have matched their originals again.
+    earlier = presented - (recorded.get("selector") == "present")
+    same = (host.get("replayed"), host.get("matched_presents")) == (calls, earlier) and all(
+        issue.get(key) == recorded.get(key) for key in ("kind", "selector", "invocation"))
+    # The observation keeps at most 4096 bytes of the detail.
+    if not same or issue.get("detail", "")[:4096] != recorded.get("detail"):
+        return "different"
+    # Another issue may cut a call short; the same one leaves nothing unused.
+    return "incomplete" if host.get("reason") else "reproduced"
+
+
+def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
+                    binary: Path | None = None, *, timeout: float = 120) -> dict:
+    """Run one recorded first issue against a candidate library."""
+    out_dir = admit_output(out_dir)
+    source = artifacts.source(str(REPO_ROOT))
+    with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as scratch:
+        # Everything that runs is a private copy (a clone, for size), checked after
+        # copying, so the verdict names what ran whatever replaces the originals.
+        def copied(role: str, path: Path) -> Path:
+            if process.run(["/bin/cp", "-c", path, f"{scratch}/{role}"],
+                           timeout=timeout).returncode:
+                raise ReplayUnavailable(f"cannot copy the {role} {path}")
+            return Path(scratch) / role
+
+        ran, provenance = [], {}
+        for role, path in (("host", (binary or SCENARIO_HOST).resolve()),
+                           ("library", library.resolve())):
+            ran.append(copied(role, path))
+            provenance[role] = {"path": str(path), "sha256": sha256_file(ran[-1])}
+        try:
+            observation = json.loads((acquisition / "observation.json").read_text())
+            issue = observation["gl_shadow"]["issue"]
+            row, = [row for row in observation["artifacts"] if row["path"] == scenario.FILE]
+            recording = copied(scenario.FILE, acquisition / scenario.FILE)
+            calls = scenario.parse(verified_file(
+                recording.parent, recording.name, row["bytes"], row["sha256"]))
+            problem = scenario.problem(calls, observation["gl_shadow"])
+            if problem:
+                raise ValueError(problem)
+            recorded = json.loads((acquisition / "request.json").read_text())["executable"]
+            executable = copied("executable", Path(recorded["path"]))
+            if sha256_file(executable) != recorded["sha256"]:
+                raise ValueError("the recorded executable is no longer installed")
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise EvidenceError(
+                f"the acquisition has no usable replay scenario: {error}") from error
+        out_dir.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + timeout
+        for placement in range(1, _PLACEMENTS + 1):
+            completed = process.run([ran[0], recording, ran[1], executable],
+                                    timeout=max(deadline - time.monotonic(), 0.001))
+            if completed.returncode != _OCCUPIED:
+                break
+    try:
+        host = json.loads(completed.stdout.strip().splitlines()[-1]) \
+            if completed.returncode == 0 else None
+    except (ValueError, IndexError):
+        host = None
+    if host is None:
+        host = {"status": "incomplete",
+                "reason": f"host exit {completed.returncode}: "
+                          f"{completed.stderr.strip()[-2000:]}"}
+    report = {"result": _scenario_result(issue, host, len(calls)),
+              "recorded_issue": issue, "replay": host, "recorded_calls": len(calls),
+              "placements": placement, "scenario_sha256": row["sha256"],
+              "scenario_bytes": row["bytes"], **provenance, "source": source}
+    (out_dir / "replay.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay one serialized workload.")
-    parser.add_argument("--backend", required=True, choices=("gl", "metal"))
-    parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--scenario", type=Path,
+                        help="acquisition whose recorded first issue to replay")
+    parser.add_argument("--library", type=Path, help="candidate library for --scenario")
+    parser.add_argument("--backend", choices=("gl", "metal"))
+    parser.add_argument("--input", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--program", type=Path,
                         help="derived program artifact for the Metal backend")
@@ -204,11 +292,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--observe", action="append", default=[], metavar="OPERATION:RESOURCE",
                         help="select a target index, texture:index:level or destination")
     arguments = parser.parse_args(argv)
+    if arguments.scenario is not None:
+        if arguments.library is None or arguments.backend or arguments.input:
+            parser.error("--scenario takes --library and no --backend or --input")
+    elif not (arguments.backend and arguments.input) or arguments.library:
+        parser.error("--backend and --input are required without --scenario")
     try:
         observations = [parse_observation(value) for value in arguments.observe]
     except ValueError as invalid:
         parser.error(str(invalid))
     try:
+        if arguments.scenario is not None:
+            report = replay_scenario(arguments.scenario, arguments.library, arguments.out,
+                                     timeout=arguments.timeout)
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0 if report["result"] in ("reproduced", "passed") else 1
         report = replay(arguments.backend, arguments.input, arguments.out,
                         program=arguments.program, timeout=arguments.timeout,
                         observations=observations, stop_after=arguments.stop_after)
@@ -221,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"execution": "timeout", "ok": False,
                           "detail": str(expired)}))
         return 1
+    except OSError as error:
+        return unavailable(error)
     except ValueError as invalid:
         print(f"replay: {invalid}", file=sys.stderr)
         return 2

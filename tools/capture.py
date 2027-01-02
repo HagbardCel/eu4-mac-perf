@@ -19,7 +19,7 @@ from tempfile import TemporaryDirectory
 from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
                             sha256_file, verified_file)
 from tools import candidate as artifacts
-from tools import live_session, original_process
+from tools import live_session, original_process, scenario
 from tools.replay import ReplayUnavailable, executable as replay_executable, replay
 from tools.workload_view import view, _relations
 
@@ -1739,6 +1739,28 @@ def _verify_shadow_events(observation: dict, key: str, label: str, order_field: 
     return events
 
 
+def _verify_shadow_scenario(artifacts_list: list, report: dict, directory: Path | None,
+                            integrity: list[str], scientific: list[str]) -> None:
+    """The retained replay inputs are whole and end at the issue they explain."""
+    rows = [row for row in artifacts_list if row.get("path") == scenario.FILE]
+    if not rows:
+        return
+    if len(rows) != 1 or not isinstance(report.get("issue"), dict):
+        integrity.append("a replay scenario was retained without one issue")
+        return
+    if directory is None:
+        return
+    try:
+        calls = scenario.parse(verified_file(directory, scenario.FILE, rows[0]["bytes"],
+                                             rows[0].get("sha256")))
+        problem = scenario.problem(calls, report)
+    except (EvidenceError, OSError, KeyError, TypeError, ValueError) as error:
+        scientific.append(f"the replay scenario is unreadable: {error}")
+        return
+    if problem:
+        integrity.append(problem)
+
+
 def _verify_shadow_observation(request: dict, observation: dict, integrity: list[str],
                                scientific: list[str], directory: Path | None,
                                observation_size: int = 0) -> dict | None:
@@ -2426,6 +2448,7 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
     elif isinstance(issue, dict) and issue.get("frame") is True:
         integrity.append("the shadow issue claims a completed O frame that was not retained")
         return
+    _verify_shadow_scenario(artifacts_list, report, directory, integrity, scientific)
     if integrity:
         return None
     return _shadow_verified_coverage(sequence, post, hooks, compacted)

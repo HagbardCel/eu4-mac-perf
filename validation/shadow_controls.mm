@@ -4,6 +4,11 @@
 
 #include "live/eu4_gl_shadow_internal.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include "capture/scenario_writer.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -137,6 +142,13 @@ ShadowTestCapture g_test_capture;
 uint8_t *g_test_index_o_header = nullptr;
 int g_test_original_calls = 0;
 
+Eu4ScenarioWriter g_test_scenario;
+
+void test_record(int tag, const uint64_t *words, size_t count, const void *payload,
+                 size_t size) {
+    (void)g_test_scenario.append(tag, words, count, payload, size, UINT64_MAX / 2);
+}
+
 int test_started(const char *, const char *) { return 0; }
 
 int test_entered(int, uint64_t *invocation, uint64_t, uint64_t, int, uint64_t) {
@@ -198,6 +210,10 @@ int test_presented(const void *g_pixels, size_t g_size, uint32_t width,
     g_test_capture.height = height;
     if (digest != nullptr)
         std::snprintf(g_test_capture.g_digest, sizeof g_test_capture.g_digest, "%s",
+                      digest);
+    // A recorded fake original presented exactly what the candidate did.
+    if (g_test_scenario.active() && digest != nullptr)
+        std::snprintf(g_test_capture.o_digest, sizeof g_test_capture.o_digest, "%s",
                       digest);
     if (o_digest != nullptr && o_digest_size > 0)
         std::snprintf(o_digest, o_digest_size, "%s", g_test_capture.o_digest);
@@ -360,7 +376,6 @@ void *fake_o_create_index_buffer(void *handle, const void *data, std::uint32_t c
 // Original and substitute bodies for the optional adapters. `wrong` makes the
 // substitute omit or alter the one effect its adapter has to notice.
 bool g_test_wrong_body = false;
-GLuint g_test_o_name = 0;
 
 const std::uint8_t kTestVertexBytes[3][8] = {
     {1, 2, 3, 4, 5, 6, 7, 8}, {0}, {9, 10, 11, 12}};
@@ -464,15 +479,20 @@ void test_create_buffer(GLuint name) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
+// The draw adapters read the original's render target, so it needs one.
+Eu4GlNativeDrawable *test_open_original() {
+    Eu4GlNativeDrawable *original = nullptr;
+    char reason[256] = {};
+    return eu4_gl_native_drawable_open(&g_test_capture.drawable, &original, reason,
+                                       sizeof reason) == EU4_OK &&
+        eu4_gl_native_drawable_make_current(original) ? original : nullptr;
+}
+
 // One adapter, one substitute body: the expected issue kind, or none.
 bool test_optional_adapter(int site, bool wrong) {
     test_reset_shadow();
-    void *context = nullptr, *format = nullptr;
-    char reason[128] = {};
-    if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) != EU4_OK ||
-        context == nullptr)
-        return false;
-    CGLSetCurrentContext(static_cast<CGLContextObj>(context));
+    Eu4GlNativeDrawable *original = test_open_original();
+    if (original == nullptr) return false;
     std::vector<uint8_t> master;
     if (!test_initialize_o_master(master) || !ensure_shadow_drawable()) return false;
     g_test_wrong_body = wrong;
@@ -531,12 +551,117 @@ bool test_optional_adapter(int site, bool wrong) {
                      g_test_capture.detail);
     test_reset_shadow();
     CGLSetCurrentContext(nullptr);
-    eu4_gl_context_close_impl(context, format);
+    eu4_gl_native_drawable_close(&original);
     test_destroy_o_master(master);
     return ok;
 }
 
+// Fake originals with a real effect on the original's render target.
+void fake_o_paint(const float *color, GLsizei side) {
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, side, side);
+    glClearColor(color[0], color[1], color[2], color[3]);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+}
+void fake_o_clear_paint(void **, std::uint32_t, const float *color) {
+    fake_o_paint(color, 4);
+}
+void fake_o_lines_paint(void **, std::int32_t, const float *, const float *color, float) {
+    fake_o_paint(color, 2);
+}
+
 }  // namespace
+
+// The draw check reads one colour buffer and refuses any other target of a write.
+extern "C" int eu4_gl_shadow_test_draw_target(void) {
+    test_reset_shadow();
+    Eu4GlNativeDrawable *original = test_open_original();
+    if (original == nullptr) return 0;
+    GLuint framebuffer = 0, colors[2] = {};
+    glGenFramebuffers(1, &framebuffer);
+    glGenRenderbuffers(2, colors);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    for (int i = 0; i < 2; ++i) {
+        glBindRenderbuffer(GL_RENDERBUFFER, colors[i]);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 4, 4);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i,
+                                  GL_RENDERBUFFER, colors[i]);
+    }
+    std::vector<uint8_t> pixels;
+    const CGLContextObj context = CGLGetCurrentContext();
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    bool ok = read_draw_target(context, false, pixels) && pixels.size() == 72;
+    glDrawBuffer(GL_COLOR_ATTACHMENT1);
+    ok = ok && !read_draw_target(context, false, pixels);
+    const GLenum both[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(2, both);
+    ok = ok && !read_draw_target(context, false, pixels);
+    // Equal pixel bytes at another extent are another target.
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glClearColor(1, 0, 0, 1);
+    std::vector<uint8_t> extents[2];
+    for (int i = 0; i < 2; ++i) {
+        glBindRenderbuffer(GL_RENDERBUFFER, colors[0]);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, i == 0 ? 4 : 2, i == 0 ? 2 : 4);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
+                                  GL_RENDERBUFFER, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ok = ok && read_draw_target(context, false, extents[i]) && extents[i].size() == 40;
+    }
+    ok = ok && extents[0] != extents[1] &&
+        std::equal(extents[0].begin(), extents[0].begin() + 32, extents[1].begin());
+    CGLSetCurrentContext(nullptr);
+    eu4_gl_native_drawable_close(&original);
+    return ok ? 1 : 0;
+}
+
+// Records a short scenario that ends at a missing function, for the replay
+// control. The recorded issue is written beside it.
+extern "C" int eu4_gl_shadow_test_record_scenario(const char *directory) {
+    test_reset_shadow();
+    static float viewport[6] = {4.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    static float clear_color[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    static float line_color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    static float vertices[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    static std::uint16_t indices[3000];  // spans more than one payload chunk
+    for (std::size_t i = 0; i < 3000; ++i) indices[i] = static_cast<std::uint16_t>(i);
+    const int fd = open(directory, O_RDONLY | O_DIRECTORY);
+    Eu4GlNativeDrawable *original = test_open_original();
+    if (fd < 0 || !g_test_scenario.open(fd) || original == nullptr) return 0;
+    g_observer.record = test_record;
+    test_set_original(SITE_SET_VIEWPORT, reinterpret_cast<void *>(fake_o_set_viewport));
+    test_set_original(SITE_CLEAR, reinterpret_cast<void *>(fake_o_clear_paint));
+    test_set_original(SITE_PRESENT, reinterpret_cast<void *>(fake_o_present));
+    test_set_original(SITE_DRAW_2D_LINES, reinterpret_cast<void *>(fake_o_lines_paint));
+    test_set_original(SITE_CREATE_INDEX_BUFFER,
+                      reinterpret_cast<void *>(fake_o_create_index_buffer));
+    static std::vector<uint8_t> master;
+    if (!test_initialize_o_master(master)) return 0;
+    static void *handle;
+    handle = master.data();
+    eu4_gl_shadow_set_viewport(master.data(), viewport);
+    (void)eu4_gl_shadow_create_index_buffer(nullptr, indices, 3000);
+    eu4_gl_shadow_clear(&handle, 1u, clear_color);
+    eu4_gl_shadow_present(master.data());
+    // The back buffer is undefined after a presentation.
+    eu4_gl_shadow_clear(&handle, 1u, clear_color);
+    eu4_gl_shadow_draw_2d_lines(&handle, 2, vertices, line_color, 1.0f);
+    char digest[65];
+    const bool recorded = g_test_scenario.finish(digest);
+    close(fd);
+    const std::string report_path = std::string(directory) + "/recorded.json";
+    FILE *report = std::fopen(report_path.c_str(), "w");
+    if (report == nullptr) return 0;
+    std::fprintf(report,
+                 "{\"kind\": \"%s\", \"selector\": \"%s\", \"invocation\": %llu, "
+                 "\"detail\": \"%s\", \"site_presentation\": %d}\n",
+                 g_test_capture.kind, g_test_capture.selector,
+                 static_cast<unsigned long long>(g_test_capture.sequence),
+                 g_test_capture.detail, g_test_capture.presented);
+    std::fclose(report);
+    return recorded ? 1 : 0;
+}
 
 extern "C" int eu4_gl_shadow_test_default_state_setter(void) {
     test_reset_shadow();
@@ -893,12 +1018,8 @@ void fake_g_draw_2d_lines(void **, std::int32_t count, const float *vertices,
 
 extern "C" int eu4_gl_shadow_test_optional_body(void) {
     test_reset_shadow();
-    void *context = nullptr, *format = nullptr;
-    char reason[128] = {};
-    if (eu4_gl_context_open_impl(&context, &format, reason, sizeof reason) != EU4_OK ||
-        context == nullptr)
-        return 0;
-    CGLSetCurrentContext(static_cast<CGLContextObj>(context));
+    Eu4GlNativeDrawable *original = test_open_original();
+    if (original == nullptr) return 0;
     test_set_original(SITE_DRAW_2D_LINES,
                       reinterpret_cast<void *>(fake_o_draw_2d_lines));
     std::vector<uint8_t> master;
@@ -919,7 +1040,7 @@ extern "C" int eu4_gl_shadow_test_optional_body(void) {
                      g_test_capture.kind, g_test_capture.detail);
     test_reset_shadow();
     CGLSetCurrentContext(nullptr);
-    eu4_gl_context_close_impl(context, format);
+    eu4_gl_native_drawable_close(&original);
     test_destroy_o_master(master);
     return ok ? 1 : 0;
 }

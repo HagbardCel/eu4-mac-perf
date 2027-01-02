@@ -54,6 +54,10 @@ bool begin_shadow_scope(CGLContextObj *saved);
 bool end_shadow_scope(CGLContextObj saved);
 bool build_initial_master(Call &call, const std::uint8_t *original, std::uint32_t *missing,
                           std::uint8_t *&master);
+// RGBA8 contents of the draw framebuffer bound in `context`.
+bool read_draw_target(CGLContextObj context, bool original, std::vector<uint8_t> &pixels);
+bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
+                         std::vector<std::uint8_t> &out);
 bool compare_buffer_contents(Call &call, GLenum target, const void *original_header,
                              const void *candidate_header, std::size_t name_offset,
                              bool contents_defined, std::size_t offset, std::size_t length);

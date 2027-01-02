@@ -26,6 +26,7 @@
 #include <math.h>
 #include <execinfo.h>
 #include "capture/gl_observation.h"
+#include "capture/scenario_writer.h"
 #include "capture/gl_serialize.h"
 #include "gl/drawable.h"
 #include "live/gl_live_sites.h"
@@ -615,6 +616,9 @@ static bool g_shadow_invocation_overflow;
 // Records of clean matched frames, folded into per-site counters.
 static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *g_shadow_compacted_sites;
 static NSUInteger g_shadow_compacted;
+// (invocation, site) of each top-level call through the first issue, in order:
+// folded frames keep no rows that could bind a replay scenario to them.
+static CC_SHA256_CTX g_shadow_top_level;
 static bool g_shadow_issue_set;
 
 struct ShadowActiveFrame {
@@ -685,6 +689,7 @@ struct Transaction {
 static std::atomic<Transaction *> g_acquisition;
 static bool g_finished;
 static uint32_t g_presentations;
+static Eu4ScenarioWriter g_scenario;
 
 static void start(Transaction &tx, void *caller) {
     tx.start_ms = monotonic_ms();
@@ -940,6 +945,7 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
         g_shadow_drawable_observed = false;
         g_shadow_compacted = 0;
         g_shadow_compacted_sites = [NSMutableDictionary dictionary];
+        CC_SHA256_Init(&g_shadow_top_level);
         if (g_shadow_invocations == nil) g_shadow_invocations = [NSMutableArray array];
         if (g_shadow_post_issue_invocations == nil)
             g_shadow_post_issue_invocations = [NSMutableArray array];
@@ -958,6 +964,8 @@ int eu4_gl_capture_shadow_start(const char *installed, const char *hooks) {
         Transaction *tx = g_acquisition.load();
         if (tx != nullptr && tx->failure == nil) {
             tx->report[@"shadow_hooks"] = text(g_shadow_hooks_record);
+            if (!g_scenario.active() && !g_scenario.open(tx->directory))
+                shadow_mark_incomplete(tx, @"shadow_scenario_unrecorded");
             ok = 0;
         } else if (tx != nullptr) {
             close_transaction();
@@ -1031,6 +1039,10 @@ static int shadow_entered_impl(int site, uint64_t *invocation,
                 (g_shadow_issue_set ? g_shadow_post_issue_invocations.count : 0) + 1;
             *invocation = expected;
             if (parent == 0) active->forwarding = true;
+            if (parent == 0 && !g_shadow_issue_set) {
+                const uint64_t call[2] = {expected, static_cast<uint64_t>(site)};
+                CC_SHA256_Update(&g_shadow_top_level, call, sizeof call);
+            }
             if (g_shadow_active_depth < 64) {
                 ShadowActiveFrame &frame = g_shadow_active_frames[g_shadow_active_depth];
                 frame.invocation = *invocation;
@@ -1478,9 +1490,55 @@ static uint64_t shadow_retained_bytes(const Transaction &tx) {
     return retained;
 }
 
+// Keeps the replay scenario of a run that found an issue; a clean or
+// unreplayable one is removed.
+static void shadow_settle_scenario(Transaction &tx) {
+    if (!g_scenario.active()) return;
+    const uint64_t bytes = g_scenario.bytes();
+    std::fprintf(stderr, "eu4_gl_capture: %s\n", g_scenario.summary().c_str());
+    char digest[65] = {};
+    const bool written = g_scenario.finish(digest);
+    if (written && g_shadow_issue_set) {
+        [tx.artifacts addObject:@{@"path": @EU4_SCENARIO_FILE, @"bytes": @(bytes),
+                                  @"sha256": text(digest)}];
+    } else {
+        unlinkat(tx.directory, EU4_SCENARIO_FILE, 0);
+        if (g_shadow_issue_set)
+            shadow_mark_incomplete(&tx, @"shadow_scenario_unrecorded");
+    }
+}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_capture_shadow_record(int tag, const uint64_t *words, size_t count,
+                                  const void *payload, size_t size) {
+    if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
+    pthread_once(&g_once, initialise);
+    if (!g_config.gl_shadow) return;
+    pthread_mutex_lock(&g_transaction_lock);
+    Transaction *tx = g_acquisition.load();
+    if (tx != nullptr && g_scenario.active()) {
+        // The issue frames and the receipt still have to fit afterwards.
+        const uint64_t reserved = kShadowReceiptReserve +
+            2 * static_cast<uint64_t>(g_shadow_last_frame.length);
+        const uint64_t limit = g_config.max_bytes > reserved
+            ? g_config.max_bytes - reserved : 0;
+        if (!g_scenario.append(tag, words, count, payload, size, limit)) {
+            @autoreleasepool {
+                shadow_mark_incomplete(tx, g_scenario.over_limit()
+                    ? @"shadow_scenario_byte_limit" : @"shadow_scenario_unrecorded");
+            }
+            std::fprintf(stderr, "eu4_gl_capture: %s\n", g_scenario.summary().c_str());
+            char digest[65];
+            g_scenario.finish(digest);
+            unlinkat(tx->directory, EU4_SCENARIO_FILE, 0);
+        }
+    }
+    pthread_mutex_unlock(&g_transaction_lock);
+}
+
 static void shadow_write_issue_frame(Transaction &tx) {
     if (g_shadow_issue_frame_seen || !g_shadow_last_valid || g_shadow_last_frame == nil) return;
-    const uint64_t retained = shadow_retained_bytes(tx);
+    const uint64_t retained = shadow_retained_bytes(tx) + g_scenario.bytes();
     const size_t candidate_size = g_shadow_last_g_frame.length;
     if (retained + g_shadow_last_frame.length + candidate_size +
             kShadowReceiptReserve > g_config.max_bytes) {
@@ -1537,6 +1595,12 @@ static NSDictionary *shadow_report(const Transaction &tx) {
     if (g_shadow_post_issue_invocations.count > 0)
         report[@"post_issue"] = shadow_invocation_copy(g_shadow_post_issue_invocations);
     if (g_shadow_issue_set) {
+        CC_SHA256_CTX calls = g_shadow_top_level;
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256_Final(digest, &calls);
+        char hex[65];
+        eu4_sha256_hex(digest, hex);
+        report[@"top_level_sha256"] = text(hex);
         report[@"issue"] = @{
             @"kind": text(g_shadow_issue_kind),
             @"selector": text(g_shadow_issue_selector),
@@ -1746,7 +1810,10 @@ static void finish(Transaction &tx) {
         tx.failure = @"payload_write_failed";
         tx.status = @"failed";
     }
-    if (g_config.gl_shadow) tx.report[@"gl_shadow"] = shadow_report(tx);
+    if (g_config.gl_shadow) {
+        shadow_settle_scenario(tx);
+        tx.report[@"gl_shadow"] = shadow_report(tx);
+    }
     uint64_t retained_bytes = tx.acquisition.bytes +
         (manifest ? manifest.length + observations.length : 0);
     if (g_config.gl_shadow) retained_bytes = shadow_retained_bytes(tx);

@@ -8,6 +8,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Set while the shadow records the inputs an adapter reads; see shadow_core.
+inline thread_local void (*eu4_live_range_recorder)(const void *, size_t) = nullptr;
+
 static inline bool eu4_live_range_readable(const void *ptr, size_t size) {
     if (ptr == nullptr || size == 0) return false;
     uintptr_t current = reinterpret_cast<uintptr_t>(ptr);
@@ -32,6 +35,7 @@ static inline bool eu4_live_range_readable(const void *ptr, size_t size) {
         if (region_end <= current) return false;
         current = region_end < end ? region_end : end;
     }
+    if (eu4_live_range_recorder != nullptr) eu4_live_range_recorder(ptr, size);
     return true;
 }
 

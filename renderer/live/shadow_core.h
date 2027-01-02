@@ -69,6 +69,7 @@ struct Call {
     uint64_t nested_invocation = 0;
     uint64_t nested_parent = 0;
     std::vector<uint8_t> snapshot[4];
+    std::vector<uint8_t> original_target;  // draw target before the original
     bool input_null[4] = {};
     void *shadow_objects[8] = {};
     std::vector<void *> object_array[2];
@@ -106,6 +107,12 @@ struct ObserverApi {
                      uint32_t *o_width, uint32_t *o_height) = nullptr;
     void (*context)(void *context) = nullptr;
     void (*incomplete)(const char *reason) = nullptr;
+    // Appends one replay scenario record; absent outside a recorded run.
+    void (*record)(int tag, const uint64_t *words, size_t count,
+                   const void *payload, size_t size) = nullptr;
+    // Replay only: the recorded original observation of one kind, in order. A
+    // missing one, or one of another than the expected size, ends the replay.
+    int (*recall)(int kind, size_t expected, const void **data, size_t *size) = nullptr;
 };
 
 // Implemented by the one graphics backend linked with this core.
@@ -146,6 +153,15 @@ bool discrepancy_kind(const char *kind);
 void stop_shadow(const char *kind, int site, const char *reason);
 [[noreturn]] void stop_isolation_failure(const char *kind, int site, const char *reason);
 [[noreturn]] void stop_restoration_failure(int site, const char *reason);
+// Recording keeps every input range an adapter validates, re-reads them after
+// the original ran and keeps whatever else was observed from the original.
+void record_begin(const Call &call);
+void record_pause();
+void record_original_done(const Call &call);
+void record_end(const Call &call);
+void record_value(int kind, const void *data, std::size_t size);
+bool recall_value(int kind, std::vector<uint8_t> &out, std::size_t expected = 0);
+
 uint64_t caller_rva(const void *address);
 uint64_t current_thread_id();
 bool is_shadow_owner(uint64_t thread);
@@ -297,7 +313,9 @@ R call_site(int site, uint64_t caller, Prepare prepare, Finish finish,
     }
     ++g_shadow_call_depth;
     g_shadow_phase = 1;
+    record_begin(call);
     const bool prepared = prepare(call);
+    record_pause();
     const bool preparation_failed = !prepared || g_stopped;
     if (preparation_failed) {
         if (!g_stopped)
@@ -309,9 +327,11 @@ R call_site(int site, uint64_t caller, Prepare prepare, Finish finish,
         original(args...);
         g_shadow_phase = 0;
         --g_shadow_call_depth;
+        record_original_done(call);
         if (!preparation_failed && prepared && !g_stopped) finish(call);
         if (call.dispatched) report_dispatch(call);
         else if (!call.outcome_reported) report_preparation(call);
+        record_end(call);
         g_active_call = nullptr;
         notify_left(call);
         return;
@@ -321,9 +341,11 @@ R call_site(int site, uint64_t caller, Prepare prepare, Finish finish,
         call.has_return = true;
         g_shadow_phase = 0;
         --g_shadow_call_depth;
+        record_original_done(call);
         if (!preparation_failed && prepared && !g_stopped) finish(call, result);
         if (call.dispatched) report_dispatch(call);
         else if (!call.outcome_reported) report_preparation(call);
+        record_end(call);
         g_active_call = nullptr;
         notify_left(call);
         return result;

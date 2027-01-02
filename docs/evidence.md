@@ -476,6 +476,14 @@ separately, and are accepted only on the recorded parent routes; any other
 nested call stops incomplete. Separate post-issue O coverage records use the
 same compact site identity without outcomes.
 
+A `gl-shadow` run that ends in an issue also retains `scenario.bin`, the
+recorded inputs and original observations up to that issue
+([format and limits](knowledge/renderer/live-seams.md#scenario-record-and-replay)),
+listed with its size and digest in `artifacts`. Verification checks the stream
+and that it ends at the first issue. An offline replay result is diagnostic: it
+shows what a library does with these inputs and is not independent
+qualification.
+
 O submissions and lifecycle resource mutations are tagged with invocation,
 context, thread and pre-issue order. Pre-issue work is admitted only with an
 active invocation in the engine context or an explicitly documented independent
