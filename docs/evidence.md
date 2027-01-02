@@ -118,16 +118,11 @@ candidate observation through the existing trusted output check first and
 attributes the admitted dictionary in memory, leaving the raw native file
 unchanged. Receipt inconsistencies are refused, not silently ignored.
 
-The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
-reference input may also use `evidence:<relative path>`, which resolves only
-under `$EU4_EVIDENCE_ROOT/research/`, the agent-readable diagnostic class.
-`workloads/`, `import/`, `original/` and `qualification/` are not reachable
-through that form. The agent may inspect protected references diagnostically
-through ordinary read-only filesystem access; extending tool-mediated access
-requires a demonstrated diagnostic need and never grants writes. Protected
-references remain independently sourced and immutable, and they are not supplied
-to candidate execution. The diagnostic class is read-only in practice: the tool
-path admits only regular existing files or directories.
+`python3.14 -m tools.evidence` exposes both operations and only reads. A
+prepared association may be named `evidence:<relative path>`, which resolves only
+under `$EU4_EVIDENCE_ROOT/research/`. An inner-loop agent reaches neither: it
+inspects its own recorded scenario. Protected references remain independently
+sourced and immutable, and they are not supplied to candidate execution.
 
 ## Native function observations
 
@@ -141,8 +136,8 @@ evidence for that invocation; it is not independent qualification.
 
 The tool requires the explicit executable path, LLDB function symbol, entry
 RVA, display isolation libraries, SDL window position and observation
-selectors. Live launches need no approval and must follow the background-display procedure in
-[AGENTS.md](../AGENTS.md#8-execution-documentation-and-completion). A captured
+selectors. Live launches need no approval and must follow the
+[background-display procedure](../dsh/README.md#background-isolation). A captured
 observation does not by itself establish window placement or focus isolation;
 those remain separate operator-side checks.
 
@@ -348,10 +343,10 @@ and thunk edges plus unresolved rows without resolving every indirect call.
 The raw `inventory/` and `decompiled/` artifacts remain beside the index, and
 the sealed `renderer_snapshot/v1/` archives retain exact instruction evidence
 and per-batch receipts for their 4,450 selected renderer functions. The
-maintained retrieval interface deliberately exposes only the indexed operations
-(`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`);
-instruction-level inspection uses the pinned original binary directly, and
-arbitrary data cross-references or P-code are not claimed from this corpus.
+maintained retrieval interface exposes the indexed operations (`resolve`,
+`search_text`, `function`, `decompile`, `callers`, `callees`) and `disassemble`,
+which reads the pinned original binary directly. Arbitrary data cross-references
+or P-code are not claimed from this corpus.
 
 ### One-time adoption identity
 
@@ -381,9 +376,9 @@ historical indexing tools in a disposable environment, outside the maintained
 runtime.
 
 The corpus is the primary checkout's ignored `static-research/` directory or an
-explicitly configured absolute `EU4_RESEARCH_CORPUS`. The retained `index.sqlite` and `provenance.json` must be
-regular non-symlink files; WAL inspection and immutable SQLite access use the
-same canonical database path.
+explicitly configured absolute `EU4_RESEARCH_CORPUS`. The retained
+`index.sqlite` and `provenance.json` must be regular non-symlink files; WAL
+inspection and immutable SQLite access use the same canonical database path.
 The same resolved corpus protects output admission: query destinations inside
 it are refused, while ordinary fresh disposable output elsewhere remains
 permitted.
@@ -403,7 +398,7 @@ unavailable project does not degrade or redirect static retrieval.
 ### Retrieval scope and limitations
 
 The canonical operational contract (`resolve`, `search_text`, `function`,
-`decompile`, `callers`, `callees`, FTS5 syntax and tokenization, pagination,
+`decompile`, `callers`, `callees`, `disassemble`, FTS5 syntax and tokenization, pagination,
 excerpt and response bounds, statuses and corpus provisioning) is in the
 [tool guide](../dsh/README.md#scientific-tools). Search matches are
 static-analysis leads, not proof that the original binary lacks or performs a

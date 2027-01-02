@@ -25,8 +25,8 @@ PATCH = ROOT / "dsh/profile/inner.patch.yml"
 BRIEF = ROOT / "dsh/inner.md"
 TOOL_ROWS = {"tool-fs", "tool-fs-search", "tool-executor-native", "tool-result-pruner"}
 INVOCATIONS = 3
-# A tool's worker ends at the deadline and stops what it runs. Killing DSH with it
-# would leave that process, which has its own session, running.
+# A tool's worker stops what it runs at the deadline and on SIGTERM. Killing DSH
+# with it would leave that process, which has its own session, running.
 SETTLE_SECONDS = 10
 RESUME = ("The assignment is still open: no check has passed and nothing was escalated. "
           "Continue, check again, or escalate.")
@@ -136,7 +136,8 @@ def run(path: Path, *, invocations: int = INVOCATIONS, dsh: str | None = None,
                    *(["--session-id", session] if session else []), task]
         try:
             completed = process.run(command, cwd=view, env=environment,
-                                    timeout=remaining + SETTLE_SECONDS)
+                                    timeout=remaining + SETTLE_SECONDS,
+                                    settle=SETTLE_SECONDS)
         except TimeoutError:
             stopped = finished(document) or "deadline"
             break

@@ -650,9 +650,6 @@ class InspectionTests(unittest.TestCase):
                               doc["report"]["workload_operations"]), (4, 3))
         tail_doc = json.loads(run_cli("--input", str(metal), "--limit", "1", "--offset", "-1").stdout)
         self.assertEqual([e["symbol"] for e in tail_doc["events"]["entries"]], ["_GfxPresent"])
-        missing_ev = run_cli("--input", "dsh-trace-missing")
-        self.assertEqual(missing_ev.returncode, 2)
-        self.assertIn("prefix with evidence:", missing_ev.stderr)
         self.assertEqual(run_cli("--input", str(metal), "--operation", "0").returncode, 2)
         (raw / "launch-receipt.json").write_text(json.dumps({
             "ok": True, "pid": 42, "stopping_reason": "complete",

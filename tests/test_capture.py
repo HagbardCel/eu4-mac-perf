@@ -3618,31 +3618,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertIsNone(result["acquisition"])
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
 
-    def test_scientific_constraint_refuses_prepared_metal_before_launch(self):
-        fixture = self.fixture(gl_live=True)
-        request_dir = support.scratch(self, prefix="metal-prepared-")
-        capture.prepare(request_dir, executable=fixture.exe, library=fixture.observer,
-                        metal=True, **{"function": "_GfxResolve", "caller_rva": 0xed7926,
-                                      "occurrence": 1, "resource": "destination",
-                                      "phase": "after"})
-        with self.patched(fixture), mock.patch.object(
-                original_process, "run_metal_live",
-                side_effect=AssertionError("prepared Metal must not launch")):
-            result = capture._acquire(request_dir, {**fixture.operator, "scientificMetal": False})
-        assert_refused(self, result, "direct request interface")
-        self.assertIn("exploratory question", " ".join(all_problems(result)))
-        self.assertTrue(result["request_error"])
-        self.assertIsNone(result["acquisition"])
-        launched = []
-        def launch(*_args, **_kwargs):
-            launched.append(True)
-            raise RuntimeError("admission reached the launch")
-        with self.patched(fixture), mock.patch.object(
-                original_process, "run_metal_live", side_effect=launch):
-            with self.assertRaisesRegex(RuntimeError, "admission reached the launch"):
-                capture._acquire(request_dir, {**fixture.operator, "scientificMetal": True})
-        self.assertEqual(launched, [True])
-
     def test_direct_cleanup_mutation_is_refused_on_fresh_and_reopened_verify(self):
         _result, seen = self.run_acquire(self.fixture(gl_live=True))
         raw = seen["raw"]

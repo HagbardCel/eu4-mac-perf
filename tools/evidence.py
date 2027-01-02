@@ -826,11 +826,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
             NotADirectoryError) as error:
-        hint = ("; for retained evidence under research/, prefix with evidence: "
-                "(e.g. evidence:dsh-trace-<id>)"
-                if arguments.input is not None and not arguments.input.exists()
-                and arguments.input.name.startswith(("dsh-", "e3b-", "g2")) else "")
-        print(f"evidence: {error}{hint}", file=sys.stderr)
+        print(f"evidence: {error}", file=sys.stderr)
         return 2
     except OSError as error:
         return unavailable(error)

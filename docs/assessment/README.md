@@ -8,8 +8,11 @@ The operator approved the [migration direction](decision-options.md#final-operat
 
 The plans below describe the goal-driven DSH session that the
 [outer loop](../plans/live-shadow-replay-loop.md#phase-4--cut-over-and-remove-redundant-functionality)
-replaced. They are kept as history; links to `dsh/run.py`, its plugin files and
-their tests resolve at `f768240d`.
+replaced. They are kept as history. Links to `dsh/run.py`, its plugin, profile
+and tests, and to sections of the operating guide and architecture about that
+session, resolve at `f768240d`. The binding rules are now in
+[AGENTS.md](../../AGENTS.md), [architecture](../architecture.md#agent-integration)
+and the [operating guide](../../dsh/README.md).
 
 The [scientific continuation assessment](implementation/08-scientific-continuation.md) specifies how DSH can carry an active question across rounds and windows and evaluate retained evidence before advancing it. It records the implementation scope and estimated allowance for operator review.
 

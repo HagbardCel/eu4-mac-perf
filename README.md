@@ -170,7 +170,7 @@ python3.14 -m tools.research search_text '"glBindFramebuffer"'
 python3.14 -m tools.research decompile 0x15ec36a --limit 4000
 ```
 
-The six operations, FTS5 tokenization and error handling, pagination, response
+The operations, FTS5 tokenization and error handling, pagination, response
 bounds, status semantics and corpus provisioning are documented in the
 [tool guide](dsh/README.md#scientific-tools). Adopted corpus identity,
 measured coverage, the checkpointed WAL prerequisite and limitations are in

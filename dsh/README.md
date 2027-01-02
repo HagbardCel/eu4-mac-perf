@@ -68,10 +68,11 @@ the assignment, runs [`dsh.inner`](inner.py), commits a passing change to the
 candidate and repeats the situation. The correction counts only once a live run
 matches the frame of the former failure and dispatches the former function.
 
-Only one loop runs at a time. `SIGINT` or `SIGTERM` cancels it: the game and the
-agent's process group are reaped and the settings, save and continuation are
-restored before it exits. Uncertain cleanup stops the loop and is reported;
-resolve it before launching again.
+Run one loop at a time: launches share a host-wide lease, and a launch that
+finds it taken ends its loop as incomplete. `SIGINT` or `SIGTERM` cancels a loop:
+the game, the agent and a running check are reaped and the settings, save and
+continuation are restored before it exits. Uncertain cleanup stops the loop and
+is reported; resolve it before launching again.
 
 ### The assignment
 
@@ -135,8 +136,8 @@ test -e "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.
 The envelope does not search other directories or historical copies
 automatically. Every acquisition snapshots the original bytes, applies the
 windowed controls (`fullScreen=no`, `borderless=no`, `1728x1117`) and
-`autosave="NEVER"`, so a running game leaves the operator's autosaves alone, and restores
-the original on settlement; game-normalized unrelated fields and a
+`autosave="NEVER"`, so a running game leaves the operator's autosaves alone, and
+restores the original on settlement; game-normalized unrelated fields and a
 game-normalized `borderless` value are handled without losing the original
 controlled values. Restoration conflicts keep the file and report an
 unsettled operational failure.
@@ -181,6 +182,12 @@ restoration under `<evidence root>/research/`. A candidate library is copied and
 identified before launch; its source association stays unverified. An acquisition
 binds only the binary it observed, so reacquire after consequential edits.
 
+Live captures and traces take the launch binding as JSON.
+`tools.live_session.capture_binding` builds it from the same files as `loop.json`.
+Add the library under test as `{"path", "root", "workspace"}`: a capture reads
+`candidateGl` for `gl-live` and `gl-shadow` and `candidate` for `metal-live`; a
+trace reads `candidate`, with `candidateRole` `gl` or `metal`.
+
 ### Static research
 
 `tools.research` reads the retained indexed corpus only and never launches
@@ -188,9 +195,10 @@ Ghidra. The corpus is `EU4_RESEARCH_CORPUS` when set, otherwise
 `static-research/` in the primary checkout. `index.sqlite` and `provenance.json`
 must be regular files, fully checkpointed, and match the pinned executable.
 
-Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
-`callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA
-and returns exact matches before partial candidates; partial matches and
+Operations are `resolve`, `search_text`, `function`, `decompile`, `callers`,
+`callees` and `disassemble`, which reads the pinned executable from a function's
+entry or from an address, with `offset` and `limit` in bytes. `resolve` accepts
+an exact symbol or 0x-prefixed function-entry RVA and returns exact matches before partial candidates; partial matches and
 name-only candidates (where the retained corpus has no signature information for
 an explicitly signed query) are explicitly marked and are not verified
 identities. Exact full signatures take precedence and an explicitly incompatible

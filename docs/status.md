@@ -1,6 +1,6 @@
 # Status
 
-## Autonomous G loop (phases 0 to 4, under review)
+## Autonomous G loop (phases 0 to 4)
 
 [`tools/shadow_loop.py`](../tools/shadow_loop.py) builds the candidate and
 shadows the original with reconstructed GL. Design, ownership and
