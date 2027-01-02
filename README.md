@@ -14,7 +14,7 @@ A compact scientific workbench for faithfully replacing Europa Universalis IV's 
 renderer/       typed workload contract, faithful GL backend, Metal backend, engine semantics
 tools/          evidence, replay CLI, exact comparison and static research
 validation/     independent qualification: trusted build, observation, verdict
-dsh/            inner-loop agent: launcher, tools, brief and DSH profile
+agent/          inner-loop agent: launcher, tools, brief and DSH profile
 tests/          behavioural tests for the maintained implementation
 docs/           architecture, budget, status, evidence and scientific knowledge
 ```
@@ -167,7 +167,7 @@ python3.14 -m tools.research decompile 0x15ec36a --limit 4000
 
 The operations, FTS5 tokenization and error handling, pagination, response
 bounds, status semantics and corpus provisioning are documented in the
-[tool guide](dsh/README.md#scientific-tools). Adopted corpus identity,
+[tool guide](docs/operation.md#scientific-tools). Adopted corpus identity,
 measured coverage, the checkpointed WAL prerequisite and limitations are in
 [docs/evidence.md](docs/evidence.md#static-reverse-engineering-corpus).
 `tools.emulate` and the supplementary function differential retain bounded
@@ -178,7 +178,7 @@ Ghidra emulation; that is not part of routine retrieval.
 `python3.14 -m tools.shadow_loop loop.json` builds the candidate, shadows the
 original with its reconstructed GL in live EU4, and hands each reproducible
 discrepancy to one offline agent assignment. Provisioning, configuration,
-confinement and limits are in [dsh/README.md](dsh/README.md#run-the-loop);
+confinement and limits are in [docs/operation.md](docs/operation.md#run-the-loop);
 policy is in [AGENTS.md](AGENTS.md#7-live-execution).
 
 ## Acceptance workflow

@@ -131,7 +131,7 @@ evidence for that invocation; it is not independent qualification.
 The tool requires the explicit executable path, LLDB function symbol, entry
 RVA, display isolation libraries, SDL window position and observation
 selectors. Live launches need no approval and must follow the
-[background-display procedure](../dsh/README.md#background-isolation). A captured
+[background-display procedure](operation.md#background-isolation). A captured
 observation does not by itself establish window placement or focus isolation;
 those remain separate operator-side checks.
 
@@ -394,7 +394,7 @@ unavailable project does not degrade or redirect static retrieval.
 The canonical operational contract (`resolve`, `search_text`, `function`,
 `decompile`, `callers`, `callees`, `disassemble`, FTS5 syntax and tokenization, pagination,
 excerpt and response bounds, statuses and corpus provisioning) is in the
-[tool guide](../dsh/README.md#scientific-tools). Search matches are
+[tool guide](operation.md#scientific-tools). Search matches are
 static-analysis leads, not proof that the original binary lacks or performs a
 behavior; absent results are limited to the retained export and tokenization.
 `function` reports only retained metadata and never fabricates body extents,

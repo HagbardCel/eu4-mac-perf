@@ -37,7 +37,7 @@ DEFAULT_MARGIN = original_process.DEFAULT_MARGIN
 USER_DATA = Path.home() / "Documents/Paradox Interactive/Europa Universalis IV GOG"
 # The settings every launch starts from, and the blocks a situation may change
 # except for the values the display isolation depends on.
-BASELINE = Path(__file__).resolve().parents[1] / "dsh/live-settings.txt"
+BASELINE = Path(__file__).resolve().parent / "live-settings.txt"
 GRAPHICS_BLOCKS = ("graphics", "mapRenderingOptions")
 ISOLATION_SETTINGS = ("fullScreen", "borderless")
 DEFAULT_MODS = ("Proper 2K UI Enhanced",)

@@ -46,7 +46,7 @@ and [evidence rules](evidence.md); the plan is
   game needs [equal render
   passes](knowledge/renderer/live-seams.md#scenario-record-and-replay).
 - `"mode": "m"` runs the same loop for exclusive Metal, with G from the same build
-  as reference ([operation](../dsh/README.md#metal-mode)). Without a correction
+  as reference ([operation](operation.md#metal-mode)). Without a correction
   Metal stops at call 84, a texture without its mip levels. With a sample
   correction it matches 70 presentations offline and live, then refuses a base vertex
   ([runs](plans/autonomous-inner-loop.md#metal-assignments)).

@@ -2,7 +2,7 @@
 
 **Status.** Phases 0 to 4 are implemented. This roadmap grants no budget,
 validator or promotion approval; the [operating rules](../../AGENTS.md) remain
-in force. [dsh/README.md](../../dsh/README.md) describes how to run the loops.
+in force. [docs/operation.md](../operation.md) describes how to run the loops.
 
 Start with the complete existing G implementation on the actual EU4 route.
 **One genuine issue connects the first three phases.** Observe it during live
@@ -251,7 +251,7 @@ goal-driven session (`dsh/run.py`, its plugin, profile, brief and tests) is gone
 | Paired O/G observation identities | Scenario digest, call sequence and presentation identity in verification and replay |
 | Candidate confined to its workspace | `confinement()` for builds and runs; the view's path checks and the tool allowlist for the agent |
 | Checkpoint scope, symlinks, instruction files | `assignment.access()` and `settle()`: only listed files of a clean candidate at the expected revision are committed |
-| Deadline, cancellation, settlement | Loop deadline, process-group cancellation in `tools/process.py` and `dsh/inner.py` |
+| Deadline, cancellation, settlement | Loop deadline, process-group cancellation in `tools/process.py` and `agent/inner.py` |
 | Live restoration and isolation | Unchanged in `tools/live_session.py` and `tools/original_process.py` |
 | Validator ABI drift warning at launch | `validation.qualify` refuses a drifted candidate; the early warning is gone |
 | G before M gating inside a session | One fixed mode per loop; in mode `m` G has to replay the frame of every issue |

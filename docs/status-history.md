@@ -2047,7 +2047,7 @@ Continuous CPU-upload provenance beyond the intercepted routes, program
 link lifetimes, complete menu-frame dispatch coverage and canonical
 depth/stencil initialization remain open. These experiments used the
 existing operator-held display lease and direct process owner. Native DSH
-now invokes that owner through [operator-bound capture](../dsh/README.md).
+now invokes that owner through [operator-bound capture](operation.md).
 
 | Review finding | Current disposition |
 | --- | --- |

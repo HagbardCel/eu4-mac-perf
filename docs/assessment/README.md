@@ -12,7 +12,8 @@ replaced. They are kept as history. Links to `dsh/run.py`, its plugin, profile
 and tests, and to sections of the operating guide and architecture about that
 session, resolve at `f768240d`. The binding rules are now in
 [AGENTS.md](../../AGENTS.md), [architecture](../architecture.md#agent-integration)
-and the [operating guide](../../dsh/README.md).
+and the [operating guide](../operation.md). The `dsh/` folder has since become
+`agent/`, and its operating guide `docs/operation.md`.
 
 The [scientific continuation assessment](implementation/08-scientific-continuation.md) specifies how DSH can carry an active question across rounds and windows and evaluate retained evidence before advancing it. It records the implementation scope and estimated allowance for operator review.
 

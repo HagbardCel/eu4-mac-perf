@@ -1,37 +1,11 @@
-# Inner-loop agent and live operation
+# Live operation
 
 The [outer loop](../tools/shadow_loop.py) is a program: it builds the candidate,
-launches EU4, compares, retries and stops. An agent works only in the inner loop,
-on one offline assignment. DSH supplies that agent's model, turns and session
-record; this directory adds its tools, brief and confinement. Everything else in
-the workbench runs without DSH.
+launches EU4, compares, retries and stops. The offline agent it hands a
+discrepancy to is described in [agent/README.md](../agent/README.md).
 
-Permanent ownership is recorded in [docs/architecture.md](../docs/architecture.md)
-and the current state in [docs/status.md](../docs/status.md).
-
-## Provision
-
-Install the pinned DSH `0.2.2-rc.5`, then:
-
-```sh
-./dsh/provision.sh
-```
-
-The dedicated home defaults to `~/.local/share/eu4-dsh` and can be changed with
-`EU4_DSH_HOME`. Provisioning creates the `eu4-inner` profile from the shipped
-`headless` template and links `@eu4/dsh` from this checkout. It never touches the
-user's normal profile and installs no Python dependency, credential or DSH
-upgrade. [`dsh.inner`](inner.py) writes the tracked
-[overlay](profile/inner.patch.yml) before each session and refuses to start when
-the composed profile offers any tool beyond its own.
-
-### Provider credentials
-
-The profile names the provider and model and references `OPENCODE_GO_API_KEY`.
-DSH resolves the value from the dedicated home's `.credentials.yaml` (mode 600),
-through the credentials plugin that the overlay enables, or from the environment;
-it is never tracked. `EU4_DSH_PROVIDER` and `EU4_DSH_MODEL`
-override the default `opencode-go/deepseek-v4.1-flash`.
+Permanent ownership is recorded in [architecture.md](architecture.md) and the
+current state in [status.md](status.md).
 
 ## Run the loop
 
@@ -67,7 +41,7 @@ Without `inner` the loop stops at the first discrepancy.
 
 `candidate` must be a clean checkout on its own branch, separate from the
 trusted one. At a discrepancy the loop reproduces the recording offline, creates
-the assignment, runs [`dsh.inner`](inner.py), commits a passing change to the
+the assignment, runs [`agent.inner`](../agent/inner.py), commits a passing change to the
 candidate and repeats the situation. The correction counts only once a live run
 matches the frame of the former failure and dispatches the former function.
 
@@ -81,7 +55,7 @@ is reported; resolve it before launching again.
 
 `"mode": "m"` runs the same loop for exclusive Metal (M) with G as read-only
 reference. The
-[G completion review](../docs/architecture.md#complete-g-before-resuming-metal-migration)
+[G completion review](architecture.md#complete-g-before-resuming-metal-migration)
 that opens it is approved.
 
 1. The loop replays every recording that G has passed on the Metal shadow, offline
@@ -97,35 +71,6 @@ checkout, replays the same frame: its drawing calls locate a difference, and if 
 does not replay that frame itself the loop stops, because G has to come first.
 An M assignment edits the Metal bodies, adapter, backend, translation and
 `renderer/workload.mm`; every file that G compiles is read-only.
-
-### The assignment
-
-The agent works in `<candidate>/.build/inner/<assignment>`, which holds the
-editable bodies and the declarations they compile against. It has file tools
-confined to that view, static research, scenario inspection, the check and
-escalation; no shell, live tools, goals or project instructions
-([brief](inner.md)). `eu4_check_scenario` builds the view's files with everything
-else taken from the trusted checkout, inside a Seatbelt profile without network,
-then runs the native controls, the active scenario and every previously passed
-one.
-
-The agent starts with the issue. A difference in contents or a frame
-surfaces at a resolve or presentation that is usually correct itself, so its
-issue also carries `draws`: the recording is replayed a second time with the
-original's own state and drawing functions, and the first drawing call that left
-another GL state or other pixels is named with both values, and with where and by
-how much both images differ
-([how](../docs/knowledge/renderer/live-seams.md#scenario-record-and-replay)).
-
-Records are under `<evidence root>/loop/<mode>/<assignment>/`: `assignment.json`,
-`checks/`, `receipt.json` or `escalation.json`, and `session-<n>.jsonl`, the full
-session. The trusted parts also run by hand:
-
-```sh
-python3.14 -m tools.scenario_check inspect <assignment.json> '{"view":"issue"}'
-python3.14 -m tools.scenario_check check <assignment.json>
-python3.14 -m dsh.inner <assignment.json>
-```
 
 Passing corrections accumulate as commits on the candidate branch. Promoting or
 merging that branch is a separate operator decision, and only
@@ -156,7 +101,7 @@ passes `--userdir` instead, and the game reads and writes only
 
 | Content | Source |
 | --- | --- |
-| `settings.txt` | [`live-settings.txt`](live-settings.txt) with the situation's `graphics` values |
+| `settings.txt` | [`live-settings.txt`](../tools/live-settings.txt) with the situation's `graphics` values |
 | `dlc_load.json`, `mod/` | The situation's `mods`, by name. Their content stays in the operator's `mod/` and is only read |
 | `gfx/flags` | Copy of the operator's flag cache. Without one the game builds it with functions the shadow cannot attribute |
 | `save games/situation.eu4`, `continue_game.json` | `continue_save`, bound by digest |
@@ -165,7 +110,7 @@ passes `--userdir` instead, and the game reads and writes only
 The tracked settings ask for the most detail the game and the Mac offer, so that
 the migration does not leave out a rendering path: 8× multisampling, 16×
 anisotropic filtering and every map detail. Shadows are the exception, because
-[the game never enables them](../docs/knowledge/gfx/init/_GfxInit.md#shadows-are-off-on-this-build-2027-01-02).
+[the game never enables them](knowledge/gfx/init/_GfxInit.md#shadows-are-off-on-this-build-2027-01-02).
 A situation turns detail down, for example to isolate a difference:
 
 ```json
@@ -287,7 +232,7 @@ that contains `::` is taken as one phrase.
 Retrieval covers the retained decompilation and call-edge export (including
 its failed decompilations, absent thunks, unresolved indirect calls and
 historical qualification limits in
-[docs/evidence.md](../docs/evidence.md#static-reverse-engineering-corpus));
+[docs/evidence.md](evidence.md#static-reverse-engineering-corpus));
 it is a static-analysis lead, not verified native behavior.
 
 `tools.emulate` needs `GHIDRA_INSTALL`, `JAVA_HOME` and
@@ -334,13 +279,13 @@ stencil contents.
   was built from a recorded commit.
 - The Metal shadow follows the original's route, so it also meets calls that
   exclusive Metal avoids by advertising fewer
-  [capabilities](../docs/knowledge/gfx/init/_GfxInit.md#open-capability-parity-gap-caps710-2026-12-22).
+  [capabilities](knowledge/gfx/init/_GfxInit.md#open-capability-parity-gap-caps710-2026-12-22).
   It shows agreement with the original, not that Metal starts, presents and shuts
   down without GL.
 
 ## Verification
 
-Choose checks [proportionate](../docs/assessment/component-audit-and-consolidation.md#proportionate-verification)
+Choose checks [proportionate](assessment/component-audit-and-consolidation.md#proportionate-verification)
 to the change and build both Release architectures first; missing artifacts skip
 tests explicitly and never count as passes.
 

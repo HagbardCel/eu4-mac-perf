@@ -10,8 +10,8 @@ import time
 import unittest
 from unittest import mock
 
-from dsh import inner
-from dsh.inner import DSH
+from agent import inner
+from agent.inner import DSH
 from tests import support
 from tests.test_scenario import acquisition
 from tools import assignment, scenario, scenario_check, shadow_loop
@@ -98,7 +98,7 @@ class InnerLoopTests(unittest.TestCase):
         self.acquisition = acquisition(self.scratch / "acquired", self.issue, stream,
                                        scenario.parse(stream), recorder)
         self.home = self.scratch / "dsh-home"
-        subprocess.run(["/bin/sh", str(support.REPO_ROOT / "dsh/provision.sh")], check=True,
+        subprocess.run(["/bin/sh", str(support.REPO_ROOT / "agent/provision.sh")], check=True,
                        timeout=180, capture_output=True,
                        env={**os.environ, "EU4_DSH_HOME": str(self.home)})
 

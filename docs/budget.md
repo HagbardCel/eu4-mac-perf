@@ -186,7 +186,7 @@ refused.
 Removed: the settings scanner, settings and continuation restoration, staged save
 handling and their tests. Nothing else needs them, because the game now has
 nothing to restore. What covers the purpose instead: the
-[private user directory](../dsh/README.md#private-user-directory), the check that
+[private user directory](operation.md#private-user-directory), the check that
 the game uses it, and the comparison of the operator's two files. The receipt
 keeps its format, so older recordings stay verifiable.
 
@@ -328,20 +328,17 @@ groups = {
                                                    "tools/function_differential.py")
         or p.startswith("tools/trace/"),
     "shader": lambda p: p == "tools/shader_translate.py",
-    "agent": lambda p: p in ("dsh/run.py", "dsh/__init__.py",
-                             "dsh/plugin/index.js", "dsh/plugin/session.js",
-                             "dsh/plugin/tools.js", "dsh/plugin/progress.js",
-                             "dsh/inner.py", "dsh/plugin/inner.js"),
+    "agent": lambda p: p in ("agent/__init__.py", "agent/inner.py",
+                             "agent/plugin/inner.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
                               "tools/live_session.py", "tools/process_identity.h",
                               "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
-    "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
-                             "dsh/plugin/package.json",
-                             "dsh/profile/cordis.patch.yml",
-                             "dsh/profile/inner.patch.yml"),
-    "tests": lambda p: p.startswith("tests/") or p.startswith("dsh/plugin/tests/"),
+    "build": lambda p: p in ("CMakeLists.txt", "agent/provision.sh",
+                             "agent/plugin/package.json",
+                             "agent/profile/inner.patch.yml"),
+    "tests": lambda p: p.startswith("tests/"),
     "live": lambda p: p.startswith("renderer/live/"),
 }
 counts = {}

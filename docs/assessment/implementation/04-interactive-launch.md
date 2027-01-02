@@ -6,7 +6,7 @@
 
 ## Launcher change
 
-1. Keep [provisioning](../../../dsh/provision.sh) and the [tracked overlay](../../../dsh/profile/cordis.patch.yml). Preserve the pinned web profile, plugin identity, native goal and round driver, confined foreground tools, disabled scheduler and existing launch locks. In [`dsh/run.py`](../../../dsh/run.py), reuse `resolve`, `validate`, `admit`, `compose` and `register_workspace`. A failed check must stop before displaying the migration instruction.
+1. Keep [provisioning](../../../agent/provision.sh) and the [tracked overlay](../../../dsh/profile/cordis.patch.yml). Preserve the pinned web profile, plugin identity, native goal and round driver, confined foreground tools, disabled scheduler and existing launch locks. In [`dsh/run.py`](../../../dsh/run.py), reuse `resolve`, `validate`, `admit`, `compose` and `register_workspace`. A failed check must stop before displaying the migration instruction.
 2. Keep the existing calculation in `main`. Compute the absolute deadline once from launch time and `args.minutes`. Pass the same value to the native session and live bindings. Profile composition, workspace registration and operator delay consume time. Do not shift the start to browser connection, submission or first model response.
 3. Extend the existing flushed summary after successful composition and registration, before web `os.execvpe`. If the window has expired, refuse to offer a fresh goal. Print the fields below using the bound values. Keep the native `--profile eu4 --port` invocation. Do not wait for, parse or repeat a server URL. Native output may contain authentication material.
 

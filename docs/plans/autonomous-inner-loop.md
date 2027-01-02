@@ -165,8 +165,8 @@ estimates under the [shared budget rules](live-shadow-replay-loop.md#implementat
 | Installer outside candidate content | `renderer/live/gl_live_install.cpp` |
 | Assignment, editable and readable files | `tools/assignment.py` |
 | Snapshot, confined build and replay, controls, regressions, receipt, settlement check | `tools/scenario_check.py` |
-| Agent tools and admission | `dsh/plugin/inner.js`, `dsh/profile/inner.patch.yml` |
-| One session and its continuation | `dsh/inner.py` on DSH's headless profile |
+| Agent tools and admission | `agent/plugin/inner.js`, `agent/profile/inner.patch.yml` |
+| One session and its continuation | `agent/inner.py` on DSH's headless profile |
 | Handoff, commit, live verification | `tools/shadow_loop.py` |
 
 Choices that differ from the text above:

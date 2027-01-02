@@ -203,7 +203,7 @@ live equivalence.
 | Live process ownership and shared launch envelope | `tools/original_process.py` owns process execution, cleanup and its standalone receipts; `tools/live_session.py` is the sole owner of the shared host lease, display isolation and the private user directory of envelope-managed launches |
 | Live loop: builds, launches, comparison, handoff, commit and stopping | `tools/shadow_loop.py` |
 | Offline assignment, trusted check and receipts | `tools/assignment.py`, `tools/scenario_check.py` |
-| Inner-loop agent session and its tools | DSH runtime; `dsh/` supplies the launcher, tools, brief and confinement |
+| Inner-loop agent session and its tools | DSH runtime; `agent/` supplies the launcher, tools, brief and confinement |
 | Authentic function observation acquisition and admission | `tools/trace.py`, `tools/capture.py` |
 | Verification of a live shadow run    | `tools/shadow_evidence.py` |
 | Live function semantic contracts and comparison | `validation/function_compare.py` |
@@ -581,7 +581,7 @@ need and does not gate unrelated work.
 
 The outer loop is a program and needs no agent runtime. An agent works only on
 one offline assignment ([inner loop](#live-discovery-and-offline-correction)).
-DSH owns that agent's model, turns and session record. `dsh/` owns its tool
+DSH owns that agent's model, turns and session record. `agent/` owns its tool
 definitions, brief, confinement and launcher; the tools map arguments to the
 trusted Python entry points and reimplement none of them. Every scientific
 operation is usable without DSH.
@@ -631,7 +631,7 @@ the evidence and return to G in a separate session. Correct and revalidate
 G, review the affected completion evidence and refresh dependent comparisons
 before resuming. Each session has one fixed mode.
 
-[M mode](../dsh/README.md#metal-mode) starts from the recordings that G has
+[M mode](operation.md#metal-mode) starts from the recordings that G has
 passed, so most M work needs no launch. The comparison with O is the same code
 for both candidates; only the file that opens, initializes and reads the
 candidate differs (`renderer/live/gl_shadow_candidate.cpp`,
@@ -704,7 +704,7 @@ Static analysis, emulated original execution, authentic original EU4 execution, 
 ## Reference-corpus limitations (accepted)
 
 Routine development runs under the same user identity as the trusted validator.
-The [inner-loop profile](../dsh/README.md#the-assignment) restricts the agent to
+The [inner-loop profile](../agent/README.md#the-assignment) restricts the agent to
 its assignment's view, static research and the recorded scenario. Trusted
 operator and validator processes retain their normal read access. The restricted
 profile does not make the reference corpus a blinded holdout.

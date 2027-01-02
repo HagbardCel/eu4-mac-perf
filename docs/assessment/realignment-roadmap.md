@@ -36,7 +36,7 @@ The agent selects observations. One experiment can cover multiple replacements i
 
 ### One native DSH goal
 
-**Canonical entry after adoption.** [Provision the existing web profile](../../dsh/README.md#provision) and use [`dsh/run.py`](../../dsh/run.py) with the authorized workspace, validator and live bindings. It registers the candidate and starts the native DSH web server. The launcher sets the absolute deadline during startup. Time before submission counts against the window.
+**Canonical entry after adoption.** [Provision the existing web profile](../../agent/README.md#provision) and use [`dsh/run.py`](../../dsh/run.py) with the authorized workspace, validator and live bindings. It registers the candidate and starts the native DSH web server. The launcher sets the absolute deadline during startup. Time before submission counts against the window.
 
 Extend the startup summary to show the candidate path and starting commit, validator identity, authorized duration, deadline, live or offline mode, role-separated source policy (harness-development budget only; migration growth informational), evidence root, dedicated DSH home and session-history directory. Use the actual configured paths. Print browser instructions and the following copyable line. Leave URL reporting to DSH, including with `--port 0`. Do not guess the port, parse DSH output, repeat authenticated URLs or print secrets.
 

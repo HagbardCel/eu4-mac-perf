@@ -19,7 +19,7 @@ window_probe and candidate (the checkout to correct), deadline_seconds and a
 list of situations, each with name, duration_ms, max_bytes and limit_seconds
 (15..120) and optionally continue_save, game_arguments, speed (1..5, which
 starts a loaded save running instead of paused), graphics (values that replace
-those of dsh/live-settings.txt) and mods (names; the default mods if absent).
+those of tools/live-settings.txt) and mods (names; the default mods if absent).
 `mode` is optional, "g" by default, and fixed for the loop. So is `inner`:
 corrections (assignments per loop), checks and minutes (per assignment). The
 launch needs the same display isolation as every live acquisition.
@@ -33,7 +33,7 @@ from pathlib import Path
 import sys
 import time
 
-from dsh import inner as inner_loop
+from agent import inner as inner_loop
 from tools import assignment as assignments
 from tools import capture, live_session, original_process, scenario_check
 from tools.evidence import EvidenceError, sha256_file

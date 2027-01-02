@@ -11,7 +11,7 @@ In [`mountTools` and `invoke`](../../../dsh/plugin/tools.js) use the roots from 
 | Invocation | Required behavior |
 | --- | --- |
 | `eu4_function_compare`, `eu4_replay`, `eu4_translate` | Keep candidate execution under normal workspace write confinement. Classify candidate comparisons as diagnostic. |
-| `eu4_compare`, `eu4_live_compare`, `eu4_inspect`, `eu4_research` and retained `eu4_emulate` | Run under the same confinement. Label results diagnostic even for `exact`. Remove trusted-verdict wording from descriptions and the [operating guide](../../../dsh/README.md#scientific-tools). |
+| `eu4_compare`, `eu4_live_compare`, `eu4_inspect`, `eu4_research` and retained `eu4_emulate` | Run under the same confinement. Label results diagnostic even for `exact`. Remove trusted-verdict wording from descriptions and the [operating guide](../../operation.md#scientific-tools). |
 | `eu4_capture` and `eu4_trace` | Keep the approved integration interpreter and operational owner. `privileged: true` bypasses normal confinement. Never redirect privileged imports to candidate Python or let requests select executables, modules or debugger scripts. |
 | `eu4_qualify` | Keep the distinct clean approved validator, `qualificationTarget()`, fixed build and fresh output. Only an optional case comes from the caller. Candidate edits cannot redefine acceptance. |
 
