@@ -718,16 +718,21 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
     return EU4_OK;
 }
 
+/* Admitted target sample counts: single-sample, 4x and 8x MSAA. */
+static bool sample_count_admitted(uint32_t samples) {
+    return samples == 1 || samples == 4 || samples == 8;
+}
+
 /* Backend admission for one target descriptor. */
 static Eu4Status check_target_supported(const Eu4Target *target, size_t index,
                                         char *reason, size_t reason_size) {
-    if (target->samples != 1 && target->samples != 4) {
+    if (!sample_count_admitted(target->samples)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "target %zu sample count %u is not reconstructed "
-                          "(single-sample and 4x MSAA only)", index,
+                          "(single-sample, 4x and 8x MSAA only)", index,
                           target->samples);
     }
-    const bool multisample = target->samples == 4;
+    const bool multisample = target->samples > 1;
     if (target->srgb) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement sRGB targets");
@@ -1573,6 +1578,13 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
                                      width:definition->width
                                     height:definition->height
                                  mipmapped:NO];
+    if (multisample &&
+        ![resources->device
+            supportsTextureSampleCount:(NSUInteger)definition->samples]) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "target %zu sample count %u is not supported by this GPU",
+                          i, definition->samples);
+    }
     if (multisample) {
         descriptor.textureType = MTLTextureType2DMultisample;
         descriptor.sampleCount = (NSUInteger)definition->samples;
@@ -3574,8 +3586,7 @@ static Eu4Status encode_color_texture_copy(
 
 static bool target_color_copy_compatible(const Eu4Target *src,
                                          const Eu4Target *dst) {
-    return (src->samples == 1 || src->samples == 4) &&
-           dst->samples == 1 &&
+    return sample_count_admitted(src->samples) && dst->samples == 1 &&
            dst->internal_format == src->internal_format;
 }
 
@@ -3586,7 +3597,7 @@ static Eu4Status check_standalone_transfer(
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "standalone transfer inputs are missing");
     }
-    if (src->samples != 1 && src->samples != 4) {
+    if (!sample_count_admitted(src->samples)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu source sample count is not supported on Metal", i);
     }
@@ -3663,7 +3674,7 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         }
         dst_target_index = (int32_t)transfer->destination_target;
     }
-    if (src->samples != 1 && src->samples != 4) {
+    if (!sample_count_admitted(src->samples)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu source sample count is not supported on Metal", i);
     }
