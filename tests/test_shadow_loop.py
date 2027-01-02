@@ -140,10 +140,13 @@ class ShadowLoopTests(unittest.TestCase):
             path.write_text(json.dumps(settings))
             binding = shadow_loop.operator(shadow_loop.load(path), scene, 0, Path("library"))
             self.assertEqual((binding["graphics"], binding["mods"]), ({"multi_sampling": 0}, []))
-            scene["graphics"] = {"fullScreen": "yes"}
-            path.write_text(json.dumps(settings))
-            with self.assertRaisesRegex(live_session.SessionError, "graphics_refused"):
-                shadow_loop.load(path)
+            for changes, refusal in (({"graphics": {"fullScreen": "yes"}}, "graphics_refused"),
+                                     ({"graphics": None}, "graphics_refused"),
+                                     ({"graphics": {}, "mods": None}, "mod_unavailable")):
+                scene.update(changes)
+                path.write_text(json.dumps(settings))
+                with self.assertRaisesRegex(live_session.SessionError, refusal):
+                    shadow_loop.load(path)
 
 
 if __name__ == "__main__":

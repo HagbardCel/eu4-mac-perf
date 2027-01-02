@@ -167,18 +167,21 @@ The history of earlier allowances moved to [budget-history.md](budget-history.md
 
 The operator approved replacing one host safeguard: a launch no longer rewrites
 and restores the operator's settings, continuation and save folder, it never
-touches them. Census: **96,297**, -991 against 97,288 and **1,203 below** the
+touches them. Census: **96,315**, -973 against 97,288 and **1,185 below** the
 unchanged ceiling.
 
 | Responsibility | Before | After | Net |
 | --- | ---: | ---: | ---: |
-| Shared (launch envelope, process owner) | 4,412 | 3,886 | -526 |
+| Shared (launch envelope, process owner) | 4,412 | 3,895 | -517 |
 | Acquisition (loop, capture, trace) | 14,647 | 14,648 | +1 |
-| Tests | 25,390 | 24,924 | -466 |
+| Tests | 25,390 | 24,933 | -457 |
 
-Added 472 lines (tools 241, tests 231), removed 1,463 (766 and 697). The approved
+Added 492 lines (tools 252, tests 240), removed 1,465 (768 and 697). The approved
 estimate was 180 and 150 added with a stop at 500. Tests grew more than estimated
-because several had to be rewritten instead of adapted.
+because several had to be rewritten instead of adapted. The review before merging
+added 20 of these lines: a game that ends without writing its settings no longer
+confirms requested graphics values, and wrongly typed `graphics` or `mods` are
+refused.
 
 Removed: the settings scanner, settings and continuation restoration, staged save
 handling and their tests. Nothing else needs them, because the game now has

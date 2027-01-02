@@ -68,6 +68,8 @@ def user_directory_problems(document: dict) -> list[str]:
         return []
     problems = [f"the game replaced the requested graphics value of {name} with {value}"
                 for name, value in (record.get("overridden") or {}).items()]
+    problems += [f"the game did not write the requested graphics value of {name}"
+                 for name in record.get("unwritten") or []]
     if record.get("used") is not True:
         problems.append("the game did not use its private user directory")
     return problems
@@ -413,6 +415,8 @@ def _graphics(text: str) -> dict[str, tuple[int, str]]:
 
 def settings_text(changes: dict) -> str:
     """The baseline settings with one situation's graphics values."""
+    if not isinstance(changes, dict):
+        raise SessionError("graphics_refused: graphics is an object")
     text = BASELINE.read_text(encoding="utf-8")
     lines, known = text.splitlines(keepends=True), _graphics(text)
     for name, value in dict(changes).items():
@@ -438,6 +442,8 @@ def _overridden(requested: dict, effective: dict) -> dict:
 
 def find_mods(names) -> dict[str, Path]:
     """The descriptor of each named mod in the operator's user directory."""
+    if not isinstance(names, (list, tuple)) or not all(isinstance(n, str) for n in names):
+        raise SessionError("mod_unavailable: mods is a list of names")
     found: dict[str, list[Path]] = {}
     for path in sorted((USER_DATA / "mod").glob("*.mod")):
         fields = dict(re.findall(r'(?m)^(name|path)="([^"\n]*)"',
@@ -449,7 +455,7 @@ def find_mods(names) -> dict[str, Path]:
     for name in names:
         if len(found.get(name, [])) != 1:
             raise SessionError(f"mod_unavailable: {name!r} names "
-                               f"{len(found.get(name, []))} installed mods")
+                               f"{len(found.get(name, []))} installed mods with an absolute content directory")
     return {name: found[name][0] for name in names}
 
 
@@ -489,7 +495,7 @@ def _prepare_user_directory(directory: Path, binding: dict) -> None:
         # `speed` unpauses, so no input is sent to the game.
         (directory / COMMANDS).write_text(f"speed {binding['speed']}\n")
     if binding.get("continueSave") is not None:
-        source, save = Path(binding["continueSave"]["path"]), directory / SAVE
+        source, save = Path(binding["continueSave"]["path"]).expanduser(), directory / SAVE
         save.parent.mkdir()
         shutil.copyfile(source, save)
         if sha256_file(save) != binding["continueSave"]["sha256"]:
@@ -518,8 +524,10 @@ def user_directory(session: dict, *, cancelled=lambda: False,
         raise SessionError("the bounded session closed before settings")
     directory, before = Path(session["launch_request"]["user_directory"]), _operator_files()
     session.update(launch_state="not_started", user_directory=directory)
+    written = None
     try:
         _prepare_user_directory(directory, session["binding"])
+        written = (directory / "settings.txt").stat().st_mtime_ns
         if cancelled():
             raise SessionError("the bounded session was cancelled before launch")
         yield session
@@ -538,9 +546,12 @@ def user_directory(session: dict, *, cancelled=lambda: False,
             effective = {name: value for name, (_, value) in _graphics(
                 settings.read_text(encoding="utf-8", errors="replace")
                 if settings.is_file() else "").items()}
+            requested = session["binding"].get("graphics", {})
+            untouched = settings.is_file() and settings.stat().st_mtime_ns == written
             receipt["user_directory"] = {
                 "used": original_process.user_directory_used(directory), "graphics": effective,
-                "overridden": _overridden(session["binding"].get("graphics", {}), effective)}
+                "overridden": _overridden(requested, effective),
+                **({"unwritten": sorted(requested)} if requested and untouched else {})}
             if settings.is_file():
                 os.replace(settings, root / "settings.txt")
         if ended:

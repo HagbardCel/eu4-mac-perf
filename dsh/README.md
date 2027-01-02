@@ -146,13 +146,16 @@ configuration: the loop never varies it and the offline agent does not see it.
 
 The launch is refused when a mod, the flag cache or the save is missing. It is
 terminated when the game opens a window without having written to its private
-directory. After verified termination the envelope compares the operator's
+directory; a trace runs under the debugger and checks this only after the run.
+The directory lies in the acquisition, so the evidence root must not contain
+whitespace. After verified termination the envelope compares the operator's
 `settings.txt` and `continue_game.json` with their state before the launch, moves
 the game's final `settings.txt` into the acquisition and removes the directory.
 An uncertain termination keeps it. `display-restoration.json` records the
 comparison, the effective graphics values and those the game replaced. A
 replaced value makes the run incomplete, because it did not show the requested
-scene: 1.37.5 turns `shadows=yes` into `no`.
+scene: 1.37.5 turns `shadows=yes` into `no`. So does requesting graphics values
+from a game that ends without writing its settings.
 
 Confirm with two original GL launches that a new situation reaches the same
 gameplay boundary before relying on it, and keep both receipts while save, game,

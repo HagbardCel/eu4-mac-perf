@@ -1130,6 +1130,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         for line in ("fullScreen=no", "borderless=no", 'autosave="NEVER"', "multi_sampling=0",
                      "\tshadows=yes"):
             self.assertIn(line, seen["settings"])
+        self.assertRegex(seen["settings"], "x={}\\s+y={}\\s".format(*original_process.DEFAULT_WINDOW))
         self.assertEqual((seen["mods"], seen["flags"], seen["commands"]),
                          (["mod/interface.mod"], "flags", "speed 3\n"))
         self.assertIn(str(primary.parent), seen["descriptor"])
@@ -1184,6 +1185,11 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                          (False, ["settings.txt"]))
         self.assertFalse(live_session.session_settled(session))
         self.assertIn("the game did not use its private user directory",
+                      live_session.user_directory_problems(receipt))
+        # A game that ends without writing its settings confirms no requested value.
+        operator["graphics"] = {"multi_sampling": 0}
+        receipt = self._user_directory(operator, mocks, prepared, root / "unwritten")[2]
+        self.assertIn("the game did not write the requested graphics value of multi_sampling",
                       live_session.user_directory_problems(receipt))
         # A game that may still run keeps its files.
         session, directory, receipt = self._user_directory(
