@@ -84,19 +84,27 @@ when it ends in an issue. The record format is declared in
   including those of folded frames.
 - **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
   scenario is refused by name. Presentation and draw target records both carry
-  width and height; the host answers `incomplete` for a target whose size does
-  not match them. Replay runs copies of the host and library, so the reported
-  digests name what ran.
+  width and height. An original that could not be read leaves no value.
+- **What runs.** Replay copies the host, library, scenario and executable into a
+  private directory, verifies the copies and runs those, so the reported digests
+  name what ran. Copies are APFS clones where the volume allows it.
+- **Original observations.** A replay never falls back to its stand-in context.
+  A value that an adapter asks for and the recording lacks, one of the wrong
+  size, and one that a finished call left unused each give `incomplete`. This
+  includes whether the original's drawable was queried again.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
   <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
   `eu4-scenario-host`, which maps the recorded addresses, loads the library,
   answers for the observer and the originals and calls the same shadow entries.
   Its 1.75 GB zero-fill reserve, linked without ASLR, covers the engine image
-  and nearby allocations; an occupied address is retried in a new process and
-  then reported `incomplete`.
+  and nearby allocations. The host exits 75 for an occupied address, which is
+  tried again in up to eight new processes under one deadline and then reported
+  `incomplete`. Every other exit, including the library's own exit 3 after an
+  isolation or restoration failure, ends the replay.
 - **Results.** `reproduced` (same kind, selector, invocation and detail after
-  the same matched presentations), `passed` (every recorded call is clean),
-  `different` or `incomplete`. A read that skips the range check would replay
+  the same matched presentations), `passed` (every recorded call is clean and
+  every recorded presentation matches), `different` or `incomplete`. The first
+  two require the host to have run as many calls as were verified. A read that skips the range check would replay
   stale bytes; it shows only where it changes an effect.
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the

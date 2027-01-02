@@ -53,7 +53,16 @@ def with_words(stream: bytes, changes: dict) -> bytes:
     return bytes(out)
 
 
-def acquisition(directory: Path, issue: dict, stream: bytes, calls: list) -> Path:
+def with_values(stream: bytes, kind: int, copies: int) -> bytes:
+    """Repeat, or with no copies drop, every recorded observation of one kind."""
+    return stream[:8] + b"".join(
+        stream[offset:offset + size] * (copies if tag == b"v" and struct.unpack_from(
+            "<Q", stream, offset + 6)[0] == kind else 1)
+        for tag, offset, size in records(stream))
+
+
+def acquisition(directory: Path, issue: dict, stream: bytes, calls: list,
+                executable: Path) -> Path:
     directory.mkdir(exist_ok=True)
     (directory / scenario.FILE).write_bytes(stream)
     (directory / "observation.json").write_text(json.dumps({
@@ -61,6 +70,9 @@ def acquisition(directory: Path, issue: dict, stream: bytes, calls: list) -> Pat
             struct.pack("<QQ", call.invocation, call.site) for call in calls)).hexdigest()},
         "artifacts": [{"path": scenario.FILE, "bytes": len(stream),
                        "sha256": hashlib.sha256(stream).hexdigest()}]}))
+    (directory / "request.json").write_text(json.dumps({"executable": {
+        "path": str(executable),
+        "sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}}))
     return directory
 
 
@@ -86,13 +98,13 @@ class ScenarioReplayTests(unittest.TestCase):
         self.stream = (recording / scenario.FILE).read_bytes()
         self.calls = scenario.parse(self.stream)
 
-    def run_replay(self, name, source, library, body="right"):
+    def run_replay(self, name, source, library, body="right", **options):
         with mock.patch.dict(os.environ, {"EU4_SCENARIO_BODY": body}):
-            return replay.replay_scenario(source, library, self.scratch / name)
+            return replay.replay_scenario(source, library, self.scratch / name, **options)
 
     def acquired(self, name, stream=None, issue=None, calls=None):
         return acquisition(self.scratch / name, issue or self.issue,
-                           stream or self.stream, calls or self.calls)
+                           stream or self.stream, calls or self.calls, self.recorder)
 
     def test_recorded_issue_reproduces_and_checks_a_body(self):
         source = self.acquired("acquired")
@@ -117,13 +129,16 @@ class ScenarioReplayTests(unittest.TestCase):
                                  self.library)
         self.assertEqual((report["result"], report["replay"]["issue"]["kind"]),
                          ("different", "frame_divergence"))
-        # The verdict names the library that ran, whatever replaces it meanwhile.
-        rebuilt = Path(shutil.copy2(self.library, self.scratch / "rebuilt.dylib"))
+        # The verdict names what ran, whatever replaces it meanwhile, and a
+        # library may share the host's file name.
+        rebuilt = Path(shutil.copy2(self.library, self.scratch / replay.SCENARIO_HOST.name))
         run = process.run
 
         def replaced(command, **options):
-            if Path(command[0]).name == replay.SCENARIO_HOST.name:
+            if Path(command[0]).name in ("host", replay.SCENARIO_HOST.name):
                 shutil.copyfile(self.substitute, rebuilt)
+                (source / scenario.FILE).write_bytes(
+                    without_call(self.stream, len(self.calls) - 1))
             return run(command, **options)
 
         with mock.patch.object(process, "run", replaced):
@@ -131,6 +146,13 @@ class ScenarioReplayTests(unittest.TestCase):
         self.assertEqual((report["result"], report["library"]["sha256"]),
                          ("reproduced",
                           hashlib.sha256(self.library.read_bytes()).hexdigest()))
+        # Neither a missing nor an unused original observation can pass.
+        for kind, copies in ((1, 0), (2, 0), (3, 0), (4, 0), (7, 0), (8, 0), (2, 2)):
+            with self.subTest(kind=kind, copies=copies):
+                name = f"values-{kind}-{copies}"
+                report = self.run_replay(name + "-out", self.acquired(
+                    name, with_values(self.stream, kind, copies)), self.substitute)
+                self.assertEqual(report["result"], "incomplete", report["replay"])
         # A draw target that is not its extent's pixels is no observation.
         target = next(offset for tag, offset, _ in records(self.stream)
                       if tag == b"v" and struct.unpack_from("<Q", self.stream, offset + 6)[0] == 7)
@@ -220,8 +242,25 @@ class ScenarioReplayTests(unittest.TestCase):
         source = self.acquired("occupied", stream, dict(self.issue, invocation=1),
                                scenario.parse(stream))
         report = self.run_replay("occupied-out", source, self.library)
-        self.assertEqual(report["result"], "incomplete")
+        self.assertEqual((report["result"], report["placements"]), ("incomplete", 8))
         self.assertIn("occupied", report["replay"]["reason"])
+        # Only a report on every verified call and presentation passes, only an
+        # occupied address is tried again, and all attempts share one deadline.
+        source, host = self.acquired("scripted"), self.scratch / "scripted-host"
+        clean = """echo '{"status": "clean", "replayed": %d, "matched_presents": %d}'"""
+        for script, result in ((clean % (6, 1), "passed"), (clean % (5, 1), "incomplete"),
+                               (clean % (6, 0), "incomplete"), ("exit 3", "incomplete"),
+                               ("sleep 1; exit 75", "late")):
+            with self.subTest(script):
+                host.write_text(f"#!/bin/sh\n{script}\n")
+                host.chmod(0o755)
+                run = (hashlib.sha256(script.encode()).hexdigest(), source, self.library)
+                if result == "late":
+                    with self.assertRaises(TimeoutError):
+                        self.run_replay(*run, binary=host, timeout=1.5)
+                    continue
+                report = self.run_replay(*run, binary=host)
+                self.assertEqual((report["result"], report["placements"]), (result, 1))
 
 
 if __name__ == "__main__":

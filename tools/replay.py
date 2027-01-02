@@ -10,9 +10,9 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from tools import candidate as artifacts, process, scenario
@@ -25,9 +25,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
          "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
 SCENARIO_HOST = REPO_ROOT / ".build/x86_64/eu4-scenario-host"
-# The host exits 3 when a recorded address is taken; a new process places its
+# The host exits 75 when a recorded address is taken; a new process places its
 # own allocations elsewhere.
-_OCCUPIED, _PLACEMENTS = 3, 8
+_OCCUPIED, _PLACEMENTS = 75, 8
 
 
 class ReplayUnavailable(EvidenceError): pass
@@ -197,16 +197,19 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     return report
 
 
-def _scenario_result(recorded: dict, host: dict) -> str:
+def _scenario_result(recorded: dict, host: dict, calls: int) -> str:
+    """Judge a host report against the verified issue and call count."""
+    presented = recorded.get("site_presentation", 0)
     if host.get("status") == "clean":
-        return "passed" if host.get("replayed") == host.get("calls") else "incomplete"
+        whole = (host.get("replayed"), host.get("matched_presents")) == (calls, presented)
+        return "passed" if whole else "incomplete"
     if host.get("status") != "issue":
         return "incomplete"
     issue = host.get("issue", {})
     # Presentations before the issue must have matched their originals again.
-    earlier = recorded.get("site_presentation", 0) - (recorded.get("selector") == "present")
-    same = all(issue.get(key) == recorded.get(key)
-               for key in ("kind", "selector", "invocation"))
+    earlier = presented - (recorded.get("selector") == "present")
+    same = host.get("replayed") == calls and all(
+        issue.get(key) == recorded.get(key) for key in ("kind", "selector", "invocation"))
     # The observation keeps at most 4096 bytes of the detail.
     same = same and issue.get("detail", "")[:4096] == recorded.get("detail")
     return "reproduced" if same and host.get("matched_presents") == earlier else "different"
@@ -214,47 +217,51 @@ def _scenario_result(recorded: dict, host: dict) -> str:
 
 def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
                     binary: Path | None = None, *, timeout: float = 120,
-                    confine: tuple[str, ...] = ()) -> dict:
+                    confine=lambda _inputs: ()) -> dict:
     """Run one recorded first issue against a candidate library.
 
-    `confine` is a sandbox command prefix for the host, which loads candidate code.
+    `confine` maps the directory of everything the host reads to a sandbox prefix.
     """
     out_dir = admit_output(out_dir)
-    binary = (binary or SCENARIO_HOST).resolve()
-    library = library.resolve()
-    for path in (binary, library):
-        if not path.is_file():
-            raise ReplayUnavailable(f"file not found: {path}")
-    try:
-        observation = json.loads((acquisition / "observation.json").read_text())
-        issue = observation["gl_shadow"]["issue"]
-        row, = [row for row in observation["artifacts"] if row["path"] == scenario.FILE]
-        verified = verified_file(acquisition, scenario.FILE, row["bytes"], row["sha256"])
-        calls = scenario.parse(verified)
-        problem = scenario.problem(calls, observation["gl_shadow"])
-        if problem:
-            raise ValueError(problem)
-        request_path = acquisition / "request.json"
-        executable_row = (json.loads(request_path.read_text()).get("executable")
-                          if request_path.is_file() else None)
-        if executable_row is not None and \
-                sha256_file(Path(executable_row["path"])) != executable_row["sha256"]:
-            raise ValueError("the recorded executable is no longer installed")
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        raise EvidenceError(f"the acquisition has no usable replay scenario: {error}") from error
-    out_dir.mkdir(parents=True, exist_ok=True)
     source = artifacts.source(str(REPO_ROOT))
-    # A rebuild during the run must not change what the verdict names.
-    with tempfile.TemporaryDirectory(prefix="eu4-scenario-", dir=out_dir) as scratch:
-        ran, provenance = {}, {}
-        for role, path in (("host", binary), ("library", library)):
-            ran[role] = str(shutil.copy2(path, Path(scratch) / path.name))
-            provenance[role] = {"path": str(path), "sha256": sha256_file(Path(ran[role]))}
-        command = [*confine, ran["host"], str(acquisition / scenario.FILE), ran["library"]]
-        if executable_row is not None:
-            command.append(executable_row["path"])
+    with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as scratch:
+        # Everything that runs is a private copy, checked after copying, so the
+        # verdict names what ran whatever replaces the originals meanwhile.
+        def copied(role: str, path: Path) -> Path:
+            # A clone: a scenario holds gigabytes.
+            if process.run(["/bin/cp", "-c", path, f"{scratch}/{role}"],
+                           timeout=timeout).returncode:
+                raise ReplayUnavailable(f"cannot copy the {role} {path}")
+            return Path(scratch) / role
+
+        ran, provenance = [], {}
+        for role, path in (("host", (binary or SCENARIO_HOST).resolve()),
+                           ("library", library.resolve())):
+            ran.append(copied(role, path))
+            provenance[role] = {"path": str(path), "sha256": sha256_file(ran[-1])}
+        try:
+            observation = json.loads((acquisition / "observation.json").read_text())
+            issue = observation["gl_shadow"]["issue"]
+            row, = [row for row in observation["artifacts"] if row["path"] == scenario.FILE]
+            recording = copied(scenario.FILE, acquisition / scenario.FILE)
+            calls = scenario.parse(verified_file(
+                recording.parent, recording.name, row["bytes"], row["sha256"]))
+            problem = scenario.problem(calls, observation["gl_shadow"])
+            if problem:
+                raise ValueError(problem)
+            recorded = json.loads((acquisition / "request.json").read_text())["executable"]
+            executable = copied("executable", Path(recorded["path"]))
+            if sha256_file(executable) != recorded["sha256"]:
+                raise ValueError("the recorded executable is no longer installed")
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise EvidenceError(
+                f"the acquisition has no usable replay scenario: {error}") from error
+        out_dir.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + timeout
         for placement in range(1, _PLACEMENTS + 1):
-            completed = process.run(command, timeout=timeout)
+            completed = process.run([*confine(Path(scratch)), ran[0], recording, ran[1],
+                                     executable],
+                                    timeout=max(deadline - time.monotonic(), 0.001))
             if completed.returncode != _OCCUPIED:
                 break
     try:
@@ -266,10 +273,10 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
         host = {"status": "incomplete",
                 "reason": f"host exit {completed.returncode}: "
                           f"{completed.stderr.strip()[-2000:]}"}
-    report = {"result": _scenario_result(issue, host), "recorded_issue": issue,
-              "replay": host, "recorded_calls": len(calls), "placements": placement,
-              "scenario_sha256": row["sha256"], "scenario_bytes": row["bytes"],
-              **provenance, "source": source}
+    report = {"result": _scenario_result(issue, host, len(calls)),
+              "recorded_issue": issue, "replay": host, "recorded_calls": len(calls),
+              "placements": placement, "scenario_sha256": row["sha256"],
+              "scenario_bytes": row["bytes"], **provenance, "source": source}
     (out_dir / "replay.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 
@@ -316,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"execution": "timeout", "ok": False,
                           "detail": str(expired)}))
         return 1
+    except OSError as error:
+        return unavailable(error)
     except ValueError as invalid:
         print(f"replay: {invalid}", file=sys.stderr)
         return 2

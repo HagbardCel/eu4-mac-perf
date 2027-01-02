@@ -96,7 +96,7 @@ class InnerLoopTests(unittest.TestCase):
         self.issue = json.loads((recording / "recorded.json").read_text())
         stream = (recording / scenario.FILE).read_bytes()
         self.acquisition = acquisition(self.scratch / "acquired", self.issue, stream,
-                                       scenario.parse(stream))
+                                       scenario.parse(stream), recorder)
         self.home = self.scratch / "dsh-home"
         subprocess.run(["/bin/sh", str(support.REPO_ROOT / "dsh/provision.sh")], check=True,
                        timeout=180, capture_output=True,

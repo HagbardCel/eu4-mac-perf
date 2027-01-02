@@ -20,8 +20,7 @@ import shutil
 import sys
 import time
 
-from tools import (assignment, candidate as artifacts, original_process, process, replay,
-                   scenario)
+from tools import assignment, candidate as artifacts, process, replay, scenario
 from tools.evidence import EvidenceError, sha256_file, verified_file
 
 TRUSTED = Path(__file__).resolve().parents[1]
@@ -166,14 +165,13 @@ def replayed(acquisition: Path, work: Path, name: str, deadline: float) -> dict:
     for directory in (out, scratch):
         shutil.rmtree(directory, ignore_errors=True)
     scratch.mkdir(parents=True)
-    executable = Path(json.loads(original_process.TARGET.read_text())["default_executable"])
     try:
         return replay.replay_scenario(
             acquisition, work / "build" / LIBRARY, out,
             binary=work / "build/eu4-scenario-host",
             timeout=max(1.0, min(600.0, deadline - time.time())),
-            confine=confinement(scratch, (out, acquisition, executable), execute=True))
-    except (EvidenceError, OSError, TimeoutError) as error:
+            confine=lambda inputs: confinement(scratch, (inputs,), execute=True))
+    except (EvidenceError, OSError) as error:
         raise Blocked(f"the scenario cannot be replayed: {error}") from None
 
 

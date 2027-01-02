@@ -1598,9 +1598,9 @@ static NSDictionary *shadow_report(const Transaction &tx) {
         CC_SHA256_CTX calls = g_shadow_top_level;
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];
         CC_SHA256_Final(digest, &calls);
-        NSMutableString *hex = [NSMutableString string];
-        for (const unsigned char byte : digest) [hex appendFormat:@"%02x", byte];
-        report[@"top_level_sha256"] = hex;
+        char hex[65];
+        eu4_sha256_hex(digest, hex);
+        report[@"top_level_sha256"] = text(hex);
         report[@"issue"] = @{
             @"kind": text(g_shadow_issue_kind),
             @"selector": text(g_shadow_issue_selector),

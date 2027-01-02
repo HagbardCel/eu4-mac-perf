@@ -257,17 +257,18 @@ bool drawable_attachment_changed() {
 }
 
 bool require_shadow_drawable(Call &call, bool force) {
-    if (g_shadow_drawable != nullptr && !force && !drawable_extent_changed() &&
-        !drawable_attachment_changed()) {
-        bool srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
-        std::vector<uint8_t> recalled;
-        if (recall_value(EU4_VALUE_SRGB, recalled) && recalled.size() == 1)
-            srgb = recalled[0] != 0;
-        const uint8_t observed = srgb ? 1 : 0;
-        record_value(EU4_VALUE_SRGB, &observed, 1);
-        if ((srgb ? 1 : 0) != g_shadow_drawable_spec.framebuffer_srgb) {
-            if (!apply_shadow_framebuffer_srgb(call, srgb)) return false;
-            g_shadow_drawable_spec.framebuffer_srgb = srgb ? 1 : 0;
+    // Whether the original's drawable changed is an observation too: a replay
+    // follows the recording, never its stand-in context.
+    std::vector<uint8_t> recalled;
+    if (g_shadow_drawable != nullptr && !force &&
+        (g_observer.recall != nullptr
+             ? recall_value(EU4_VALUE_SRGB, recalled, 1)
+             : !drawable_extent_changed() && !drawable_attachment_changed())) {
+        const uint8_t srgb = recalled.empty() ? glIsEnabled(GL_FRAMEBUFFER_SRGB) : recalled[0];
+        record_value(EU4_VALUE_SRGB, &srgb, 1);
+        if (srgb != g_shadow_drawable_spec.framebuffer_srgb) {
+            if (!apply_shadow_framebuffer_srgb(call, srgb != 0)) return false;
+            g_shadow_drawable_spec.framebuffer_srgb = srgb;
         }
         return true;
     }
@@ -333,12 +334,7 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
                         std::vector<uint8_t> &out) {
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
     const bool original = context == g_original_context;
-    if (original && g_observer.recall != nullptr) {
-        std::vector<uint8_t> recalled;
-        if (!recall_value(EU4_VALUE_BUFFER, recalled) || recalled.empty()) return false;
-        out = std::move(recalled);
-        return true;
-    }
+    if (original && g_observer.recall != nullptr) return recall_value(EU4_VALUE_BUFFER, out);
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) return false;
     if (context != previous && !enter_context(context, site, &previous))
@@ -359,7 +355,7 @@ bool read_buffer_content(CGLContextObj context, GLenum target, GLuint name,
     }
     glBindBuffer(target, static_cast<GLuint>(old));
     if (context != previous && !leave_context(previous, site)) return false;
-    if (original) record_value(EU4_VALUE_BUFFER, out.data(), out.size(), ok);
+    if (original && ok) record_value(EU4_VALUE_BUFFER, out.data(), out.size());
     return ok;
 }
 
@@ -372,14 +368,9 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     const bool original = context == g_original_context;
     if (original && g_observer.recall != nullptr) {
         std::vector<uint8_t> recalled;
-        if (!recall_value(EU4_VALUE_TEXTURE, recalled) ||
-            recalled.size() != sizeof descriptor || !recall_value(EU4_VALUE_TEXTURE, out)) {
-            if (why != nullptr && why_size != 0)
-                std::snprintf(why, why_size, "no recorded original texture level");
-            return false;
-        }
+        if (!recall_value(EU4_VALUE_TEXTURE, recalled, sizeof descriptor)) return false;
         std::memcpy(&descriptor, recalled.data(), sizeof descriptor);
-        return true;
+        return recall_value(EU4_VALUE_TEXTURE, out, descriptor.payload);
     }
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) {
@@ -424,9 +415,9 @@ bool read_texture_content(CGLContextObj context, const uint8_t *header, GLenum t
     glBindTexture(bind_target, static_cast<GLuint>(old));
     glActiveTexture(static_cast<GLenum>(active));
     if (context != previous && !leave_context(previous, site)) return false;
-    if (original) {
-        record_value(EU4_VALUE_TEXTURE, &descriptor, sizeof descriptor, ok);
-        if (ok) record_value(EU4_VALUE_TEXTURE, out.data(), out.size());
+    if (original && ok) {
+        record_value(EU4_VALUE_TEXTURE, &descriptor, sizeof descriptor);
+        record_value(EU4_VALUE_TEXTURE, out.data(), out.size());
     }
     return ok;
 }
@@ -501,18 +492,13 @@ static bool read_bound_target(std::vector<uint8_t> &out) {
 
 bool read_draw_target(CGLContextObj context, bool original, std::vector<uint8_t> &out) {
     const int site = g_active_call != nullptr ? g_active_call->site : -1;
-    std::vector<uint8_t> recalled;
-    if (original && g_observer.recall != nullptr) {
-        if (!recall_value(EU4_VALUE_TARGET, recalled) || recalled.empty()) return false;
-        out = std::move(recalled);
-        return true;
-    }
+    if (original && g_observer.recall != nullptr) return recall_value(EU4_VALUE_TARGET, out);
     CGLContextObj previous = CGLGetCurrentContext();
     if (previous == nullptr) return false;
     if (context != previous && !enter_context(context, site, &previous)) return false;
     const bool ok = read_bound_target(out);
     if (context != previous && !leave_context(previous, site)) return false;
-    if (original) record_value(EU4_VALUE_TARGET, out.data(), out.size(), ok);
+    if (original && ok) record_value(EU4_VALUE_TARGET, out.data(), out.size());
     return ok;
 }
 
@@ -726,7 +712,7 @@ void eu4_gl_shadow_bind(const Eu4LiveSite *sites, void *const *originals, int co
 
 // Replay answers recorded original observations instead of querying them.
 extern "C" __attribute__((visibility("default")))
-void eu4_gl_shadow_replay(int (*recall)(int, const void **, std::size_t *)) {
+void eu4_gl_shadow_replay(decltype(ObserverApi::recall) recall) {
     g_observer.recall = recall;
 }
 
