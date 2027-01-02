@@ -450,6 +450,9 @@ census **103,447**, +8 (live −15, acquisition +8, qualification −24, tests +
 **3 below** the ceiling. Removing value fallbacks that no recording used and
 sharing one drawable setup between the fixtures pays for most of the controls.
 
+The fifth review's fix (an observation left unused by the issue call): census
+**103,450**, +3 (acquisition +1, qualification +2), **at** the ceiling.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This

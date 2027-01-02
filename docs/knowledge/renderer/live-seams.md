@@ -90,8 +90,10 @@ when it ends in an issue. The record format is declared in
   name what ran. Copies are APFS clones where the volume allows it.
 - **Original observations.** A replay never falls back to its stand-in context.
   A value that an adapter asks for and the recording lacks, one of the wrong
-  size, and one that a finished call left unused each give `incomplete`. This
-  includes whether the original's drawable was queried again.
+  size, and one that a call left unused each give `incomplete`. This includes
+  whether the original's drawable was queried again. Only an issue other than
+  the recorded one may leave values unused, as it can cut its call short; it
+  stays `different`.
 - **Replay.** `python3.14 -m tools.replay --scenario <acquisition> --library
   <libeu4-gl-live.dylib> --out <dir>` verifies the scenario and runs
   `eu4-scenario-host`, which maps the recorded addresses, loads the library,
@@ -104,8 +106,9 @@ when it ends in an issue. The record format is declared in
 - **Results.** `reproduced` (same kind, selector, invocation and detail after
   the same matched presentations), `passed` (every recorded call is clean and
   every recorded presentation matches), `different` or `incomplete`. The first
-  two require the host to have run as many calls as were verified. A read that skips the range check would replay
-  stale bytes; it shows only where it changes an effect.
+  two require the host to have run as many calls as were verified. A read that
+  skips the range check would replay stale bytes; it shows only where it changes
+  an effect.
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the
   call belongs to an earlier G effect. Other target formats are refused, as is
