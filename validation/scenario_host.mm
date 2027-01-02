@@ -439,7 +439,7 @@ int main(int argc, char **argv) {
     }
     reinterpret_cast<void (*)(const Eu4LiveSite *, void *const *, int)>(
         required(library, "eu4_gl_shadow_bind"))(sites.data(), originals.data(), SITE_COUNT);
-    // The one observer entry without a live counterpart.
+    // Rename this entry with any change to its callback, so an older library is refused.
     reinterpret_cast<void (*)(decltype(&recall))>(
         required(library, "eu4_gl_shadow_replay"))(recall);
 

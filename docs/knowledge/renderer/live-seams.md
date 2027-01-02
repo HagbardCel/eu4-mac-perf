@@ -77,17 +77,26 @@ when it ends in an issue. The record format is declared in
   The pinned in-game situation needs 1.5–1.6 GB (mostly
   input ranges and texture readbacks), so it requires `max_bytes` 2 GiB and
   `duration_ms` 105,000: recording roughly doubles the time to the issue, which
-  has taken 85–89 s, and one 90 s run ended 1,880 calls short.
+  has taken 85–91 s, and one 90 s run ended 1,880 calls short.
 - **Completeness.** Verification and replay require the recorded calls to end at
   the first issue and to match the observation's `top_level_sha256`, which the
   observer takes over (invocation, site) of every top-level call in order,
   including those of folded frames.
+- **Order.** Live runs of the pinned situation make the same 47,855 calls up to
+  the missing `_GfxDraw2dLines`, equally many per function, but not in one fixed
+  order. In `dsh-gl-ys1pruvt` one `update_vertex_buffer` call comes earlier during
+  loading than in `dsh-gl-jte9tt3a`, which shifts the calls up to its other place
+  by one position (333 positions hold another function). A scenario is therefore
+  checked only against its own observation, never against another run's digest.
 - **Format.** `EU4SCN2`; the digit is raised with any layout change, and an older
   scenario is refused by name. Presentation and draw target records both carry
   width and height. An original that could not be read leaves no value.
 - **What runs.** Replay copies the host, library, scenario and executable into a
   private directory, verifies the copies and runs those, so the reported digests
   name what ran. Copies are APFS clones where the volume allows it.
+  The library must share the host's replay callback. One built before
+  `13c67084` reports a missing observation although the recording is intact;
+  use a current build.
 - **Original observations.** A replay never falls back to its stand-in context.
   A value that an adapter asks for and the recording lacks, one of the wrong
   size, and one that a call left unused each give `incomplete`. This includes
