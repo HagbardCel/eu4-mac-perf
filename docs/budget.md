@@ -479,6 +479,21 @@ Retired: the harness file list and its diff in `tools/shadow_loop.py`; the
 checker's composed build makes every other file trusted. The goal-driven session
 overlaps the inner loop until phase 4 removes it.
 
+### Phase 3 live exercise of the loop (2027-01-02, ceiling approval requested)
+
+The operator requested [phase 3](plans/live-shadow-replay-loop.md). Census:
+**105,194**, +290 over phase 2's 104,904, so this needs a ceiling of **105,300**.
+[Phase 4](plans/live-shadow-replay-loop.md) removes about 6,000 lines again.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (launch control, verification, recording limits) | 14,974 | 15,098 | +124 |
+| Live runtime (equal passes, parallel recording, input evidence) | 13,849 | 13,865 | +16 |
+| Qualification | 14,883 | 14,884 | +1 |
+| Research (constants in a disassembly) | 4,500 | 4,510 | +10 |
+| Shared (loop, restoration) | 5,016 | 5,077 | +61 |
+| Tests | 28,974 | 29,052 | +78 |
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This

@@ -1591,7 +1591,7 @@ class CaptureTests(unittest.TestCase):
         owner = original_process.run_capture
 
         def handoff(*args, **kwargs):
-            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGINT)
             return owner(*args, **kwargs)
 
         with (support.patch_live(mocks),

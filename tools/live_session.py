@@ -36,6 +36,8 @@ DEFAULT_DISPLAY = "EU4 Test"
 QUALIFIED_DISPLAY = original_process.QUALIFIED_DISPLAY
 DEFAULT_WINDOW = original_process.DEFAULT_WINDOW
 DEFAULT_MARGIN = original_process.DEFAULT_MARGIN
+# Console commands of a running situation, relative to the user data directory.
+COMMANDS = "eu4_scenario_commands.txt"
 
 
 class SessionError(RuntimeError):
@@ -106,12 +108,20 @@ def close_to(deadline: float, limit: float, reserve: float) -> bool:
     return budget(deadline, limit)[0] < reserve
 
 
-def watch_sigterm():
-    """Install a SIGTERM cancellation flag; return the flag reader and restorer."""
+def watch_cancellation():
+    """Turn SIGINT and SIGTERM into a flag, so a launch is settled and not unwound.
+
+    Returns the flag reader and the function that restores the former handlers.
+    """
     state = {"cancelled": False}
-    previous = signal.signal(
-        signal.SIGTERM, lambda _signum, _frame: state.update(cancelled=True))
-    return lambda: state["cancelled"], lambda: signal.signal(signal.SIGTERM, previous)
+    previous = {number: signal.signal(
+        number, lambda _signum, _frame: state.update(cancelled=True))
+        for number in (signal.SIGINT, signal.SIGTERM)}
+
+    def restore():
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    return lambda: state["cancelled"], restore
 
 
 # ---------------------------------------------------------------------------
@@ -414,6 +424,8 @@ _CONTROLLED = {
     "borderless": ("borderless", ("graphics",), "no"),
     "x": ("x", ("graphics", "size"), str(DEFAULT_WINDOW[0])),
     "y": ("y", ("graphics", "size"), str(DEFAULT_WINDOW[1])),
+    # A running game would otherwise rotate the operator's autosaves.
+    "autosave": ("autosave", (), '"NEVER"'),
 }
 _BLOCKS = {"graphics": (), "size": ("graphics",)}
 
@@ -494,10 +506,9 @@ def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int,
         if control is not None:
             name, wanted_scope, _ = control
             if tuple(stack) == wanted_scope:
-                boolean = name in ("fullScreen", "borderless")
-                if (name in fields or not value or "{" in value or "}" in value
-                        or (value not in ("yes", "no") if boolean
-                            else re.fullmatch(r"\d+", value) is None)):
+                pattern = ("yes|no" if name in ("fullScreen", "borderless")
+                           else '"[A-Z_]+"' if name == "autosave" else r"\d+")
+                if name in fields or re.fullmatch(pattern, value) is None:
                     raise SessionError(f"settings_malformed: invalid {name} field")
                 fields[name] = (index, start, start + len(value), value)
                 continue
@@ -552,9 +563,14 @@ def _read_settings(path: Path) -> tuple[bytes, list[str], dict[str, tuple[int, i
 
 def capture_binding(*, deadline: float, limit: float, workspace: Path, files: dict,
                     mode: str, game_arguments: list,
-                    continue_save: Path | None) -> dict:
-    """The operator binding of one launch: every bound file is pinned by digest."""
+                    continue_save: Path | None, speed: int | None = None) -> dict:
+    """The operator binding of one launch: every bound file is pinned by digest.
+
+    A loaded save starts paused; `speed` (1..5) starts it running instead.
+    """
     arguments = list(game_arguments)
+    if speed is not None:
+        arguments.append(f"--auto_run={COMMANDS}")
     if continue_save is not None and "--continuelastsave" not in arguments:
         arguments.append("--continuelastsave")
     arguments = original_process.launch_arguments(arguments)
@@ -562,6 +578,7 @@ def capture_binding(*, deadline: float, limit: float, workspace: Path, files: di
             "files": {key: [str(path), sha256_file(path)] for key, path in files.items()},
             "mode": mode,
             **({"gameArguments": arguments} if arguments else {}),
+            **({"speed": speed} if speed is not None else {}),
             **({"continueSave": {"path": str(continue_save),
                                  "sha256": sha256_file(continue_save)}}
                if continue_save is not None else {})}
@@ -790,6 +807,31 @@ def _staged_save_digest(path: Path) -> str:
         os.close(descriptor)
 
 
+def prepare_commands(user_data: Path, speed: int, *, state: dict) -> None:
+    """Install the console commands the original runs when its map view starts.
+
+    `speed` unpauses, so no input is sent to the game.
+    """
+    path, payload = user_data / COMMANDS, f"speed {speed}\n"
+    try:
+        with path.open("x") as stream:
+            state["commands"] = (path, payload)
+            stream.write(payload)
+    except FileExistsError as error:
+        raise SessionError(f"scenario_commands_exist: {path}") from error
+
+
+def remove_commands(path: Path, payload: str) -> dict:
+    """Remove the owned command file unless something else replaced it."""
+    try:
+        if path.is_symlink() or path.read_text() != payload:
+            return {"path": str(path), "restored": False, "conflict": True}
+        path.unlink()
+    except OSError as error:
+        return {"path": str(path), "restored": False, "error": str(error)}
+    return {"path": str(path), "restored": True}
+
+
 def restore_continuation(record: dict) -> dict:
     """Restore an unchanged continuation file and remove the owned working save."""
     path, backup = Path(record["path"]), Path(record["backup"])
@@ -909,6 +951,13 @@ def restore_continuation(record: dict) -> dict:
                                   save_conflict=str(error))
                 finally:
                     os.close(descriptor)
+    # The game copies an ironman save before rewriting it; the name is unique to the run.
+    copied = working.with_name(f"{working.stem}_Backup{working.suffix}")
+    if result.get("restored") is True and copied.is_file() and not copied.is_symlink():
+        try:
+            copied.unlink()
+        except OSError as error:
+            result.update(restored=False, save_error=str(error))
     return {**base, **result}
 
 
@@ -989,6 +1038,8 @@ def scenario_metadata(binding: dict) -> dict:
                 re.fullmatch(r"[0-9a-f]{64}", continue_save["sha256"]) is None:
             raise SessionError("scenario_save_malformed: the pinned save binding is invalid")
         scenario["save_sha256"] = continue_save["sha256"]
+    if binding.get("speed") is not None:
+        scenario["speed"] = binding["speed"]
     return scenario
 
 
@@ -1041,6 +1092,7 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
         session.update(lease_fds=(lease_fd, live_fd), launch_request=launch_request)
         if binding.get("continueSave") is not None:
             session["continue_save"] = binding["continueSave"]
+        session["speed"] = binding.get("speed")
         yield session
 
 
@@ -1063,6 +1115,8 @@ def settings(session: dict, *, cancelled=lambda: False,
         if session.get("continue_save") is not None:
             continuation = prepare_continuation(
                 user_data, session["continue_save"], run_dir=root, state=session)
+        if session.get("speed") is not None:
+            prepare_commands(user_data, session["speed"], state=session)
         if cancelled():
             raise SessionError("the bounded session was cancelled before launch")
         try:
@@ -1127,10 +1181,17 @@ def settings(session: dict, *, cancelled=lambda: False,
                         "path": continuation.get("path"),
                         "backup": continuation.get("backup"),
                         "save_path": continuation.get("save_path")}
+            commands = None
+            if session.get("commands"):
+                commands = remove_commands(*session["commands"]) \
+                    if launch_state in ("terminated", "not_started") else \
+                    {"restored": False, "reason": "termination unestablished"}
             restored = bool(primary.get("restored") is True and not conflict and
-                            (continuation_result is None
-                             or continuation_result.get("restored") is True))
+                            all(part is None or part.get("restored") is True
+                                for part in (continuation_result, commands)))
             receipt = dict(restored=restored, primary=primary, cancelled=bool(cancelled()))
+            if commands is not None:
+                receipt["commands"] = commands
             if continuation_result is not None:
                 receipt["continuation"] = continuation_result
             if len(session.get("display_preflight", [])) == 2:

@@ -544,7 +544,8 @@ bool test_optional_adapter(int site, bool wrong) {
     const char *expected = !wrong ? ""
         : site == SITE_DRAW_INDEXED_INSTANCED ? "cpu_divergence" : "resource_divergence";
     const bool ok = std::strcmp(g_test_capture.kind, expected) == 0 &&
-        g_test_capture.unimplemented == 0 && g_test_capture.dispatched == 1;
+        g_test_capture.unimplemented == 0 && g_test_capture.dispatched == 1 &&
+        std::strstr(g_test_capture.detail, "inputs=none") == nullptr;
     if (!ok)
         std::fprintf(stderr, "optional adapter %d wrong=%d: issue %s %s %s\n", site,
                      wrong, g_test_capture.kind, g_test_capture.reason,

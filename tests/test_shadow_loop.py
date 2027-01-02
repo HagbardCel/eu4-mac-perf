@@ -79,13 +79,19 @@ class ShadowLoopTests(unittest.TestCase):
             settings = {**config(Path(scratch).resolve(), 1),
                         "inner": {"corrections": 1, "checks": 2, "minutes": 5}}
             failed = shadow("discrepancy", 3, 0, issue)
-            for second, expected, verified in (
-                    (shadow("clean_coverage", 9, 4), "clean_coverage", True),
+            following = {**issue, "selector": "set_scissor"}
+            for second, expected, state in (
+                    (shadow("clean_coverage", 9, 4), "clean_coverage", "verified"),
                     # The frame with the former call never completed.
-                    (shadow("clean_coverage", 3, 4), "unverified", False),
-                    (shadow("clean_coverage", 9, 0), "unverified", False),
-                    (shadow("discrepancy", 3, 0, issue), "unverified", False),
-                    (shadow("discrepancy", 5, 2, issue), "discrepancy", True)):
+                    (shadow("clean_coverage", 3, 4), "unverified", "refused"),
+                    (shadow("clean_coverage", 9, 0), "unverified", "refused"),
+                    (shadow("discrepancy", 3, 0, issue), "unverified", "refused"),
+                    (shadow("discrepancy", 3, 1, {**issue, "kind": "resource_divergence"}),
+                     "unverified", "refused"),
+                    # The next function in the same frame is progress, not proof.
+                    (shadow("discrepancy", 3, 1, following), "discrepancy", "pending"),
+                    (shadow("discrepancy", 3, 0, following), "unverified", "refused"),
+                    (shadow("discrepancy", 5, 2, issue), "discrepancy", "verified")):
                 runs, libraries = [failed, second], []
 
                 def acquire(operator, mode, *, selection):
@@ -96,7 +102,19 @@ class ShadowLoopTests(unittest.TestCase):
                     settings, time.time() + 600, Path("/before"), acquire=acquire,
                     correct=lambda *_: (Path("/after"), {"stopped": "passed"}))
                 self.assertEqual((outcome, libraries), (expected, ["/before", "/after"]))
-                self.assertEqual(results[1]["correction"]["verified"], verified)
+                self.assertEqual(results[1]["corrections"][0]["state"], state)
+            # A pending correction stays owed after the next one.
+            settings["inner"]["corrections"] = 2
+            both = shadow("clean_coverage", 3, 1)
+            both["shadow"]["sites"]["set_scissor"] = {"dispatched": 1}
+            runs = iter([failed, shadow("discrepancy", 3, 1, following), both])
+            outcome, results = shadow_loop.run(
+                settings, time.time() + 600, Path("/before"),
+                acquire=lambda *_, **__: next(runs),
+                correct=lambda *_: (Path("/after"), {"stopped": "passed"}))
+            self.assertEqual((outcome, [item["state"] for item in results[2]["corrections"]]),
+                             ("unverified", ["refused", "refused"]))
+            settings["inner"]["corrections"] = 1
             self.assertEqual(shadow_loop.run(
                 settings, time.time() + 600, Path("/before"),
                 acquire=lambda *_, **__: failed,

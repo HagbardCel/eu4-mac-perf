@@ -121,7 +121,8 @@ The pinned executable is the GOG build and uses its GOG user-data directory:
 `~/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt`. The
 live launch envelope and the capture/trace tools resolve that same path. A
 live-enabled launch requires an existing, parseable `settings.txt` there (with
-the controlled `graphics` fields `fullScreen`, `borderless` and `size.x/y`);
+`autosave` and the controlled `graphics` fields `fullScreen`, `borderless` and
+`size.x/y`);
 the launcher refuses to start when it is absent or malformed and names the
 exact path. A known baseline for provisioning is retained at
 [`dsh/live-settings.txt`](live-settings.txt); when the file is absent the
@@ -135,7 +136,9 @@ test -e "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.
 
 The envelope does not search other directories or historical copies
 automatically. Every acquisition snapshots the original bytes, applies the
-windowed controls (`fullScreen=no`, `borderless=no`, `1728x1117`), and restores
+windowed controls (`fullScreen=no`, `borderless=no`, `1728x1117`) and
+`autosave="NEVER"`, so a running game never rotates the operator's autosaves,
+and restores
 the original on settlement; game-normalized unrelated fields and a
 game-normalized `borderless` value are handled without losing the original
 controlled values. Restoration conflicts keep the file and report an
@@ -207,10 +210,20 @@ credentials are the same as above. The loop runs from the trusted checkout:
 python3.14 -m tools.shadow_loop loop.json
 ```
 
+A situation names its limits and, for gameplay, a save. `speed` (1–5) unpauses
+the continued game through the game's own `--auto_run` command file, without
+input events:
+
+```json
+{"name": "venice-running", "duration_ms": 105000, "max_bytes": 8589934592,
+ "continue_save": "<save.eu4>", "speed": 3}
+```
+
 At a discrepancy it reproduces the recording offline, creates the assignment,
 runs [`dsh.inner`](inner.py), commits a passing change to the candidate and
-repeats the situation. The correction counts only if that run presents and
-matches the frame of the former failure and dispatches the former function.
+repeats the situation. The correction counts only once a live run matches the
+frame of the former failure and dispatches the former function; it stays pending
+while another function's discrepancy ends that frame first.
 
 The agent works in `<candidate>/.build/inner/<assignment>`, which holds
 the editable G bodies and the declarations they compile against. It has file

@@ -192,6 +192,39 @@ Recheck causality and reproduction after each optimization.
 **Exit check.** Demonstrate reliable autonomous G progress across representative
 situations, fail-closed evidence controls and bounded operational recovery.
 
+**Delivered.** Live runs on 2027-01-02 drove the changes. In them the coding
+assistant that developed the harness took the agent's place at each assignment,
+through the same view, check and receipt. The inner loop's own agent has not run
+on authentic work yet.
+
+| Observed | Change |
+| --- | --- |
+| A library that implements an optional function was rejected as an inventory mismatch | The verifier takes the expected rows from the library's exports |
+| A correction was refused when the next missing function ended the same frame | Corrections stay pending until their frame is presented |
+| Recording doubled the time to an issue and starved clean runs | Digests run off the game's thread, in parallel |
+| A running game exceeded 2 GiB | `max_bytes` up to 8 GiB |
+| Multisampled edges varied between equal runs | [Equal render passes](../knowledge/renderer/live-seams.md#scenario-record-and-replay) in both contexts |
+| A resolve difference was rejected for missing input evidence | Every mapped object's header is part of the call's inputs |
+| Only paused saves were reachable | `speed` starts a continued save running, through the game's command file |
+| The game's backup of a staged save was left behind | Removed with the working copy |
+| Ctrl-C reaped the game but left the operator's settings and continuation staged | SIGINT cancels like SIGTERM; a repeated live cancellation restored everything within 1 s |
+| The acquisition deadline fired up to 1.1 s late, which rejected a run | A strict timer; now about 0.2 s, with the tolerance unchanged |
+| Constants used by the original could not be read | `tools.research` shows read-only operands in a disassembly |
+
+Two genuine functions were corrected through the loop on the candidate branch:
+`_GfxDraw2dLines` and `_GfxSetScissorRectangle`.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Recorder time on the game's thread, per in-game recording | 41.4 s | 6.9 s |
+| Live time to call 48,050 with recording | 87–94 s | 49 s |
+| Same without recording | 39–46 s | |
+| Recording, paused to the first issue | 1.5 GB | 1.5 GB |
+| Recording, running game for 95 s | refused | 3.3 GB |
+| Confined build, clean / incremental | 33 s / 0.2–4 s | |
+| Replay of 47,855 / 261,585 calls | 13 s / 33 s | |
+| Check with one regression | 25–37 s | |
+
 ### Phase 4 — Cut over and remove redundant functionality
 
 After separate cutover approval, retire DSH's open-ended `/goal` orchestration

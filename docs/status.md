@@ -13,8 +13,10 @@ and [evidence rules](evidence.md); the plan is
   `generate_mipmaps`, `set_scissor`, `draw_indexed_instanced`, `draw_2d_lines`,
   `update_vertex_buffer_multiple`) and four with an unestablished ABI that stop
   the run. Exporting `eu4_gl_live_<selector>` activates one of the six.
-- The six adapters have no real body yet; each has native controls with
-  substitute bodies.
+- The six adapters have no body on this branch; each has native controls with
+  substitute bodies. The local branch `candidate/gl-loop` has bodies for
+  `draw_2d_lines` and `set_scissor`, both verified by later live runs. It is not
+  reviewed or promoted.
 - Accepted authentic run on 2027-01-01 at `b8eb18f3` through the loop
   (acquisition `dsh-gl-r7co228_`): 72 of 72 presentations matched, 35 entries
   reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
@@ -32,8 +34,14 @@ and [evidence rules](evidence.md); the plan is
   reports the difference after it.
 - The [inner loop](plans/autonomous-inner-loop.md#delivered) is built and
   off unless the loop configuration has `inner`. A scripted model has passed it
-  end to end on a recorded control fixture. No model has yet corrected an
-  authentic discrepancy, so the phase's live exit evidence is outstanding.
+  end to end on a recorded control fixture. In the
+  [live exercise](plans/live-shadow-replay-loop.md) the coding assistant that
+  developed the harness answered the assignments by hand. The inner loop's own
+  agent has not yet corrected an authentic discrepancy.
+- Clean live coverage on 2027-01-02 with that branch: the paused Venice save
+  (`dsh-gl-b811k725`) and the same save running at speed 3 (`dsh-gl-lkogq8nb`,
+  222,223 calls), which needs [equal render
+  passes](knowledge/renderer/live-seams.md#scenario-record-and-replay).
 
 ## Migration orientation
 

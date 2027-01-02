@@ -381,16 +381,23 @@ void record_first_difference(const char *effect, const void *o_data,
                              const void *g_data, std::size_t size) {
     const auto *o = static_cast<const uint8_t *>(o_data);
     const auto *g = static_cast<const uint8_t *>(g_data);
-    char expected[160] = {}, actual[160] = {};
+    char expected[192] = {}, actual[192] = {};
+    std::size_t first = size, count = 0;
+    int largest = 0;
     for (std::size_t i = 0; i < size; ++i) {
-        if (o[i] != g[i]) {
-            std::snprintf(expected, sizeof expected,
-                          "%s first differs at byte %zu: original 0x%02x", effect, i, o[i]);
-            std::snprintf(actual, sizeof actual, "candidate 0x%02x", g[i]);
-            g_issue_expected = expected;
-            g_issue_actual = actual;
-            return;
-        }
+        if (o[i] == g[i]) continue;
+        if (count++ == 0) first = i;
+        largest = std::max(largest, std::abs(o[i] - g[i]));
+    }
+    if (count != 0) {
+        std::snprintf(expected, sizeof expected, "%s first differs at byte %zu: original 0x%02x",
+                      effect, first, o[first]);
+        std::snprintf(actual, sizeof actual,
+                      "candidate 0x%02x (%zu of %zu bytes differ by at most %d)",
+                      g[first], count, size, largest);
+        g_issue_expected = expected;
+        g_issue_actual = actual;
+        return;
     }
     std::snprintf(expected, sizeof expected, "%s differs in extent (%zu bytes)", effect, size);
     g_issue_expected = expected;

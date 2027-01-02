@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import unittest
 from contextlib import redirect_stdout
@@ -281,17 +282,24 @@ class ResearchRetrievalTests(unittest.TestCase):
 
     def test_disassembly_stays_inside_the_function_of_the_pinned_executable(self):
         executable = self.root / "eu4"
-        executable.write_bytes(b"pinned")
+        # A double constant right after the code, and a writable value after it.
+        image = bytes(0x9800) + struct.pack("<2d", 1.0, 2.0) + b"writable"
+        executable.write_bytes(image)
         target = {**TARGET, "default_executable": str(executable),
-                  "sha256": hashlib.sha256(b"pinned").hexdigest(),
-                  "text_rva": {"start": "0x1000", "end": "0x9800"}}
+                  "sha256": hashlib.sha256(image).hexdigest(),
+                  "text_rva": {"start": "0x1000", "end": "0x9800"},
+                  "constants_end_rva": "0x9810"}
         corpus = _write_corpus(self.root / "pinned", executable_sha=target["sha256"])
         commands = []
 
         def objdump(command, **_):
             commands.append(command)
             return subprocess.CompletedProcess(command, 0, "eu4:\tfile format\n" + "".join(
-                f"{BASE + rva:x}:\tpushq\t%rbp\n" for rva in (0x1000, 0x1004, 0x100b, 0x100d)
+                f"{BASE + rva:x}:\t{text}\n" for rva, text in (
+                    (0x1000, "pushq\t%rbp"),
+                    (0x1004, "movsd\t0x1(%rip), %xmm5  ## 0x100009800 <_s>"),
+                    (0x100b, "leaq\t0x1(%rip), %rax  ## 0x100009810 <_g>"),
+                    (0x100d, "popq\t%rbp"))
                 if f"--start-address={BASE + rva:#x}" >= command[-3]), "")
 
         with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(corpus)}), \
@@ -300,8 +308,12 @@ class ResearchRetrievalTests(unittest.TestCase):
             whole = self._q("disassemble", "Exact::Name()", limit=4096)
             # The next function entry ends the range, whatever was asked for.
             self.assertEqual((whole["result"]["start_rva"], whole["result"]["end_rva"],
-                              whole["result"]["instructions"].splitlines()[0]),
-                             ("0x1000", "0x1200", "100001000: pushq %rbp"))
+                              whole["result"]["instructions"]),
+                             ("0x1000", "0x1200", "100001000: pushq %rbp\n"
+                              "100001004: movsd 0x1(%rip), %xmm5 ## 0x100009800 <_s>"
+                              " = 00 00 00 00 00 00 f0 3f 00 00 00 00 00 00 00 40\n"
+                              "10000100b: leaq 0x1(%rip), %rax ## 0x100009810 <_g>\n"
+                              "10000100d: popq %rbp"))
             self.assertIn(f"--stop-address={BASE + 0x1200:#x}", commands[-1])
             # A page never ends, and the next never starts, inside an instruction.
             inside = self._q("disassemble", "0x1004", limit=8)
