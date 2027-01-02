@@ -1925,27 +1925,13 @@ void eu4_metal_live_initialize_texture(void *handle, void *header,
     texture.max_level = static_cast<int32_t>(levels_per_face - 1u);
     texture.levels = levels.data();
     texture.level_count = levels.size();
-    const bool projected = levels_per_face > 1u;
     uint32_t index = EU4_NO_TEXTURE_INDEX;
     char reason[192] = "";
     const Eu4Status status = eu4_live_metal_create_texture(
-        adapter, header, &texture, projected, &index, reason, sizeof reason);
+        adapter, header, &texture, &index, reason, sizeof reason);
     if (status != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
                 reason[0] ? reason : "texture creation failed", ra);
-    }
-    if (projected) {
-        char projection[112];
-        if (is_cube) {
-            std::snprintf(projection, sizeof projection,
-                          "levels=%u faces=%u projected_to_base_level",
-                          levels_per_face, face_count);
-        } else {
-            std::snprintf(projection, sizeof projection,
-                          "levels=%u projected_to_base_level", count);
-        }
-        record_event("texture_mips_projected", rva, "_GfxInitializeTexture",
-                     projection);
     }
     auto *header_bytes = static_cast<uint8_t *>(header);
     header_bytes[0x19] = 0;
@@ -3320,13 +3306,10 @@ void eu4_metal_live_set_textures(void *handle, uint32_t count,
                 stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
                         "a texture header is null or unreadable", ra);
             }
-            if (eu4_live_metal_lookup_sampleable_texture(adapter, texture) ==
+            if (eu4_live_metal_lookup_texture(adapter, texture) ==
                 EU4_NO_TEXTURE_INDEX) {
                 stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
-                        eu4_live_metal_texture_is_projected(adapter, texture)
-                            ? "a projected texture is not sampleable"
-                            : "a texture is not a registered Metal resource",
-                        ra);
+                        "a texture is not a registered Metal resource", ra);
             }
             const void *sampler = samplers != nullptr ? samplers[i] : nullptr;
             if (sampler != nullptr &&

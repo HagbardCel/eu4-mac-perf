@@ -47,7 +47,6 @@ int g_test_fault = 0;  // 1: depth state; 2: fallback descriptor; 3: buffer; 4: 
 struct TextureRecord {
     const void *engine_ptr = nullptr;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-    bool projected = false;
 };
 
 struct BufferRecord {
@@ -733,7 +732,7 @@ Eu4Status eu4_live_metal_render_target_index(
 Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const void *engine_ptr,
                                         const Eu4Texture *texture,
-                                        bool projected, uint32_t *out_index,
+                                        uint32_t *out_index,
                                         char *reason, size_t reason_size) {
     if (adapter == nullptr || engine_ptr == nullptr || texture == nullptr ||
         out_index == nullptr) {
@@ -760,7 +759,6 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
     }
     adapter->textures.back().engine_ptr = engine_ptr;
     adapter->textures.back().texture_index = index;
-    adapter->textures.back().projected = projected;
     capture_texture(adapter, index, *texture);
     *out_index = index;
     return EU4_OK;
@@ -798,7 +796,7 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
 #endif
     uint32_t index = EU4_NO_TEXTURE_INDEX;
     Eu4Status status = eu4_live_metal_create_texture(
-        adapter, engine_ptr, &texture, false, &index, reason, reason_size);
+        adapter, engine_ptr, &texture, &index, reason, reason_size);
     if (status != EU4_OK) return 1;
     adapter->fallback_texture = index;
     *texture_index = index;
@@ -905,7 +903,6 @@ Eu4Status eu4_live_metal_create_render_target_texture(
     }
     adapter->textures.back().engine_ptr = engine_ptr;
     adapter->textures.back().texture_index = static_cast<uint32_t>(created_texture);
-    adapter->textures.back().projected = false;
     adapter->targets.back().engine_ptr = engine_ptr;
     adapter->targets.back().target_index = created_target;
     adapter->targets.back().texture_index = static_cast<uint32_t>(created_texture);
@@ -928,19 +925,6 @@ uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
                                        const void *engine_header) {
     const TextureRecord *record = find_texture_record(adapter, engine_header);
     return record != nullptr ? record->texture_index : EU4_NO_TEXTURE_INDEX;
-}
-
-uint32_t eu4_live_metal_lookup_sampleable_texture(
-    const Eu4LiveMetalAdapter *adapter, const void *engine_ptr) {
-    const TextureRecord *record = find_texture_record(adapter, engine_ptr);
-    if (record == nullptr) return EU4_NO_TEXTURE_INDEX;
-    return record->texture_index;
-}
-
-bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
-                                         const void *engine_ptr) {
-    const TextureRecord *record = find_texture_record(adapter, engine_ptr);
-    return record != nullptr && record->projected;
 }
 
 bool eu4_live_metal_texture_is_target_backed(const Eu4LiveMetalAdapter *adapter,

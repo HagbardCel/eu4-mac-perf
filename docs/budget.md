@@ -280,6 +280,23 @@ default target with the window's count could not be created. Census: **96,496**,
 Nothing is retired. The refusal that a native control requires moves from 8x to
 2x, which the live settings do not use.
 
+### Carried function corrections (2027-01-02)
+
+The offline agent's bodies for `draw_2d_lines`, `set_scissor` and
+`draw_indexed_instanced`, and its sample corrections for texture mip levels and
+indexed base vertex. Review removed the base-level projection that the mip levels
+made obsolete and made texture admission refuse a chain that does not halve.
+Census: **96,646**, +150 against 96,496.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Live runtime | 14,062 | 14,145 | +83 |
+| Workload admission | 4,489 | 4,494 | +5 |
+| Tests | 25,034 | 25,069 | +35 |
+| Qualification (replay control and native controls) | 15,068 | 15,095 | +27 |
+
+The Metal backend is unchanged in size.
+
 ### Reproducing the census
 
 The census script below is the working-tree census: it enumerates tracked paths

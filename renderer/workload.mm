@@ -31,6 +31,7 @@
 #define GL_SRGB8_ALPHA8 0x8C43u
 #define GL_RGBA16F 0x881Au
 #define GL_NEAREST_FILTER 0x2600u
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703u
 #define GL_LINEAR_FILTER 0x2601u
 #define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1u
 #define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4Du
@@ -1880,11 +1881,13 @@ Eu4Status eu4_workload_admit_texture(const Eu4Texture *texture, char *reason,
         return unsupported(reason, reason_size,
                            @"incremental textures require a contiguous mip chain from level zero");
     }
-    for (int32_t level = 0; level <= texture->max_level; level++) {
-        if (eu4_gfx_texture_level(texture, level) == NULL) {
-            return fail(reason, reason_size,
-                        @"the texture declares no mip level %d", (int)level);
-        }
+    /* A mipmapped filter makes the draw-time rule check every declared level. */
+    int32_t checked = 0;
+    if (eu4_gfx_mip_chain(texture, GL_LINEAR_MIPMAP_LINEAR, nullptr, &checked,
+                          nullptr) != EU4_MIP_CHAIN_OK ||
+        checked != texture->max_level) {
+        return unsupported(reason, reason_size,
+                           @"incremental textures require one halving mip chain from level zero");
     }
     return validate_texture_set(texture, 1, reason, reason_size);
 }
