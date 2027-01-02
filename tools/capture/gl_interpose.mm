@@ -3658,15 +3658,6 @@ extern "C" int eu4_gl_capture_shadow_probe_open(void) {
     return g_acquisition.load() != nullptr;
 }
 
-static void shadow_probe_instanced_original(GLenum, GLsizei, GLenum, const void *, GLsizei) {}
-
-// One instanced draw on the current context through the routed wrapper. Its
-// original does nothing, so no program or buffer is needed.
-extern "C" void eu4_gl_capture_shadow_probe_instanced(void) {
-    g_instanced.store(shadow_probe_instanced_original);
-    capture_instanced(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr, 2);
-}
-
 // One submission, lifecycle row and matched effect pair owned by the invocation.
 // `defect` makes one of them something the reader would reject.
 extern "C" void eu4_gl_capture_shadow_probe_rows(uint64_t invocation, int defect) {
