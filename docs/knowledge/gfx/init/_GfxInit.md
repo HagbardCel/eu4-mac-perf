@@ -38,6 +38,14 @@ Indirect call instructions in the body: 14. An indirect site is not a resolved c
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
 - `runtime-observed`: The opt-in B0 run reached `_glewInit` inside this function and did not show that the function returned. See [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-census/v1/gfx-init-handoff.md). The stores after that call are not covered by that run.
 
+## Shadows are off on this build (2027-01-02)
+
+`static-verified`: `CGraphics::CGraphics` clears the byte at `+0x4c8`
+(`0x149a31e`) and no `CGraphics` method sets it. `CGraphics::InitGfx`
+(`0x149a824`) calls `CGraphicsSettings::UseShadows(false)` when it is clear.
+`runtime-observed`: a launch that asks for `shadows=yes` writes back
+`shadows=no`. No setting reaches the shadow map passes of 1.37.5 on this Mac.
+
 ## Open capability parity gap: `caps[7..10]` (2026-12-22)
 
 `kGfxInitCapsOffset = 0x188` (`renderer/engine/gfx_init_metal.hpp`).
