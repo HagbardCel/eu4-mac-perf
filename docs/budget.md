@@ -225,17 +225,21 @@ functions are the only reference that needs no expectation of our own.
 
 ### Metal mode of the shadow loop (2027-01-02)
 
-Census: **98,283**, +630 over the inner loop tuning, within the approved
-103,450. The operator approved a ceiling of **98,600** on 2027-01-02.
+Census: **97,441**, +673 over the inner loop tuning and **1,159 below** the
+ceiling of **98,600** that the operator approved on 2027-01-02.
 
 | Responsibility | Before | After | Net |
 | --- | ---: | ---: | ---: |
-| Acquisition (mode in assignment, check and loop; replay up to a call; image comparison; live evidence) | 14,721 | 14,876 | +155 |
+| Acquisition (mode in assignment, check and loop; replay up to a call; image comparison; live evidence) | 14,735 | 14,904 | +169 |
 | Live runtime (Metal candidate of the shadow, sample count of the window) | 13,888 | 14,203 | +315 |
 | Metal and engine (resolve like GL, buffer access) | 10,194 | 10,222 | +28 |
-| Qualification (replay host: last call, image output) | 15,133 | 15,144 | +11 |
-| Agent, build | 669 | 683 | +14 |
-| Tests | 25,423 | 25,530 | +107 |
+| Qualification (replay host: last call, image output) | 15,182 | 15,193 | +11 |
+| Agent, build | 675 | 689 | +14 |
+| Tests | 24,974 | 25,110 | +136 |
+
+The review before merging added 35 of these lines: a Metal candidate may no
+longer edit a header that G compiles, a replay that does not end costs no verdict
+or report, and a loop that ran nothing is not clean coverage.
 
 Installer, adapters, comparison, recording, replay, assignment, checker, agent
 session and outer loop are shared with G. The largest item is the Metal side of

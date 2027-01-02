@@ -42,12 +42,12 @@ class Mode(NamedTuple):
 MODES = {
     # Reconstructed G bodies and the recovered engine rules they share. Metal is hidden.
     "g": Mode(_G_BODIES, _READABLE, ("renderer/engine/gfx_init_metal.*",)),
-    # Metal bodies, adapter, backend and translation. G and every file it compiles are
-    # the reference and stay read-only.
+    # Metal bodies, adapter, backend, translation and the engine rules G does not
+    # compile. G and every file it compiles are the reference and stay read-only.
     "m": Mode(("renderer/live/eu4_metal_live.mm", "renderer/live/metal_live_adapter.*",
                "renderer/metal/*", "renderer/adapter_metal_common.*", "renderer/workload.mm",
                "renderer/engine/gfx_init_metal.*", "renderer/engine/gfx_clear.*",
-               "renderer/engine/gfx_draw.cpp", "renderer/engine/gfx_set_constant_buffer.*"),
+               "renderer/engine/gfx_draw.cpp"),
               (*_READABLE, *_G_BODIES, "renderer/*.h", "renderer/live/eu4_metal_live.h",
                "renderer/live/live_patch.h")),
 }

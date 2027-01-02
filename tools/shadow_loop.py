@@ -153,10 +153,14 @@ def settle(document: dict) -> Path:
 
 def rehearse(config: dict, recording: dict, deadline: float) -> dict:
     """Replay a recording G has passed on the candidate, reported like an acquisition."""
-    offline = scenario_check.replayed(
-        {"acquisition": recording["acquisition"]},
-        Path(config["candidate"]).resolve() / ".build/checked", "recorded", config["mode"],
-        deadline)
+    try:
+        offline = scenario_check.replayed(
+            {"acquisition": recording["acquisition"]},
+            Path(config["candidate"]).resolve() / ".build/checked", "recorded",
+            config["mode"], deadline)
+    except TimeoutError as error:
+        offline = {"replay": {"status": "incomplete",
+                              "reason": f"the replay does not end: {error}"}}
     host = offline["replay"]
     return {"ok": host["status"] != "incomplete", "acquisition": recording["acquisition"],
             "offline": offline, "scientific": {"problems": [host["reason"]] if
@@ -210,6 +214,8 @@ def run(config: dict, deadline: float, library: Path, recordings: list[dict] = (
     remaining = [*({"name": Path(item["acquisition"]).parent.name, "limit_seconds": 1,
                     "recording": item} for item in recordings), *config["situations"]]
     corrections, unverified = config.get("inner", {}).get("corrections", 0), []
+    if not remaining:  # nothing ran, so nothing is covered
+        return "incomplete", results
     while remaining:
         situation = remaining[0]
         if deadline - time.time() < situation["limit_seconds"]:

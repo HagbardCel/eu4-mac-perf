@@ -217,7 +217,7 @@ exec "{self.dsh}" "$@"
 
 class CandidateCodeTests(unittest.TestCase):
     def test_a_replay_that_never_ends_fails_the_check(self):
-        document = {"active": {"acquisition": "recorded"}, "regressions": []}
+        document = {"mode": "g", "active": {"acquisition": "recorded"}, "regressions": []}
         with mock.patch.object(scenario_check, "verify_library"), \
                 mock.patch.object(scenario_check, "controls", return_value=None), \
                 mock.patch.object(scenario_check.replay, "replay_scenario",
