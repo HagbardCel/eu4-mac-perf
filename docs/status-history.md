@@ -853,7 +853,7 @@ A0 is a documentation, recovery and handover stage. It did not modify renderer
 source, scientific tools, tests, build configuration, DSH integration or
 evidence, and it did not launch EU4 or start a live session. The maintained
 source census is unchanged at **46,624**; see
-[budget.md](budget.md#a0-baseline-and-reuse--retirement-audit).
+[budget.md](budget-history.md#a0-baseline-and-reuse--retirement-audit).
 
 ### PR #353 integration
 
@@ -899,7 +899,7 @@ description.
 | --- | --- |
 | Prepared program contents must be bound to the retained association identity | **Resolved.** `66ad3bec` introduced the association closure; `8d5609ae` added per-program `document_sha256` and per-stage original/MSL digests; `5aa9c4b1` corrected admission order and failure classification; `c7d4bbda` hardened integer and uniform-member shapes. `_verify_association_closure` re-verifies the document, stage bytes and observation report, and the native `eu4_metal_load_program_file` checks the document digest and both stage identities before admission. Controls: `tests/test_capture.py` `PreparedAssociationClosureTests` (document/stage/observation/absolute-path/format mutations) and the native prepared-admission controls. |
 | Shader stages must belong to their engine header, rejecting interleaving, missing stages and stale reuse | **Resolved.** `66ad3bec` moved stage ownership onto a per-header record; `9ca942eb` made the adapter own the prepared associations; `5aa9c4b1` restored admission order. `eu4_live_metal_shader_add_stage` rejects an unregistered header, a duplicate stage and a post-link stage; `eu4_live_metal_shader_ready` requires both stages and refuses linked records; `eu4_live_metal_match_prepared` matches only that header's stage digests and engine-attribute identity. Controls: `validation/live_host.mm` native admission/ordering controls. |
-| The E.3b source-budget overrun must be explicitly approved | **Resolved.** `e64aae37` records the operator approval for the exact implementation and scope (46,584 maintained LOC) in [budget.md](budget.md#stage-e3b-t01t11-corrective-census). It does not approve E.3a or future expansion. |
+| The E.3b source-budget overrun must be explicitly approved | **Resolved.** `e64aae37` records the operator approval for the exact implementation and scope (46,584 maintained LOC) in [budget.md](budget-history.md#stage-e3b-t01t11-corrective-census). It does not approve E.3a or future expansion. |
 
 ### Frozen baseline
 
@@ -957,7 +957,7 @@ The prioritized A1–A5 backlog is
 
 The E.3a budget exception remains **outstanding and not granted**. The E.3b
 approval applies only to the 46,584-line implementation and scope recorded in
-[budget.md](budget.md#stage-e3b-t01t11-corrective-census); it does not approve
+[budget.md](budget-history.md#stage-e3b-t01t11-corrective-census); it does not approve
 E.3a, E.3c or broad new expansion.
 
 ### A1 autonomous live execution
@@ -1274,7 +1274,7 @@ G/M are established for the depth-state capability. A2b/A3b remain deferred.
    Per-file attribution is in the canonical census, not duplicated here. The
    exact measured implementation is approved in
    [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md); see
-   [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
+   [budget.md](budget-history.md#a2a-live-reconstructed-opengl-census).
 2. **Trusted observation admission.** The observer admission, the retained
    acquisition record and the A3a differential were approved for the L3 O/G
    scope in
@@ -1436,7 +1436,7 @@ launch tasks and the launcher description, both DSH session logs, the
 qualification receipt and `verification/` with all seven cold re-admissions.
 The trusted integration revision is `bba84cda…`; the approved validator is
 `951c4e45…`. The exact per-file source census is in
-[budget.md](budget.md#a3a-metal-function-observation-census).
+[budget.md](budget-history.md#a3a-metal-function-observation-census).
 
 ### Scope and limitations
 
@@ -1765,10 +1765,10 @@ states the scope of the earlier authentic run and the witness now required.
 
 The measured census at the E.3a boundary was **42,780 maintained LOC**, or
 **+4,061** over `e2e6b1d5`. The
-[E.3b census](budget.md#stage-e3b-census) records the later **+2,025**
+[E.3b census](budget-history.md#stage-e3b-census) records the later **+2,025**
 change. The 2026-12-09 E.3b approval does not cover E.3a: no operator decision
 authorizing the E.3a overrun is recorded, and the
-[E.3a budget exception](budget.md#stage-e3a-census) remains open and **not
+[E.3a budget exception](budget-history.md#stage-e3a-census) remains open and **not
 granted**. Operator authorization of that exception is outstanding.
 
 ## Stage E.2a incremental Metal lifecycle and clear
@@ -1834,7 +1834,7 @@ qualification cases alongside the ten existing ordered/function cases.
 | Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control with pre/post-prepare byte-exact non-mutation snapshots, explicit count override, coherent 10-vec4 canary guard, null-shader no-op, complete unit-0 `MapSampler` prepare check, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
 | Fault-injection & unit controls | Temporary fault injections (reverted cleanly) demonstrated that encoding the refused draw into `cmd1` fails `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact; bypassing the 9-vec4 capacity limit triggers ASan `heap-buffer-overflow` and fails host/unit canary checks (`"10-vec4 canary control failed"`); and restoring fall-through dirty clearing fails `"invalid commit leaves dirty flags and retained untouched"`. All `arm64`/`x86_64` Release builds, `--engine-draw-unit` on both archs, `10/10` DSH tests, and `142` Python tests (`138` passed, `4` unprovisioned Ghidra/Java skips) pass on the qualified revision. |
 | Independent qualification | Aggregate **`pass`**, all **14 of 14** mandatory cases `exact`, `independent: true`, `focused: false`. Candidate and approved clean validator both at `0032129b06c2414661ab9f1dbdb38989f95559b3` in distinct clean checkouts (`/private/tmp/eu4-e1-cand-0032129b` and `/private/tmp/eu4-e1-val-0032129b`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`, SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`. |
-| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget.md#stage-e1-approved-census-and-budget-exception)). The documentation-only follow-ups were included in PR #346, merged at `6a8b0784`. |
+| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget-history.md#stage-e1-approved-census-and-budget-exception)). The documentation-only follow-ups were included in PR #346, merged at `6a8b0784`. |
 
 <a id="continuous-rendering-acquisition-draft"></a>
 
@@ -2351,7 +2351,7 @@ commit preserves the verified implementation and test closure.
 | Ordered GL and Metal | GL and both Metal executions matched all 7 selected observations with established workload provenance. The report retains unsampled intervals. |
 | Prepared-source refusal | The regression retains an `invalid_provenance` case in the aggregate report and the subsequent case completes as `exact`. |
 | Trusted development self-test | All ten mandatory cases `exact` at `5264351d` with aggregate `fail` by design. Receipt SHA-256 `50c10ec6e92f9a4be2083601a1b7df53e24a777735fbacf00a3ed0033a4f3165` |
-| Current source census | [PR #339 current source census](budget.md#pr-339-current-source-census) |
+| Current source census | [PR #339 current source census](budget-history.md#pr-339-current-source-census) |
 | Work delivered | S1 emulation consolidation (-259), S4/S5 Python historical boundary and inspection (-23), S2 one function serializer/parser/comparator (-131), S3 shared qualification runners (-48), review corrections R01-R09 (+288 production/test split) and S6 test consolidation (-301 tests) |
 | Review corrections | independent resource copies and derivation identity (R01/R02), explicit historical admission (R03), linear inspection with generation diagnostics (R04/R05), applicable final-output check (R06), strict observation types (R07), four-byte candidate effect accounting (R08) and actual Ghidra execution (R09); second pass verifies the native execution identity before attribution, admits observations before attribution without rewriting them, maps preparation/attribution failures into retained cases, simplifies resource-state output and tightens integer fields (R10-R17); the third pass pins the ordered reference and reconciles prepared identity, preserves each mutation’s resource, checks historical replay against specified synthetic pixels and creates preparation metadata exclusively (R18–R22) |
 | Clean native Release builds | arm64 and x86-64 completed. CMake configuration and native inputs are byte-identical between the second-review tree and the frozen implementation. |

@@ -177,7 +177,7 @@ The recorded incremental Phase 0 harness is 11,050 LOC. At the estimated
 savings it would still be about 10,120–10,425 LOC. The table covers reductions
 that keep the current live evidence claim. The gap to the revised estimate
 would need a scope or architecture decision and its own evidence review.
-[Budget reconciliation](../budget.md#charter-and-pr-396-refactor-2027-01-01)
+[Budget reconciliation](../budget-history.md#charter-and-pr-396-refactor-2027-01-01)
 
 ### Where to put the code
 

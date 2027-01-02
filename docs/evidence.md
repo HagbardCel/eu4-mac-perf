@@ -89,13 +89,7 @@ The checksum list includes the prepared request, worker result, workload
 and observation manifests, raw selected pixels, verification and comparison
 reports, protected-inventory snapshots, and independent qualification report.
 
-## Discovery, inspection and diagnostic access
-
-`tools.evidence.inventory` enumerates the root's existing records: workload
-summaries from `workloads/*/input/workload.json`, import tiers and references,
-function and rendering verification records, the newest qualification receipts
-and research diagnostics. It writes no index and reads no payload. An invalid
-record is reported against its entry rather than aborting discovery.
+## Workload inspection and diagnostic access
 
 `tools.workload_view.inspect` summarizes one workload and selects one
 operation, resource or program. It normalizes through the canonical view, reads
@@ -118,7 +112,7 @@ candidate observation through the existing trusted output check first and
 attributes the admitted dictionary in memory, leaving the raw native file
 unchanged. Receipt inconsistencies are refused, not silently ignored.
 
-`python3.14 -m tools.evidence` exposes both operations and only reads. A
+`python3.14 -m tools.workload_view` exposes the inspection and only reads. A
 prepared association may be named `evidence:<relative path>`, which resolves only
 under `$EU4_EVIDENCE_ROOT/research/`. An inner-loop agent reaches neither: it
 inspects its own recorded scenario. Protected references remain independently
@@ -419,19 +413,10 @@ artifact. Established findings belong in `docs/knowledge/`, not in a
 query-artifact store. Static evidence remains distinct from native behavioral
 evidence.
 
-`eu4_inspect` (also `python3.14 -m tools.evidence`) enumerates retained evidence
-metadata without reading payload bodies and pages with `limit`/`offset`. The
-research listing is paginated from directory metadata before enrichment, and
-only selected entries read declared acquisition/request/lifecycle metadata for a
-concise `function_observation` summary (identity, mode, status, tier and
-replacement); observation payload documents are not read. The raw retained
-acquisition remains the detailed record. Static `resolve` reports an explicit
-signature mismatch as absent, gives exact full-signature matches precedence, and
-labels signature-less corpus candidates `match: name-only` rather than exact;
-an explicitly incompatible signature or qualifier does not fall back to a
-partial substring match. Symlinked research roots are rejected, linked or
-escaping trace directories are not enriched, and malformed or contradictory
-trace metadata is isolated without failing the inventory page.
+Static `resolve` reports an explicit signature mismatch as absent, gives exact
+full-signature matches precedence, and labels signature-less corpus candidates
+`match: name-only` rather than exact; an explicitly incompatible signature or
+qualifier does not fall back to a partial substring match.
 
 ## Raw acquisition artifacts
 

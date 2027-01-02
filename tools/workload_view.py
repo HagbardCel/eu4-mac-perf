@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import bisect
 import json
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from tools.evidence import (EvidenceError, admit_output, page, sha256_bytes,
+from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             verified_file, workload_record)
 
 MAX_REFERENCES = 64
@@ -413,9 +414,15 @@ def _relations(document: dict) -> dict:
             "writes": writes}
 
 
-def _bounded(entries: list, limit: int = MAX_REFERENCES,
-             offset: int = 0) -> dict:
-    return page(entries, limit, offset, maximum=MAX_REFERENCES)
+def _bounded(entries: list, limit: int = MAX_REFERENCES, offset: int = 0) -> dict:
+    """One page of a listing."""
+    if type(limit) is not int or not 1 <= limit <= MAX_REFERENCES:
+        raise ValueError(f"limit must be an integer from 1 to {MAX_REFERENCES}")
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    following = offset + limit
+    return {"entries": entries[offset:following], "count": len(entries), "offset": offset,
+            "limit": limit, "next": following if following < len(entries) else None}
 
 
 def _resource_state(writes: list[dict], kind: str, name: str,
@@ -654,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
                          resource=arguments.resource, program=arguments.program,
                          limit=arguments.limit, offset=arguments.offset)
     except (EvidenceError, ValueError) as refused:
-        print(f"inspect: {refused}")
+        print(f"inspect: {refused}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

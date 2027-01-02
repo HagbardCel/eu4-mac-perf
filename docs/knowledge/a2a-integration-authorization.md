@@ -11,7 +11,7 @@ guard and the reconciled census.
 1. **Source budget**: the exact measured implementation, **+2,208** maintained
    lines against the integrated A1 baseline `8749848a` (**49,830** total):
    **+1,115** enabling and **+1,093** tests and controls. See
-   [budget.md](../budget.md#a2a-live-reconstructed-opengl-census).
+   [budget.md](../budget-history.md#a2a-live-reconstructed-opengl-census).
 2. **Trusted boundary**: the new bounded G execution configuration and the live
    function-observation boundary, including retained acquisition admission and
    the A3a differential.

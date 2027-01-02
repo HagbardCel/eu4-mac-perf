@@ -85,6 +85,23 @@ def _gl_quoted(value: str) -> str:
     return value[1:-1]
 
 
+def _gl_argument_types(parameters: str) -> list[str]:
+    """The register class of each of six arguments in a site's parameter list."""
+    declared = parameters.strip()[1:-1].strip()
+    result = []
+    for declaration in declared.split(",") if declared not in ("", "void") else ():
+        match = re.match(r"\s*(?:std::)?(?:(uint\d+_t|unsigned)|(int\d+_t|int)|(float))\s",
+                         declaration)
+        if match is None and "*" not in declaration:
+            raise InspectionError(
+                "an authoritative GL registration parameter type is unsupported")
+        result.append("ptr" if "*" in declaration
+                      else ("unsigned", "signed", "float")[match.lastindex - 1])
+    if len(result) > 6:
+        raise InspectionError("an authoritative GL registration has too many parameters")
+    return result + ["none"] * (6 - len(result))
+
+
 def _gl_boundary_spans(value: str) -> list[dict]:
     match = re.fullmatch(r"EU4_BOUNDARY_SPANS\((.*)\)", value.strip(), re.S)
     if not match:
@@ -125,75 +142,6 @@ def gl_live_registration_inventory() -> dict[str, dict]:
     def rows(macro: str) -> list[list[str]]:
         return _gl_rows(text, macro)
 
-    def argument_types(params: str) -> list[str]:
-        if not (params.startswith("(") and params.endswith(")")):
-            raise InspectionError("an authoritative GL registration parameter list is malformed")
-        declarations = params[1:-1].strip()
-        if not declarations or declarations == "void":
-            return ["none"] * 6
-        parts: list[str] = []
-        depth = 0
-        current: list[str] = []
-        for char in declarations:
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-            if char == "," and depth == 0:
-                parts.append("".join(current).strip())
-                current = []
-            else:
-                current.append(char)
-        parts.append("".join(current).strip())
-        qualifiers = {"const", "volatile", "restrict", "__restrict", "__restrict__",
-                      "struct", "class", "enum", "union", "typename"}
-        floats = {"float", "double", "GLfloat", "GLdouble", "GLclampf", "GLclampd"}
-        unsigned = {
-            "unsigned", "size_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
-            "uintptr_t", "uintmax_t", "uint_least8_t", "uint_least16_t",
-            "uint_least32_t", "uint_least64_t", "uint_fast8_t", "uint_fast16_t",
-            "uint_fast32_t", "uint_fast64_t", "bool", "_Bool", "GLenum",
-            "GLboolean", "GLuint", "GLushort", "GLubyte", "GLbitfield",
-            "GLuint64", "GLuint64EXT",
-        }
-        signed = {
-            "signed", "short", "int", "long", "int8_t", "int16_t", "int32_t",
-            "int64_t", "intptr_t", "intmax_t", "ptrdiff_t", "ssize_t",
-            "int_least8_t", "int_least16_t", "int_least32_t", "int_least64_t",
-            "int_fast8_t", "int_fast16_t", "int_fast32_t", "int_fast64_t",
-            "GLint", "GLshort", "GLbyte", "GLsizei", "GLintptr", "GLsizeiptr",
-            "GLint64", "GLint64EXT", "GLfixed", "GLclampx",
-        }
-        type_words = qualifiers | floats | unsigned | signed | {"void"}
-        result: list[str] = []
-        for part in parts:
-            if not part:
-                raise InspectionError("an authoritative GL registration parameter is malformed")
-            tokens = re.findall(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*|\*", part)
-            if not tokens:
-                raise InspectionError("an authoritative GL registration parameter is malformed")
-            # The final declarator identifier names the parameter; it is not
-            # evidence of the parameter's type.
-            if tokens[-1] != "*" and tokens[-1].rsplit("::", 1)[-1] not in type_words:
-                tokens.pop()
-            if "*" in tokens:
-                result.append("ptr")
-                continue
-            names = [token.rsplit("::", 1)[-1] for token in tokens
-                     if token not in qualifiers]
-            if any(name in floats for name in names):
-                result.append("float")
-            elif any(name in unsigned for name in names):
-                result.append("unsigned")
-            elif any(name in signed for name in names):
-                result.append("signed")
-            else:
-                raise InspectionError(
-                    "an authoritative GL registration parameter type is unsupported")
-        if len(result) > 6:
-            raise InspectionError("an authoritative GL registration has too many parameters")
-        return result + ["none"] * (6 - len(result))
-
     live = {}
     for fields in rows("EU4_GL_LIVE_SITES"):
         if len(fields) < 12:
@@ -204,7 +152,7 @@ def gl_live_registration_inventory() -> dict[str, dict]:
         live[selector] = {
             "entry": int(fields[2], 16), "hook": int(fields[3], 16),
             "symbol": _gl_quoted(fields[4]), "live_wrapper": fields[8],
-            "shadow_wrapper": fields[9], "arguments": argument_types(fields[10]),
+            "shadow_wrapper": fields[9], "arguments": _gl_argument_types(fields[10]),
         }
     boundaries = {}
     for macro, columns, kind in (("EU4_GL_OPTIONAL_SITES", 12, "missing"),
@@ -219,7 +167,7 @@ def gl_live_registration_inventory() -> dict[str, dict]:
                    "symbol": _gl_quoted(fields[4]), "kind": kind}
             if kind == "missing":
                 row.update(body=fields[7], wrapper=fields[8],
-                           arguments=argument_types(fields[9]),
+                           arguments=_gl_argument_types(fields[9]),
                            spans=_gl_boundary_spans(fields[11]))
             else:
                 row.update(wrapper=fields[6], arguments=["none"] * 6, spans=[])

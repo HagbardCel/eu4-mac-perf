@@ -45,7 +45,7 @@ approval. **A technical-review recommendation is not an operator decision.** On
    (**+215 enabling**, **+185 tests**): enabling is **+30** over the +185 cap
    and total is **+95** over the +305 proposal. This record reconciles the
    approval to the final +400 implementation; the arithmetic correction is in
-   [budget.md](../budget.md#a3a-metal-function-observation-census).
+   [budget.md](../budget-history.md#a3a-metal-function-observation-census).
 6. **Scope limit.** No additional reconstruction capabilities, infrastructure
    expansion or relaxed acceptance criteria are authorized.
 
