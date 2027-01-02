@@ -3344,23 +3344,14 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "the prepared index buffer is unavailable");
         }
-        if (draw->draw.base_vertex != 0) {
-            [encoder drawIndexedPrimitives:primitive
-                                indexCount:draw->draw.count
-                                 indexType:record.index_type
-                               indexBuffer:indexes
-                         indexBufferOffset:draw->draw.index_offset
-                             instanceCount:1
-                                baseVertex:(NSInteger)draw->draw.base_vertex
-                             baseInstance:0];
-        } else {
-            [encoder drawIndexedPrimitives:primitive
-                                indexCount:draw->draw.count
-                                 indexType:record.index_type
-                               indexBuffer:indexes
-                         indexBufferOffset:draw->draw.index_offset
-                             instanceCount:1];
-        }
+        [encoder drawIndexedPrimitives:primitive
+                            indexCount:draw->draw.count
+                             indexType:record.index_type
+                           indexBuffer:indexes
+                     indexBufferOffset:draw->draw.index_offset
+                         instanceCount:1
+                            baseVertex:draw->draw.base_vertex
+                          baseInstance:0];
     } else {
         [encoder drawPrimitives:primitive
                     vertexStart:(NSUInteger)draw->draw.first
