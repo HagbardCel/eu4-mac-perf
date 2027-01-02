@@ -700,27 +700,6 @@ def cancel_on_return(function):
     return cancel
 
 
-@contextmanager
-def settings_readback_failure(change=None):
-    """Raise once immediately after the primary settings replacement is written."""
-    from unittest import mock
-    from tools import live_session
-
-    state = {"path": None}
-    real_write = live_session._atomic_write
-
-    def fault(path, payload, **options):
-        real_write(path, payload, **options)
-        if state["path"] is None and Path(path).name == "settings.txt":
-            state["path"] = Path(path)
-            if change is not None:
-                path.write_bytes(change(path.read_bytes()))
-            raise OSError("readback failed")
-
-    with mock.patch.object(live_session, "_atomic_write", side_effect=fault):
-        yield state
-
-
 def restoration_document(ok: bool = True, *, primary: bool = True) -> str:
     return json.dumps({"restored": ok, "primary": {"restored": primary}})
 
@@ -740,6 +719,12 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     target.write_text(json.dumps({**exe_record, "text_rva": {
         "start": "0x0", "end": "0x100000000"}}))
     primary.write_bytes(SETTINGS_ORIGINAL)
+    (gog / "gfx/flags").mkdir(parents=True, exist_ok=True)
+    (gog / "gfx/flags/flagfiles.txt").write_text("flags")
+    content = gog / "mod/interface"
+    content.mkdir(parents=True, exist_ok=True)
+    (gog / "mod/interface.mod").write_text(
+        f'name="Proper 2K UI Enhanced"\npath="{content}"\n')
     display = mock.Mock()
     display.find_display.return_value = {
         "display_id": 8, "main": False, "hidpi": False, "valid": True,
@@ -771,7 +756,8 @@ def patch_live(mocks):
     with mock.patch.multiple(live_session,
             find_display=display.find_display,
             acquire=lease.acquire,
-            check_manual_game=mocks.check_manual_game):
+            check_manual_game=mocks.check_manual_game,
+            USER_DATA=mocks.primary.parent):
         yield
 
 
@@ -805,8 +791,10 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
         "main_display_id": "2", "pixel_width": 1920, "pixel_height": 1200,
     }
     request = {"executable_sha256": exe_sha, "display": display,
+               "user_directory": str(scratch_dir / "user"),
                "environment": {"DYLD_INSERT_LIBRARIES": str(place),
                                "EU4_DISPLAY_MODE": "background"}}
+    (scratch_dir / "user/logs").mkdir(parents=True)
     return exe, lib, place, iso, target, out, settings, prepared, request
 
 

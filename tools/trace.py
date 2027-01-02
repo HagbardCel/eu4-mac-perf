@@ -337,8 +337,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             request_error=True)
     cancelled, restore_signal = live_session.watch_cancellation()
     effective, effective_bytes, run_error = None, None, None
-    session = {"launch_state": "not_started", "restored": False,
-               "settings_owned": False}
+    session = {"launch_state": "not_started", "restored": False}
     root = None
     try:
         root = artifacts.retained_root("dsh-trace-", workspace)
@@ -415,7 +414,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 raise TraceError("the bounded session was cancelled before launch"
                                  if cancelled() else
                                  "the bounded session closed during preparation")
-            with live_session.settings(session, cancelled=cancelled):
+            with live_session.user_directory(session, cancelled=cancelled):
                 remaining, deadline = live_session.budget(session["deadline"],
                                                           session["limit"])
                 if cancelled() or remaining < 15:
@@ -909,6 +908,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         if isinstance(restoration, dict):
             if not live_session.restoration_ok(restoration):
                 integrity.append("the acquisition did not establish display restoration")
+            integrity.extend(live_session.user_directory_problems(restoration))
             if restoration.get("cancelled") is True:
                 integrity.append(live_session.CANCELLED_OUTCOME)
         lifecycle_bound = (isinstance(lifecycle, dict)

@@ -53,13 +53,15 @@ python3.14 -m tools.shadow_loop loop.json
    {"name": "venice-paused", "duration_ms": 105000, "max_bytes": 8589934592,
     "limit_seconds": 120, "continue_save": "<save.eu4>"},
    {"name": "venice-running", "duration_ms": 105000, "max_bytes": 8589934592,
-    "limit_seconds": 120, "continue_save": "<save.eu4>", "speed": 3}],
+    "limit_seconds": 120, "continue_save": "<save.eu4>", "speed": 3,
+    "graphics": {"multi_sampling": 0}}],
  "inner": {"corrections": 3, "checks": 8, "minutes": 60}}
 ```
 
 `max_bytes` bounds the recording as well as the retained evidence, and
 `limit_seconds` (15–120) the whole launch. `speed` (1–5) unpauses the continued
 game through the game's own `--auto_run` command file, without input events.
+`graphics` and `mods` are described [below](#private-user-directory).
 Without `inner` the loop stops at the first discrepancy.
 
 `candidate` must be a clean checkout on its own branch, separate from the
@@ -70,8 +72,8 @@ matches the frame of the former failure and dispatches the former function.
 
 Run one loop at a time: launches share a host-wide lease, and a launch that
 finds it taken ends its loop as incomplete. `SIGINT` or `SIGTERM` cancels a loop:
-the game, the agent and a running check are reaped and the settings, save and
-continuation are restored before it exits. Uncertain cleanup stops the loop and
+the game, the agent and a running check are reaped and the private user directory
+is removed before it exits. Uncertain cleanup stops the loop and
 is reported; resolve it before launching again.
 
 ### The assignment
@@ -104,55 +106,53 @@ merging that branch is a separate operator decision, and only
 Every live acquisition uses the operator-bound executable, libraries, scope,
 durations, remaining deadline and admitted output. [tools/live_session.py](../tools/live_session.py)
 owns the shared host-wide installation lease, the legacy lease path, offline-window
-markers, BetterDisplay isolation and windowed settings restoration.
+markers, BetterDisplay isolation and the private user directory.
 
 - Keep the physical display primary. Use the qualified `EU4 Test` display at
   1920×1200, HiDPI off, with a 1728×1117 window and 27 px margin. Keep the whole
   window there and enable the focus guard explicitly, including historical plans.
 - Refuse or terminate if isolation fails. Never activate EU4, fall back to the
   foreground, send global input or move unrelated windows.
-- Preserve and restore settings and clean up only owned processes. Retain actual
+- Leave the operator's files alone and clean up only owned processes. Retain actual
   placement, foreground activation, ownership, cleanup and restoration
   observations. Library presence and display availability prove no isolation.
 
-### Live settings prerequisite
+### Private user directory
 
-The pinned executable is the GOG build and uses its GOG user-data directory:
-`~/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt`. The
-live launch envelope and the capture/trace tools resolve that same path. A
-launch requires an existing, parseable `settings.txt` there (with `autosave`
-and the controlled `graphics` fields `fullScreen`, `borderless` and
-`size.x/y`); the loop refuses to start when it is absent or malformed and names
-the exact path. A known baseline for provisioning is retained at
-[`dsh/live-settings.txt`](live-settings.txt); when the file is absent the
-operator may copy that baseline into the user-data directory explicitly:
+The game normally keeps settings, saves and logs in the operator's
+`~/Documents/Paradox Interactive/Europa Universalis IV GOG`. Every live launch
+passes `--userdir` instead, and the game reads and writes only
+`<acquisition>/user`, which the envelope creates for that launch:
 
-```sh
-test -e "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt" ||
-  cp dsh/live-settings.txt \
-    "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt"
+| Content | Source |
+| --- | --- |
+| `settings.txt` | [`live-settings.txt`](live-settings.txt) with the situation's `graphics` values |
+| `dlc_load.json`, `mod/` | The situation's `mods`, by name. Their content stays in the operator's `mod/` and is only read |
+| `gfx/flags` | Copy of the operator's flag cache. Without one the game builds it with functions the shadow cannot attribute |
+| `save games/situation.eu4`, `continue_game.json` | `continue_save`, bound by digest |
+| `eu4_scenario_commands.txt` | `speed` |
+
+```json
+{"name": "venice-trees", "duration_ms": 105000, "max_bytes": 8589934592,
+ "limit_seconds": 120, "continue_save": "<save.eu4>",
+ "graphics": {"multi_sampling": 0, "draw_trees": "yes"}, "mods": []}
 ```
 
-The envelope does not search other directories or historical copies
-automatically. Every acquisition snapshots the original bytes, applies the
-windowed controls (`fullScreen=no`, `borderless=no`, `1728x1117`) and
-`autosave="NEVER"`, so a running game leaves the operator's autosaves alone, and
-restores the original on settlement; game-normalized unrelated fields and a
-game-normalized `borderless` value are handled without losing the original
-controlled values. Restoration conflicts keep the file and report an
-unsettled operational failure.
+`graphics` changes values of the `graphics` and `mapRenderingOptions` blocks.
+Window size, fullscreen, borderless and autosave are fixed, and a wrong name or
+value is refused before any launch. Without `mods` a launch uses "Proper 2K UI
+Enhanced"; `[]` runs the original interface. The scene belongs to the loop's
+configuration: the loop never varies it and the offline agent does not see it.
 
-### Pinned in-game scenario
-
-`continue_save` binds one save by digest. The envelope copies it into the GOG
-save directory, writes `continue_game.json` for that copy, and rechecks both at
-launch handoff, refusing symlinks and special files. After verified termination,
-or a refusal before launch, it restores the continuation file and then removes
-its working copy, the game's own backup of that copy and the command file. It
-never discards unexpected content: a changed save is copied to the acquisition's
-`display/` directory and verified before removal, and an edited continuation, a
-replaced entry or an uncertain termination is kept and reported as a restoration
-conflict.
+The launch is refused when a mod, the flag cache or the save is missing. It is
+terminated when the game opens a window without having written to its private
+directory. After verified termination the envelope compares the operator's
+`settings.txt` and `continue_game.json` with their state before the launch, moves
+the game's final `settings.txt` into the acquisition and removes the directory.
+An uncertain termination keeps it. `display-restoration.json` records the
+comparison, the effective graphics values and those the game replaced. A
+replaced value makes the run incomplete, because it did not show the requested
+scene: 1.37.5 turns `shadows=yes` into `no`.
 
 Confirm with two original GL launches that a new situation reaches the same
 gameplay boundary before relying on it, and keep both receipts while save, game,

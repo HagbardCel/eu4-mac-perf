@@ -91,36 +91,3 @@ before step 4 breaks half of the qualification.
 **Decision needed.** Whether to spend a validator revision on this, and whether the
 cases should then test the built-in translator together with the backend. Today a
 translator error and a backend error show up separately.
-
-## 3. Private user directory
-
-**What it would replace.** The live tools change the operator's `settings.txt`,
-`continue_game.json` and save folder for a run and restore them afterwards
-(`tools/live_session.py`).
-
-**Trial, 2027-01-02.** The original accepts `--userdir="<path>"`. Three runs of the
-Venice situation, with the normal protection of the operator's files still active:
-
-| Private directory | Result | Evidence |
-| --- | --- | --- |
-| Settings, save, commands | Stopped at presentation 9: without a flag cache the game builds one and calls `_GfxWriteTextureAsTGA`, which the shadow does not support | `dsh-gl-iedldn53` |
-| The same and `gfx/flags` | `clean_coverage`, 71 presentations | `dsh-gl-wny5v050` |
-| The same with other graphics settings (no multisampling, anisotropy 16, trees, detailed terrain) | 70 presentations match, then `_GfxDrawIndexedInstanced` is missing | `dsh-gl-08h8iffl` |
-
-The game read and wrote only the private directory. In the operator's directory nothing
-changed except the two files that the live tools rewrite and restore.
-
-**Benefits.** The operator's files are never touched. Each situation can bring its own
-graphics settings, which reaches functions the usual settings never call. Which of the
-four changed settings caused the new call was not isolated.
-
-**Open points.**
-
-- The trial ran without the operator's interface mod, which every earlier recorded run
-  used. Runs keep using it unless the situation names other mods.
-- The game set `shadows=yes` back to `no`. Settings have to be read back after a run and
-  recorded with the evidence.
-- If the option were ignored, the game would start with the operator's fullscreen
-  settings. The live tools must check that the private directory is in use, or refuse.
-
-**Decision.** Approved on 2027-01-02. This entry goes with the implementation.

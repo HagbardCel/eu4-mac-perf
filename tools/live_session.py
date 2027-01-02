@@ -2,8 +2,8 @@
 
 One owner for the bounded launch conditions shared by rendering capture and
 function observation: the host-wide lease, the qualified background display,
-the pinned display identities, windowed settings, the experiment deadline and
-the restoration receipts. The execution mechanism (direct native run or LLDB)
+the pinned display identities, the private user directory, the experiment
+deadline and the restoration receipts. The execution mechanism (direct native run or LLDB)
 stays with its existing owner.
 """
 
@@ -13,7 +13,6 @@ from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,11 +20,8 @@ import pwd
 import re
 import shutil
 import signal
-import stat
 import sys
-import tempfile
 import time
-import uuid
 import zipfile
 
 from tools import original_process, process
@@ -36,8 +32,18 @@ DEFAULT_DISPLAY = "EU4 Test"
 QUALIFIED_DISPLAY = original_process.QUALIFIED_DISPLAY
 DEFAULT_WINDOW = original_process.DEFAULT_WINDOW
 DEFAULT_MARGIN = original_process.DEFAULT_MARGIN
-# Console commands of a running situation, relative to the user data directory.
+# The operator's user directory. A launch reads mods and the flag cache from it
+# and writes nothing there: the game gets a private one.
+USER_DATA = Path.home() / "Documents/Paradox Interactive/Europa Universalis IV GOG"
+# The settings every launch starts from, and the blocks a situation may change
+# except for the values the display isolation depends on.
+BASELINE = Path(__file__).resolve().parents[1] / "dsh/live-settings.txt"
+GRAPHICS_BLOCKS = ("graphics", "mapRenderingOptions")
+ISOLATION_SETTINGS = ("fullScreen", "borderless")
+DEFAULT_MODS = ("Proper 2K UI Enhanced",)
+# The console commands of a running situation and its save, in that directory.
 COMMANDS = "eu4_scenario_commands.txt"
+SAVE = "save games/situation.eu4"
 
 
 class SessionError(RuntimeError):
@@ -48,15 +54,23 @@ class _DisplayUnavailable(SessionError):
     """The bound virtual display observation is eligible for one retry."""
 
 
-class _SettingsChanged(SessionError):
-    """The expected settings bytes changed before replacement occurred."""
-
-
 def restoration_ok(document: object) -> bool:
-    """Whether one restoration document records successful settings restore."""
+    """Whether one restoration document records the operator's files as they were."""
     return (isinstance(document, dict) and document.get("restored") is True
             and isinstance(document.get("primary"), dict)
             and document["primary"].get("restored") is True)
+
+
+def user_directory_problems(document: dict) -> list[str]:
+    """Why a launch did not run with the settings its situation asked for."""
+    record = document.get("user_directory")
+    if not isinstance(record, dict):
+        return []
+    problems = [f"the game replaced the requested graphics value of {name} with {value}"
+                for name, value in (record.get("overridden") or {}).items()]
+    if record.get("used") is not True:
+        problems.append("the game did not use its private user directory")
+    return problems
 
 
 CANCELLED_OUTCOME = "the outer launch envelope was cancelled"
@@ -68,25 +82,22 @@ def json_bytes(document: object) -> bytes:
 
 
 def failure_settlement(session: dict | None) -> tuple[bool, str, bool, bool]:
-    """Shared failure decision, settlement and owned-settings uncertainty."""
+    """Shared failure decision, settlement and user-directory uncertainty."""
     if not isinstance(session, dict):
         return False, "not_started", False, False
     launch_possible = session.get("launch_state", "not_started") != "not_started"
-    owned = (session.get("settings_owned") is True
-             and isinstance(session.get("settings"), dict))
-    uncertain = owned and session.get("restored") is not True
+    uncertain = "user_directory" in session and session.get("restored") is not True
     return (launch_possible or uncertain,
             "unsettled" if launch_possible else "not_started",
             session_settled(session), uncertain)
 
 
 def session_settled(session: dict | None) -> bool:
-    """Whether the owned process and settings facts establish live settlement."""
+    """Whether the process and user-directory facts establish live settlement."""
     if not isinstance(session, dict):
         return False
     state = session.get("launch_state")
-    owned = (session.get("settings_owned") is True
-             and isinstance(session.get("settings"), dict))
+    owned = "user_directory" in session
     restored = session.get("restored") is True
     return ((state == "terminated" and owned and restored)
             or (state == "not_started" and (not owned or restored)))
@@ -382,250 +393,64 @@ def display_result(result: dict, session: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Windowed settings preparation and restoration
+# The launch's private user directory
 # ---------------------------------------------------------------------------
 
-_UNCHECKED = object()
+def _graphics(text: str) -> dict[str, tuple[int, str]]:
+    """The graphics values of one settings file by name, with their line."""
+    values: dict[str, tuple[int, str]] = {}
+    blocks: list[str] = []
+    for number, line in enumerate(text.splitlines()):
+        name, _, value = (part.strip() for part in line.partition("="))
+        if value == "{":
+            blocks.append(name)
+        elif name == "}":
+            del blocks[-1:]
+        elif value and len(blocks) == 1 and blocks[0] in GRAPHICS_BLOCKS:
+            values[name] = (number, value)
+    return values
 
 
-def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED,
-                  reader=None) -> None:
-    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if expected is not _UNCHECKED:
-            if reader is None:
-                current = None
-                with suppress(FileNotFoundError):
-                    current = path.read_bytes()
-            else:
-                current = reader(path)
-            if current != expected:
-                raise _SettingsChanged("settings_changed: source changed before replacement")
-        os.replace(temporary, path)
-    except BaseException:
-        with suppress(OSError):
-            temporary.unlink()
-        raise
-    with suppress(OSError):
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+def settings_text(changes: dict) -> str:
+    """The baseline settings with one situation's graphics values."""
+    text = BASELINE.read_text(encoding="utf-8")
+    lines, known = text.splitlines(keepends=True), _graphics(text)
+    for name, value in dict(changes).items():
+        if name not in known or name in ISOLATION_SETTINGS:
+            raise SessionError(f"graphics_refused: a situation cannot set {name}")
+        number, former = known[name]
+        kind = "yes|no" if former in ("yes", "no") else r"\d+(\.\d+)?"
+        if re.fullmatch(kind, str(value)) is None:
+            raise SessionError(f"graphics_refused: {name} cannot be {value!r}")
+        lines[number] = lines[number].replace(f"={former}", f"={value}")
+    return "".join(lines)
 
 
-_CONTROLLED = {
-    "fullscreen": ("fullScreen", ("graphics",), "no"),
-    "borderless": ("borderless", ("graphics",), "no"),
-    "x": ("x", ("graphics", "size"), str(DEFAULT_WINDOW[0])),
-    "y": ("y", ("graphics", "size"), str(DEFAULT_WINDOW[1])),
-    # A running game would otherwise rotate the operator's autosaves.
-    "autosave": ("autosave", (), '"NEVER"'),
-}
-_BLOCKS = {"graphics": (), "size": ("graphics",)}
+def _overridden(requested: dict, effective: dict) -> dict:
+    """The requested graphics values that the game replaced."""
+    def same(name: str) -> bool:
+        wanted, found = str(requested[name]), effective.get(name)
+        with suppress(TypeError, ValueError):
+            return float(wanted) == float(found)
+        return wanted == found
+    return {name: effective.get(name) for name in requested if not same(name)}
 
 
-def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int, str]]]:
-    """Locate the controlled fields and their value spans in one settings scan."""
-    lines = text.splitlines(keepends=True)
-    fields: dict[str, tuple[int, int, int, str]] = {}
-    stack: list[str] = []
-    blocks = {"graphics": 0, "size": 0}
-    pending = None
-
-    def check_block(key):
-        scope = _BLOCKS.get(key)
-        if scope is None or tuple(stack) != scope:
-            return
-        blocks[key] += 1
-        if blocks[key] > 1:
-            raise SessionError(f"settings_malformed: duplicate {key} block")
-
-    def apply_braces(key, value):
-        first = True
-        for character in value:
-            if character == "{":
-                stack.append(key if first else "")
-                first = False
-            elif character == "}":
-                if not stack:
-                    raise SessionError("settings_malformed: unbalanced closing brace")
-                stack.pop()
-
-    for index, line in enumerate(lines):
-        content = line.partition("#")[0].strip()
-        if not content:
-            continue
-        if pending is not None:
-            if content != "{":
-                raise SessionError("settings_malformed: incomplete block opening")
-            if pending == "graphics" and stack or pending == "size" and \
-                    "graphics" in stack and tuple(stack) != _BLOCKS[pending]:
-                raise SessionError(f"settings_malformed: improperly nested {pending}")
-            check_block(pending)
-            stack.append(pending)
-            pending = None
-            continue
-        if content.startswith("}"):
-            count = content.count("}")
-            if content.replace("}", "").strip() or count > len(stack):
-                raise SessionError("settings_malformed: unbalanced closing brace")
-            del stack[-count:]
-            continue
-        match = re.match(r"^([A-Za-z0-9_]+)\s*=\s*(.*)$", content)
-        if match is None:
-            if "graphics" in stack:
-                raise SessionError("settings_malformed: unrecognised line")
-            apply_braces("", content)
-            continue
-        key, raw = match.group(1).casefold(), match.group(2)
-        value = raw.strip()
-        start = line.index(content) + match.start(2) + len(raw) - len(raw.lstrip())
-        if re.search(r"(?:^|\s)[A-Za-z0-9_]+\s*=", value):
-            raise SessionError("settings_malformed: multiple assignments on one line")
-        scope = _BLOCKS.get(key)
-        if (key == "graphics" and stack) or (key == "size" and
-                "graphics" in stack and tuple(stack) != scope):
-            raise SessionError(f"settings_malformed: improperly nested {key}")
-        if scope is not None and tuple(stack) == scope:
-            if value == "":
-                pending = key
-                continue
-            if value not in ("{", "{}"):
-                raise SessionError(f"settings_malformed: invalid {key} block")
-            check_block(key)
-            if value == "{":
-                stack.append(key)
-            continue
-        control = _CONTROLLED.get(key)
-        if control is not None:
-            name, wanted_scope, _ = control
-            if tuple(stack) == wanted_scope:
-                pattern = ("yes|no" if name in ("fullScreen", "borderless")
-                           else '"[A-Z_]+"' if name == "autosave" else r"\d+")
-                if name in fields or re.fullmatch(pattern, value) is None:
-                    raise SessionError(f"settings_malformed: invalid {name} field")
-                fields[name] = (index, start, start + len(value), value)
-                continue
-            if tuple(stack) in (("graphics",), ("graphics", "size")):
-                raise SessionError(f"settings_malformed: improperly nested {name}")
-        if value == "":
-            pending = key
-            continue
-        if value == "{}":
-            continue
-        apply_braces(key, value)
-    if pending is not None or stack:
-        raise SessionError("settings_malformed: unbalanced graphics block")
-    missing = [name for name, _, _ in _CONTROLLED.values() if name not in fields]
-    if missing:
-        raise SessionError("settings_malformed: missing " + ", ".join(missing))
-    return lines, fields
-
-
-def _controlled(fields: dict[str, tuple[int, int, int, str]] | None = None) -> dict[str, str]:
-    return {name: fields[name][3] if fields is not None else value
-            for name, _, value in _CONTROLLED.values()}
-
-
-def _replace_graphics_fields(lines: list[str],
-                             fields: dict[str, tuple[int, int, int, str]],
-                             values: dict[str, str]) -> str:
-    output = list(lines)
-    for name, _, _ in _CONTROLLED.values():
-        index, start, end, _ = fields[name]
-        line = output[index]
-        output[index] = line[:start] + values[name] + line[end:]
-    return "".join(output)
-
-
-def _read_settings(path: Path) -> tuple[bytes, list[str], dict[str, tuple[int, int, int, str]]]:
-    """Read and scan the one configured settings file, naming it in every refusal."""
-    if not path.is_file():
-        raise SessionError(
-            f"settings_missing: no settings.txt under {path.parent} (expected {path})")
-    try:
-        original = path.read_bytes()
-    except OSError as error:
-        raise SessionError(f"settings_unreadable: {path}: {error}") from error
-    try:
-        lines, fields = _scan_graphics(
-            original.decode("utf-8", errors="surrogateescape"))
-    except SessionError as error:
-        raise SessionError(f"{error}: {path}") from error
-    return original, lines, fields
-
-
-def capture_binding(*, deadline: float, limit: float, workspace: Path, files: dict,
-                    mode: str, game_arguments: list,
-                    continue_save: Path | None, speed: int | None = None) -> dict:
-    """The operator binding of one launch: every bound file is pinned by digest.
-
-    A loaded save starts paused; `speed` (1..5) starts it running instead.
-    """
-    arguments = list(game_arguments)
-    if speed is not None:
-        arguments.append(f"--auto_run={COMMANDS}")
-    if continue_save is not None and "--continuelastsave" not in arguments:
-        arguments.append("--continuelastsave")
-    arguments = original_process.launch_arguments(arguments)
-    return {"deadline": deadline, "limit": limit, "workspace": str(workspace),
-            "files": {key: [str(path), sha256_file(path)] for key, path in files.items()},
-            "mode": mode,
-            **({"gameArguments": arguments} if arguments else {}),
-            **({"speed": speed} if speed is not None else {}),
-            **({"continueSave": {"path": str(continue_save),
-                                 "sha256": sha256_file(continue_save)}}
-               if continue_save is not None else {})}
-
-
-def require_settings(path: Path | str | None = None) -> Path:
-    """The configured executable's user-data settings prerequisite."""
-    path = Path(path) if path is not None else original_process.DEFAULT_SETTINGS
-    _read_settings(path)
-    return path
-
-
-def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
-                              state: dict | None = None) -> dict:
-    """Scan, back up and apply the windowed controls without a second parse."""
-    path = Path(user_data) / "settings.txt"
-    original, lines, fields = _read_settings(path)
-    original_values = _controlled(fields)
-    wanted = _controlled()
-    changed = original_values != wanted
-    rewritten = original
-    if changed:
-        rewritten = _replace_graphics_fields(
-            lines, fields, wanted).encode("utf-8", errors="surrogateescape")
-    backup = Path(run_dir) / "display" / "settings.txt.original"
-    backup.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(backup, original)
-    record = {"changed": changed, "written": False, "path": str(path),
-              "backup": str(backup), "prepared": rewritten,
-              "original_sha256": sha256_bytes(original),
-              "prepared_sha256": sha256_bytes(rewritten),
-              "original_values": original_values}
-    if state is not None:
-        state["settings"] = record
-        state["settings_owned"] = True
-    if changed:
-        try:
-            _atomic_write(path, rewritten, expected=original)
-        except _SettingsChanged:
-            record["conflict"] = {"primary": "changed before replacement"}
-            raise
-        except BaseException:
-            # The replacement boundary may have been crossed before this error.
-            record["written"] = True
-            raise
-        record["written"] = True
-    return record
+def find_mods(names) -> dict[str, Path]:
+    """The descriptor of each named mod in the operator's user directory."""
+    found: dict[str, list[Path]] = {}
+    for path in sorted((USER_DATA / "mod").glob("*.mod")):
+        fields = dict(re.findall(r'(?m)^(name|path)="([^"\n]*)"',
+                                 path.read_text(encoding="utf-8", errors="replace")))
+        # A relative path would resolve in the private directory and load nothing.
+        content = Path(fields.get("path", ""))
+        if content.is_absolute() and content.is_dir():
+            found.setdefault(fields.get("name", ""), []).append(path)
+    for name in names:
+        if len(found.get(name, [])) != 1:
+            raise SessionError(f"mod_unavailable: {name!r} names "
+                               f"{len(found.get(name, []))} installed mods")
+    return {name: found[name][0] for name in names}
 
 
 def _save_metadata(path: Path) -> tuple[str, str]:
@@ -643,391 +468,130 @@ def _save_metadata(path: Path) -> tuple[str, str]:
     return date, f"{country} {date}".strip()
 
 
-def prepare_continuation(user_data: Path | str, binding: object, *,
-                         run_dir: Path | str, state: dict | None = None) -> dict:
-    """Install one pinned save and its continuation file, recording restoration."""
-    try:
-        path = Path(binding["path"]).expanduser()
-        digest = binding["sha256"]
-    except (KeyError, TypeError) as error:
-        raise SessionError(f"scenario_save_malformed: {error}") from error
-    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
-        raise SessionError("scenario_save_malformed: the pinned save digest is invalid")
-    if path.is_symlink() or not path.is_file():
-        raise SessionError(f"scenario_save_missing: {path}")
-    path = path.resolve()
-    if sha256_file(path) != digest:
-        raise SessionError("scenario_save_changed: the pinned save differs from its digest")
-    user_data = Path(user_data)
-    continue_path = user_data / "continue_game.json"
-    backup = Path(run_dir) / "display" / "continue_game.json.original"
-    original = _read_continuation(continue_path)
-    date, title = _save_metadata(path)
-    save_dir = user_data / "save games"
-    working = save_dir / f"EU4Scenario_{digest[:16]}_{uuid.uuid4().hex[:8]}.eu4"
-    prepared = json.dumps({
-        "title": title or path.stem,
-        "desc": "Pinned migration scenario",
-        "date": date,
-        "filename": f"save games/{working.name}",
-    }, indent=2).encode("utf-8") + b"\n"
-    record = {"path": str(continue_path), "backup": str(backup),
-              "original_sha256": None if original is None else sha256_bytes(original),
-              "existed": original is not None, "prepared": prepared,
-              "save_path": str(working), "save_sha256": digest,
-              "save_backup": str(Path(run_dir) / "display" / "scenario-working-save.changed.eu4")}
-    if state is not None:
-        state["continuation"] = record
-    try:
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        if original is not None:
-            _atomic_write(backup, original)
-        save_dir.mkdir(parents=True, exist_ok=True)
-        temporary = working.with_name(f".{working.name}.harness-tmp")
-        try:
-            shutil.copyfile(path, temporary)
-            if sha256_file(temporary) != digest:
-                raise SessionError("scenario_save_copy_failed: digest mismatch")
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, working)
-        finally:
-            with suppress(OSError):
-                temporary.unlink()
-        if original != prepared:
-            try:
-                _atomic_write(continue_path, prepared, expected=original,
-                              reader=_read_continuation)
-            except _SettingsChanged as error:
-                raise SessionError(f"scenario_changed: {continue_path}") from error
-    except BaseException:
-        with suppress(OSError):
-            if working.is_file() and not working.is_symlink():
-                working.unlink()
-        raise
-    return record
+def _prepare_user_directory(directory: Path, binding: dict) -> None:
+    """Write everything one launch reads from its user directory."""
+    directory.mkdir(parents=True)
+    (directory / "settings.txt").write_text(settings_text(binding.get("graphics", {})),
+                                            encoding="utf-8")
+    mods = find_mods(binding.get("mods", DEFAULT_MODS))
+    (directory / "mod").mkdir()
+    for path in mods.values():
+        shutil.copyfile(path, directory / "mod" / path.name)
+    (directory / "dlc_load.json").write_text(json.dumps(
+        {"enabled_mods": [f"mod/{path.name}" for path in mods.values()], "disabled_dlcs": []}))
+    # Without its flag cache the game builds one through functions the shadow
+    # cannot attribute.
+    flags = USER_DATA / "gfx/flags"
+    if not flags.is_dir():
+        raise SessionError(f"flag_cache_missing: start the game once to create {flags}")
+    shutil.copytree(flags, directory / "gfx/flags")
+    if binding.get("speed") is not None:
+        # `speed` unpauses, so no input is sent to the game.
+        (directory / COMMANDS).write_text(f"speed {binding['speed']}\n")
+    if binding.get("continueSave") is not None:
+        source, save = Path(binding["continueSave"]["path"]), directory / SAVE
+        save.parent.mkdir()
+        shutil.copyfile(source, save)
+        if sha256_file(save) != binding["continueSave"]["sha256"]:
+            raise SessionError("scenario_save_changed: the pinned save differs from its digest")
+        date, title = _save_metadata(save)
+        (directory / "continue_game.json").write_text(json.dumps(
+            {"title": title or source.stem, "desc": "Pinned migration scenario",
+             "date": date, "filename": SAVE}))
 
 
-def _open_regular(path: Path, label: str) -> tuple[int, os.stat_result]:
-    """Open one regular, non-symlink file without following or blocking."""
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        raise
-    except OSError as error:
-        raise SessionError(f"{label}_unavailable: {error}") from error
-    if not stat.S_ISREG(info.st_mode):
-        raise SessionError(f"{label}_unsafe: the file is not a regular file")
-    try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-                             | getattr(os, "O_NONBLOCK", 0))
-    except OSError as error:
-        raise SessionError(f"{label}_unreadable: {error}") from error
-    try:
-        opened = os.fstat(descriptor)
-        if not stat.S_ISREG(opened.st_mode) or \
-                (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
-            raise SessionError(f"{label}_unsafe: the file is not a regular file")
-        return descriptor, opened
-    except BaseException:
-        os.close(descriptor)
-        raise
+def _operator_files() -> dict[str, str | None]:
+    """The digests of the operator's files that the game would rewrite."""
+    return {name: sha256_file(path) if (path := USER_DATA / name).is_file() else None
+            for name in ("settings.txt", "continue_game.json")}
 
 
-def _read_regular(path: Path, label: str) -> tuple[bytes, os.stat_result]:
-    descriptor, opened = _open_regular(path, label)
+@contextmanager
+def user_directory(session: dict, *, cancelled=lambda: False,
+                   receipt_root: Path | None = None):
+    """Own the launch's private user directory and verify the operator's stayed untouched."""
+    root = Path(session["root"])
+    if cancelled():
+        raise SessionError("the bounded session closed before settings")
+    check_manual_game(session["launch_request"]["executable"])
+    if cancelled():
+        raise SessionError("the bounded session closed before settings")
+    directory, before = Path(session["launch_request"]["user_directory"]), _operator_files()
+    session.update(launch_state="not_started", user_directory=directory)
     try:
-        data = bytearray()
-        while chunk := os.read(descriptor, 1 << 20):
-            data.extend(chunk)
-        return bytes(data), opened
-    except OSError as error:
-        raise SessionError(f"{label}_unreadable: {error}") from error
+        _prepare_user_directory(directory, session["binding"])
+        if cancelled():
+            raise SessionError("the bounded session was cancelled before launch")
+        yield session
     finally:
-        os.close(descriptor)
+        state = session.get("launch_state", "uncertain")
+        ended = state in ("terminated", "not_started")
+        changed = [name for name, digest in _operator_files().items() if digest != before[name]]
+        receipt = dict(
+            restored=ended and not changed,
+            primary={"path": str(USER_DATA), "restored": ended and not changed,
+                     "reason": "the operator's files changed during the launch" if changed
+                     else "untouched" if ended else "termination unestablished",
+                     **({"changed": changed} if changed else {})})
+        if state == "terminated":
+            settings = directory / "settings.txt"
+            effective = {name: value for name, (_, value) in _graphics(
+                settings.read_text(encoding="utf-8", errors="replace")
+                if settings.is_file() else "").items()}
+            receipt["user_directory"] = {
+                "used": original_process.user_directory_used(directory), "graphics": effective,
+                "overridden": _overridden(session["binding"].get("graphics", {}), effective)}
+            if settings.is_file():
+                os.replace(settings, root / "settings.txt")
+        if ended:
+            shutil.rmtree(directory, ignore_errors=True)
+        if len(session.get("display_preflight", [])) == 2:
+            receipt["display_preflight"] = session["display_preflight"]
+        receipt["cancelled"] = bool(cancelled())
+        destination = Path(receipt_root) if receipt_root is not None else root
+        (destination / "display-restoration.json").write_text(json.dumps(receipt))
+        session["restored"] = receipt["restored"]
 
 
-def _digest_descriptor(descriptor: int) -> str:
-    os.lseek(descriptor, 0, os.SEEK_SET)
-    digest = hashlib.sha256()
-    while chunk := os.read(descriptor, 1 << 20):
-        digest.update(chunk)
-    return digest.hexdigest()
+# ---------------------------------------------------------------------------
+# One bounded launch
+# ---------------------------------------------------------------------------
 
+def capture_binding(*, deadline: float, limit: float, workspace: Path, files: dict,
+                    mode: str, game_arguments: list,
+                    continue_save: Path | None, speed: int | None = None,
+                    graphics: dict | None = None, mods: list | None = None) -> dict:
+    """The operator binding of one launch: every bound file is pinned by digest.
 
-def _copy_descriptor_temp(descriptor: int, destination: Path) -> Path:
-    """Copy a verified descriptor into a fresh file in the destination directory."""
-    os.lseek(descriptor, 0, os.SEEK_SET)
-    output, name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(output, "wb") as target:
-            while chunk := os.read(descriptor, 1 << 20):
-                target.write(chunk)
-            target.flush()
-            os.fsync(target.fileno())
-        return temporary
-    except BaseException:
-        with suppress(OSError):
-            temporary.unlink()
-        raise
-
-
-def _staged_save_unchanged(path: Path, opened: os.stat_result, digest: str) -> bool:
-    try:
-        current, current_info = _open_regular(path, "scenario_staged_save")
-    except (OSError, SessionError):
-        return False
-    try:
-        current_digest = _digest_descriptor(current)
-    except OSError:
-        return False
-    finally:
-        os.close(current)
-    return ((current_info.st_dev, current_info.st_ino) == (opened.st_dev, opened.st_ino)
-            and current_digest == digest)
-
-
-def _read_continuation(path: Path) -> bytes | None:
-    try:
-        return _read_regular(path, "scenario_continuation")[0]
-    except FileNotFoundError:
-        return None
-
-
-def _staged_save_digest(path: Path) -> str:
-    try:
-        descriptor, _ = _open_regular(path, "scenario_staged_save")
-    except FileNotFoundError as error:
-        raise SessionError(f"scenario_staged_save_unavailable: {error}") from error
-    try:
-        return _digest_descriptor(descriptor)
-    except OSError as error:
-        raise SessionError(f"scenario_staged_save_unreadable: {error}") from error
-    finally:
-        os.close(descriptor)
-
-
-def prepare_commands(user_data: Path, speed: int, *, state: dict) -> None:
-    """Install the console commands the original runs when its map view starts.
-
-    `speed` unpauses, so no input is sent to the game.
+    A loaded save starts paused; `speed` (1..5) starts it running instead.
+    `graphics` changes values of the baseline settings and `mods` replaces the
+    default mods.
     """
-    path, payload = user_data / COMMANDS, f"speed {speed}\n".encode()
-    try:
-        with path.open("xb") as stream:
-            state["commands"] = (path, payload)
-            stream.write(payload)
-    except FileExistsError as error:
-        raise SessionError(f"scenario_commands_exist: {path}") from error
-
-
-def remove_commands(path: Path, payload: bytes) -> dict:
-    """Remove the owned command file unless something else replaced it."""
-    try:
-        if path.is_symlink() or path.read_bytes() != payload:
-            return {"path": str(path), "restored": False, "conflict": True}
-        path.unlink()
-    except OSError as error:
-        return {"path": str(path), "restored": False, "error": str(error)}
-    return {"path": str(path), "restored": True}
-
-
-def restore_continuation(record: dict) -> dict:
-    """Restore an unchanged continuation file and remove the owned working save."""
-    path, backup = Path(record["path"]), Path(record["backup"])
-    if record.get("existed") is True:
-        if not backup.is_file():
-            raise SessionError(f"scenario_backup_missing: cannot restore {path}")
-        original = backup.read_bytes()
-        if sha256_bytes(original) != record.get("original_sha256"):
-            raise SessionError(f"scenario_backup_corrupt: backup digest mismatch for {path}")
-    else:
-        original = None
-    base = {"path": str(path), "backup": str(backup),
-            "save_path": record["save_path"]}
-    result = {"restored": False, "reason": "termination unestablished"}
-    try:
-        current = _read_continuation(path)
-    except SessionError as error:
-        result.update(reason="conflict", conflict=True,
-                      continuation_conflict=str(error))
-    else:
-        prepared = record.get("prepared")
-        if current == original:
-            result.update(restored=True, reason="already_original")
-        elif current == prepared:
-            try:
-                if original is None:
-                    if _read_continuation(path) != current:
-                        raise SessionError(
-                            "scenario_continuation_changed: the continuation file changed")
-                    path.unlink(missing_ok=True)
-                else:
-                    _atomic_write(path, original, expected=current,
-                                  reader=_read_continuation)
-            except SessionError as error:
-                result.update(reason="conflict", conflict=True,
-                              continuation_conflict=str(error))
-            except OSError as error:
-                result.update(reason="restore_unverified", error=str(error))
-            else:
-                try:
-                    actual = _read_continuation(path)
-                except SessionError as error:
-                    result.update(reason="conflict", conflict=True,
-                                  continuation_conflict=str(error))
-                else:
-                    verified = actual == original
-                    result.update(restored=verified,
-                                  reason="restored" if verified else "restore_unverified")
-        else:
-            result.update(reason="conflict", conflict=True)
-    working = Path(record["save_path"])
-    try:
-        info = working.lstat()
-    except FileNotFoundError:
-        info = None
-    except OSError as error:
-        result.update(restored=False, save_error=str(error))
-    else:
-        if info is not None and not stat.S_ISREG(info.st_mode):
-            result.update(restored=False, reason="conflict", conflict=True,
-                          save_conflict="the staged save is not a regular file")
-        elif info is not None:
-            try:
-                descriptor, opened = _open_regular(working, "scenario_staged_save")
-            except (OSError, SessionError) as error:
-                result.update(restored=False, reason="conflict", conflict=True,
-                              save_conflict=str(error))
-            else:
-                try:
-                    digest = _digest_descriptor(descriptor)
-                    if not _staged_save_unchanged(working, opened, digest):
-                        result.update(restored=False, reason="conflict", conflict=True,
-                                      save_conflict="the staged save was replaced or changed during cleanup")
-                    else:
-                        try:
-                            changed = digest != record.get("save_sha256")
-                            if changed:
-                                result["save_changed"] = True
-                            if result.get("restored") is True:
-                                if changed:
-                                    temporary = _copy_descriptor_temp(
-                                        descriptor, Path(record["save_backup"]))
-                                    if not _staged_save_unchanged(working, opened, digest):
-                                        with suppress(OSError):
-                                            temporary.unlink()
-                                        result.update(restored=False, reason="conflict",
-                                                      conflict=True, save_kept=True,
-                                                      save_conflict="the staged save was replaced or changed during cleanup")
-                                    else:
-                                        try:
-                                            os.replace(temporary, record["save_backup"])
-                                        except OSError:
-                                            with suppress(OSError):
-                                                temporary.unlink()
-                                            raise
-                                        result["save_backup"] = record["save_backup"]
-                                        if not _staged_save_unchanged(working, opened, digest):
-                                            result.update(restored=False, reason="conflict",
-                                                          conflict=True, save_kept=True,
-                                                          save_conflict="the staged save was replaced or changed during cleanup")
-                                        else:
-                                            working.unlink()
-                                            result["save_removed"] = True
-                                elif not _staged_save_unchanged(working, opened, digest):
-                                    result.update(restored=False, reason="conflict",
-                                                  conflict=True, save_kept=True,
-                                                  save_conflict="the staged save was replaced or changed during cleanup")
-                                else:
-                                    working.unlink()
-                                    result["save_removed"] = True
-                            else:
-                                result["save_kept"] = True
-                        except OSError as error:
-                            result.update(restored=False, save_error=str(error), save_kept=True)
-                except OSError as error:
-                    result.update(restored=False, reason="conflict", conflict=True,
-                                  save_conflict=str(error))
-                finally:
-                    os.close(descriptor)
-    # The game copies an ironman save before rewriting it; the name is unique to the run.
-    copied = working.with_name(f"{working.stem}_Backup{working.suffix}")
-    if result.get("restored") is True and copied.is_file() and not copied.is_symlink():
-        try:
-            copied.unlink()
-        except OSError as error:
-            result.update(restored=False, save_error=str(error))
-    return {**base, **result}
-
-
-def restore_settings(record: dict, *, game_normalized: bool = False) -> dict:
-    """Restore controlled values; borderless tolerance only after verified termination."""
-    path, backup = Path(record["path"]), Path(record["backup"])
-    if not backup.is_file():
-        raise SessionError(f"settings_backup_missing: cannot restore {path}")
-    original = backup.read_bytes()
-    if sha256_bytes(original) != record.get("original_sha256"):
-        raise SessionError(f"settings_backup_corrupt: backup digest mismatch for {path}")
-    original_values = record.get("original_values")
-    if not isinstance(original_values, dict):
-        raise SessionError(f"settings_record_malformed: no original values for {path}")
-    try:
-        current = path.read_bytes()
-    except FileNotFoundError:
-        current = None
-    except OSError as exc:
-        raise SessionError(f"settings_unreadable: {exc}") from exc
-
-    base = {"path": str(path), "backup": str(backup),
-            "original_sha256": sha256_bytes(original)}
-
-    def state(restored: bool, **extra) -> dict:
-        return {**base, "restored": restored, **extra}
-
-    def conflict() -> dict:
-        return {**base, "restored": False, "conflict": True,
-                "expected_sha256": record.get("prepared_sha256"),
-                "current_sha256": None if current is None else sha256_bytes(current)}
-
-    if current == original:
-        return state(True, reason="already_original", sha256=sha256_bytes(original))
-    if current is None or sha256_bytes(current) == record.get("prepared_sha256"):
-        expected = original
-    else:
-        try:
-            lines, fields = _scan_graphics(
-                current.decode("utf-8", errors="surrogateescape"))
-        except (SessionError, UnicodeError):
-            return conflict()
-        values = _controlled(fields)
-        if values == original_values:
-            return state(True, reason="controlled_fields_already_original",
-                         preserved_unrelated_changes=current != original,
-                         sha256=sha256_bytes(current))
-        wanted = _controlled()
-        if any(values.get(name) != wanted[name]
-               for name in wanted if name != "borderless" or not game_normalized):
-            return conflict()
-        expected = _replace_graphics_fields(
-            lines, fields, original_values).encode("utf-8", errors="surrogateescape")
-    try:
-        _atomic_write(path, expected, expected=current)
-        actual = path.read_bytes()
-    except (OSError, SessionError) as error:
-        return state(False, reason="restore_unverified", blocked=str(error))
-    verified = actual == expected
-    return state(
-        verified,
-        reason=("restored" if expected == original else "controlled_fields_restored")
-        if verified else "restore_unverified",
-        preserved_unrelated_changes=expected != original and actual != original,
-        sha256=sha256_bytes(actual))
+    arguments = list(game_arguments)
+    if speed is not None:
+        arguments.append(f"--auto_run={COMMANDS}")
+    if continue_save is not None and "--continuelastsave" not in arguments:
+        arguments.append("--continuelastsave")
+    arguments = original_process.launch_arguments(arguments)
+    return {"deadline": deadline, "limit": limit, "workspace": str(workspace),
+            "files": {key: [str(path), sha256_file(path)] for key, path in files.items()},
+            "mode": mode,
+            **({"gameArguments": arguments} if arguments else {}),
+            **({"speed": speed} if speed is not None else {}),
+            **({"graphics": graphics} if graphics else {}),
+            **({"mods": mods} if mods is not None else {}),
+            **({"continueSave": {"path": str(continue_save),
+                                 "sha256": sha256_file(continue_save)}}
+               if continue_save is not None else {})}
 
 
 def scenario_metadata(binding: dict) -> dict:
-    """The effective pinned-save and game-argument identity of one binding."""
-    scenario = {}
+    """The effective settings, mod, save and argument identity of one binding."""
+    graphics = binding.get("graphics", {})
+    scenario = {"settings_sha256": sha256_bytes(settings_text(graphics).encode()),
+                "mods": {name: sha256_file(path) for name, path in
+                         find_mods(binding.get("mods", DEFAULT_MODS)).items()},
+                **({"graphics": graphics} if graphics else {})}
     arguments = original_process.launch_arguments(binding.get("gameArguments"))
     if arguments:
         scenario["arguments"] = arguments
@@ -1051,7 +615,7 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
     paths = {key: Path(pair[0]) for key, pair in binding["files"].items()}
     session = state if state is not None else {}
     session.update(deadline=deadline, limit=limit, root=Path(root), restored=False,
-                   settings_owned=False, launch_state="not_started")
+                   launch_state="not_started", binding=binding)
     remaining, helper_deadline = budget(deadline, limit)
     if cancelled() or remaining < 15:
         raise SessionError("the bounded session closed before preparation")
@@ -1079,9 +643,8 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             pixel_height=int(screen["pixel_height"]),
             arguments=binding.get("gameArguments"),
             handle_sigterm=False, cancelled=cancelled, deadline=helper_deadline)
-        scenario = scenario_metadata(binding)
-        if scenario:
-            launch_request["scenario"] = scenario
+        launch_request.update(scenario=scenario_metadata(binding),
+                              user_directory=str(Path(root).resolve() / "user"))
         if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
                for key, role in (("placement_library", "placement"),
                                  ("isolation_library", "isolate"),
@@ -1090,112 +653,4 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
         if cancelled() or close_to(deadline, limit, 15):
             raise SessionError("the bounded session closed before settings preparation")
         session.update(lease_fds=(lease_fd, live_fd), launch_request=launch_request)
-        if binding.get("continueSave") is not None:
-            session["continue_save"] = binding["continueSave"]
-        session["speed"] = binding.get("speed")
         yield session
-
-
-@contextmanager
-def settings(session: dict, *, cancelled=lambda: False,
-             receipt_root: Path | None = None):
-    """Own the configured executable's settings for the launch interval and restore them."""
-    root = Path(session["root"])
-    destination = Path(receipt_root) if receipt_root is not None else root
-    user_data = original_process.DEFAULT_SETTINGS.parent
-    if cancelled():
-        raise SessionError("the bounded session closed before settings")
-    check_manual_game(session["launch_request"]["executable"])
-    if cancelled():
-        raise SessionError("the bounded session closed before settings")
-    session["launch_state"] = "not_started"
-    try:
-        record = prepare_windowed_settings(user_data, run_dir=root, state=session)
-        continuation = None
-        if session.get("continue_save") is not None:
-            continuation = prepare_continuation(
-                user_data, session["continue_save"], run_dir=root, state=session)
-        if session.get("speed") is not None:
-            prepare_commands(user_data, session["speed"], state=session)
-        if cancelled():
-            raise SessionError("the bounded session was cancelled before launch")
-        try:
-            conflict = {"primary": "primary settings changed before launch"} \
-                if Path(record["path"]).read_bytes() != record.get("prepared") else {}
-        except OSError as error:
-            conflict = {"primary": f"settings_unreadable: {error}"}
-        if continuation is not None:
-            try:
-                current = _read_continuation(Path(continuation["path"]))
-            except SessionError as error:
-                conflict["continuation"] = str(error)
-            else:
-                if current != continuation["prepared"]:
-                    conflict["continuation"] = "scenario continuation changed before launch"
-            try:
-                staged = _staged_save_digest(Path(continuation["save_path"]))
-            except SessionError as error:
-                conflict["save"] = str(error)
-            else:
-                if staged != continuation["save_sha256"]:
-                    conflict["save"] = "scenario staged save differs from its digest"
-        if conflict:
-            record["conflict"] = {**(record.get("conflict") or {}), **conflict}
-            if "continuation" in conflict or "save" in conflict:
-                raise SessionError("scenario_changed: shared scenario state changed before launch")
-            raise SessionError("settings_changed: shared settings changed before launch")
-        yield session
-    finally:
-        record = session.get("settings")
-        if record:
-            launch_state = session.get("launch_state", "uncertain")
-            conflict = record.get("conflict") if isinstance(record.get("conflict"), dict) else {}
-            primary = {"restored": False, "reason": "termination unestablished"}
-            if launch_state == "not_started" and conflict.get("primary"):
-                primary = {"restored": False, "conflict": True,
-                           "reason": "settings_changed_before_launch"}
-            elif launch_state == "not_started" and not record.get("written"):
-                primary = {"restored": True, "reason": "not_started"}
-            elif launch_state in ("terminated", "not_started"):
-                try:
-                    primary = restore_settings(
-                        record, game_normalized=launch_state == "terminated")
-                except (OSError, SessionError) as error:
-                    primary = {"restored": False, "error": str(error)}
-            primary.update(path=record["path"], backup=record["backup"])
-            continuation = session.get("continuation")
-            continuation_result = None
-            if continuation:
-                if launch_state in ("terminated", "not_started"):
-                    try:
-                        continuation_result = restore_continuation(continuation)
-                    except (OSError, SessionError) as error:
-                        continuation_result = {
-                            "restored": False, "error": str(error),
-                            "path": continuation.get("path"),
-                            "backup": continuation.get("backup"),
-                            "save_path": continuation.get("save_path")}
-                else:
-                    continuation_result = {
-                        "restored": False, "reason": "termination unestablished",
-                        "path": continuation.get("path"),
-                        "backup": continuation.get("backup"),
-                        "save_path": continuation.get("save_path")}
-            commands = None
-            if session.get("commands"):
-                commands = remove_commands(*session["commands"]) \
-                    if launch_state in ("terminated", "not_started") else \
-                    {"restored": False, "reason": "termination unestablished"}
-            restored = bool(primary.get("restored") is True and not conflict and
-                            all(part is None or part.get("restored") is True
-                                for part in (continuation_result, commands)))
-            receipt = dict(restored=restored, primary=primary, cancelled=bool(cancelled()))
-            if commands is not None:
-                receipt["commands"] = commands
-            if continuation_result is not None:
-                receipt["continuation"] = continuation_result
-            if len(session.get("display_preflight", [])) == 2:
-                receipt["display_preflight"] = session["display_preflight"]
-            (destination / "display-restoration.json").write_text(json.dumps(receipt))
-            session["restored"] = restored
-

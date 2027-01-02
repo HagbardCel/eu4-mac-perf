@@ -13,10 +13,11 @@ discrepancy and 2 otherwise.
 loop.json names executable, capture_library, placement_library, isolate_library,
 window_probe and candidate (the checkout to correct), deadline_seconds and a
 list of situations, each with name, duration_ms, max_bytes and limit_seconds
-(15..120) and optionally continue_save, game_arguments and speed (1..5, which
-starts a loaded save running instead of paused). `inner` is optional:
+(15..120) and optionally continue_save, game_arguments, speed (1..5, which
+starts a loaded save running instead of paused), graphics (values that replace
+those of dsh/live-settings.txt) and mods (names; the default mods if absent). `inner` is optional:
 corrections (assignments per loop), checks and minutes (per assignment). The
-launch needs the same display isolation and settings as every live acquisition.
+launch needs the same display isolation as every live acquisition.
 The library is built from this checkout plus the candidate's editable bodies.
 """
 from __future__ import annotations
@@ -56,8 +57,10 @@ def load(path: Path) -> dict:
     for situation in config["situations"]:
         if not {"name", "duration_ms", "max_bytes", "limit_seconds"} <= set(situation) \
                 <= {"name", "duration_ms", "max_bytes", "limit_seconds",
-                    "continue_save", "game_arguments", "speed"}:
+                    "continue_save", "game_arguments", "speed", "graphics", "mods"}:
             raise ValueError("a situation names unknown or missing fields")
+        live_session.settings_text(situation.get("graphics", {}))
+        live_session.find_mods(situation.get("mods", live_session.DEFAULT_MODS))
         if "speed" in situation and (situation["speed"] not in range(1, 6)
                                      or "continue_save" not in situation):
             raise ValueError("speed is 1 to 5 and needs continue_save")
@@ -82,7 +85,8 @@ def operator(config: dict, situation: dict, deadline: float, library: Path) -> d
         files={role: Path(config[key]).resolve() for key, role in FILES.items()},
         mode="gl-shadow", game_arguments=situation.get("game_arguments", []),
         continue_save=None if save is None else Path(save).resolve(),
-        speed=situation.get("speed"))
+        speed=situation.get("speed"), graphics=situation.get("graphics"),
+        mods=situation.get("mods"))
     binding["candidateGl"] = {"path": str(library), "root": str(candidate / ".build"),
                               "workspace": str(candidate)}
     return binding
@@ -221,7 +225,6 @@ def main(argv: list[str] | None = None) -> int:
         pinned = json.loads(original_process.TARGET.read_text())["sha256"]
         if sha256_file(Path(config["executable"])) != pinned:
             raise ValueError("the executable is not the pinned original")
-        live_session.require_settings()
         deadline = time.time() + config["deadline_seconds"]
         candidate = Path(config["candidate"]).resolve()
         library = build(candidate, deadline)

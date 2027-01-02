@@ -134,6 +134,16 @@ class ShadowLoopTests(unittest.TestCase):
             path.write_text(json.dumps({**settings, "retries": 3}))
             with self.assertRaisesRegex(ValueError, "requires exactly"):
                 shadow_loop.load(path)
+            # A scene's settings reach its launch; a wrong one is refused before any launch.
+            scene = settings["situations"][0]
+            scene.update(graphics={"multi_sampling": 0}, mods=[])
+            path.write_text(json.dumps(settings))
+            binding = shadow_loop.operator(shadow_loop.load(path), scene, 0, Path("library"))
+            self.assertEqual((binding["graphics"], binding["mods"]), ({"multi_sampling": 0}, []))
+            scene["graphics"] = {"fullScreen": "yes"}
+            path.write_text(json.dumps(settings))
+            with self.assertRaisesRegex(live_session.SessionError, "graphics_refused"):
+                shadow_loop.load(path)
 
 
 if __name__ == "__main__":

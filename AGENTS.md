@@ -70,8 +70,8 @@ Each test checks a real, existing risk; aim for the fewest sensible tests. Exten
 
 The outer loop launches EU4. External agents may also launch it, for harness work and evaluation; the offline agent never does. Launches need no approval, authorization or quota and may be repeated after a failure. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](dsh/README.md#background-isolation), which protect the operator's machine.
 
-- Never bypass isolation: refuse or terminate on failure, never activate EU4, send global input or move unrelated windows. Preserve and restore settings and clean up only owned processes.
-- Never launch EU4 around the live tools. After an isolation or settings restoration failure, stop, report it and do not launch again until the machine is restored.
+- Never bypass isolation: refuse or terminate on failure, never activate EU4, send global input or move unrelated windows. Every launch uses a private user directory; leave the operator's files alone and clean up only owned processes.
+- Never launch EU4 around the live tools. After an isolation failure or a change to the operator's files, stop, report it and do not launch again until the machine is restored.
 - Continue through scientific disagreements.
 - Candidate code cannot change trusted launch or acceptance. Only the validator issues verdicts.
 

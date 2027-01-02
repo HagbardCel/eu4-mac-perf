@@ -509,7 +509,7 @@ class TraceRequestTests(unittest.TestCase):
                 window_size="1728x1117", margin="27", display_origin="1728,0",
                 display_size="1920x1200", window_probe=None)
         request.update(function="GfxSetConstantBuffer", rva="0x15ec36a",
-                       registers=["rdi"], memory=[{"name": "context", "size": 304}])
+                       user_directory=str(root / "user"), registers=["rdi"], memory=[{"name": "context", "size": 304}])
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         return root, exe, request, dead.pid
@@ -635,7 +635,6 @@ class TraceRequestTests(unittest.TestCase):
             with (support.patch_live(mocks),
                   mock.patch.object(trace.live_session, "_identifier", return_value=None),
                   mock.patch.object(trace.original_process, "TARGET", target),
-                  mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", primary),
                   mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
                   mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
                   mock.patch.object(trace.original_process.process, "run",
@@ -868,7 +867,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                        mock.patch.object(trace.artifacts, "verify_snapshot"))
     with (support.patch_live(mocks),
           mock.patch.object(trace.original_process, "TARGET", target),
-          mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", primary),
+          mock.patch.object(trace.original_process, "user_directory_used", return_value=True),
           mock.patch.object(trace.original_process, "_library_uuid",
                             return_value=MODULE_UUID),
           mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
@@ -1695,8 +1694,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 restoration = json.loads(
                     (root / "display-restoration.json").read_text())
                 self.assertFalse(restoration["restored"])
-                primary = Path(restoration["primary"]["path"])
-                self.assertNotEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
+                self.assertTrue((root / "user/settings.txt").is_file())
                 fresh = _cold_report(evidence, root)
                 reopened = _cold_report(evidence, root)
                 self.assertFalse(fresh["ok"])
@@ -1762,102 +1760,52 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertIn("restoration record failed",
                       " ".join(result["operational"]["problems"]))
 
-    def test_settings_failure_after_replacement_restores_or_retains_recovery(self):
-        change = lambda text: text.replace(b"language=english", b"language=german")
-        for edit in (None, change):
-            with self.subTest(changed=edit is not None):
-                with support.settings_readback_failure(edit) as failed:
-                    refused = produce(self, mode="gl", evidence=self.evidence())
-                assert_settled_refusal(self, refused, "readback failed")
-                restored = failed["path"].read_bytes()
-                self.assertIn(b"fullScreen=yes", restored)
-                if edit is None:
-                    self.assertEqual(restored, support.SETTINGS_ORIGINAL)
-                else:
-                    self.assertIn(b"language=german", restored)
-
-    def test_envelope_owner_controls_lldb_settings_restoration(self):
-        for case in ("conflict", "cancelled"):
+    def test_envelope_owner_checks_the_operator_files(self):
+        for case in ("changed", "cancelled"):
             with self.subTest(case=case):
                 evidence = self.evidence()
-
-                def change(path, case=case):
-                    text = path.read_bytes()
-                    path.write_bytes(
-                        text.replace(b"x=1728", b"x=1280")
-                        if case == "conflict" else
-                        text.replace(b"language=english", b"language=german"))
-
-                result = produce(self, mode="gl", evidence=evidence,
-                                 settings_change=change,
-                                 cancel_during_run=case == "cancelled")
+                result = produce(
+                    self, mode="gl", evidence=evidence,
+                    settings_change=(lambda path: path.write_bytes(b"changed"))
+                    if case == "changed" else None,
+                    cancel_during_run=case == "cancelled")
                 root = Path(result["acquisition"])
-                restoration = json.loads(
-                    (root / "display-restoration.json").read_text())
-                primary = Path(restoration["primary"]["path"])
-                if case == "conflict":
-                    self.assertFalse(result["ok"])
-                    self.assertFalse(restoration["restored"])
-                    self.assertTrue(restoration["primary"]["conflict"])
-                    self.assertIn(b"x=1280", primary.read_bytes())
-                else:
-                    lifecycle = json.loads(
-                        (root / "native/lifecycle.json").read_text())
-                    self.assertTrue(lifecycle["interrupted"])
-                    self.assertTrue(restoration["restored"])
-                    self.assertTrue(restoration["cancelled"])
-                    self.assertIn(b"language=german", primary.read_bytes())
-                    self.assertIn(b"fullScreen=yes", primary.read_bytes())
-                    self.assertFalse(result["ok"])
-                    self.assertIn("cancelled",
-                                  " ".join(result["operational"]["problems"]))
-                    self.assert_reopened(evidence, root, result)
+                restoration = json.loads((root / "display-restoration.json").read_text())
+                self.assertFalse(result["ok"])
+                self.assertEqual((restoration["restored"], restoration["cancelled"]),
+                                 (case == "cancelled", case == "cancelled"))
+                if case == "cancelled":
+                    self.assertTrue(json.loads(
+                        (root / "native/lifecycle.json").read_text())["interrupted"])
+                    self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
+                self.assert_reopened(evidence, root, result)
 
-    def test_sigterm_before_launch_restores_settings(self):
-        real_prepare = trace.live_session.prepare_windowed_settings
+    def test_sigterm_before_launch_is_settled(self):
+        real_prepare = trace.live_session._prepare_user_directory
         real_snapshot = trace.artifacts.snapshot
         real_run = trace.original_process.process.run
-        for case in ("mutation", "candidate", "spawn", "spawn_failure"):
+        def cancel_before_spawn(command, **options):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return real_run(command, **options)
+        for case, patch in (
+                ("directory", mock.patch.object(
+                    trace.live_session, "_prepare_user_directory",
+                    side_effect=support.cancel_on_return(real_prepare))),
+                ("candidate", mock.patch.object(
+                    trace.artifacts, "snapshot",
+                    side_effect=support.cancel_on_return(real_snapshot))),
+                ("spawn", mock.patch.object(
+                    trace.original_process.process, "run", side_effect=cancel_before_spawn)),
+                ("spawn_failure", mock.patch.object(
+                    trace.original_process.process, "run",
+                    side_effect=OSError("LLDB spawn failed")))):
             with self.subTest(case=case):
-                seen = {"path": None}
-
-                def prepare(*args, _case=case, **kwargs):
-                    result = real_prepare(*args, **kwargs)
-                    seen["path"] = Path(result["path"])
-                    if _case == "mutation":
-                        os.kill(os.getpid(), signal.SIGTERM)
-                    return result
-
-                def cancel_before_spawn(command, **options):
-                    os.kill(os.getpid(), signal.SIGTERM)
-                    return real_run(command, **options)
-
-                with contextlib.ExitStack() as stack:
-                    stack.enter_context(mock.patch.object(
-                        trace.live_session, "prepare_windowed_settings",
-                        side_effect=prepare))
-                    if case == "candidate":
-                        stack.enter_context(mock.patch.object(
-                            trace.artifacts, "snapshot",
-                            side_effect=support.cancel_on_return(real_snapshot)))
-                    refused = produce(
-                        self, mode="gl-live" if case == "candidate" else "gl",
-                        evidence=self.evidence(),
-                        patch=(mock.patch.object(
-                            trace.original_process.process, "run",
-                            side_effect=cancel_before_spawn)
-                               if case == "spawn" else
-                               mock.patch.object(
-                                   trace.original_process.process, "run",
-                                   side_effect=OSError("LLDB spawn failed"))
-                               if case == "spawn_failure" else None))
+                evidence = self.evidence()
+                refused = produce(self, mode="gl-live" if case == "candidate" else "gl",
+                                  evidence=evidence, patch=patch)
                 assert_settled_refusal(
                     self, refused, "LLDB spawn failed" if case == "spawn_failure"
                     else "cancelled before launch")
-                if case == "candidate":
-                    self.assertIsNone(seen["path"])
-                else:
-                    self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
 
     def test_sigterm_during_cleanup_query_preserves_outer_cancellation(self):
         evidence, result, root = self.produced(cleanup_cancel=True)
@@ -1866,19 +1814,14 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(restoration["cancelled"])
         self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
 
-    def test_sigterm_during_restoration_settles_and_is_visible(self):
+    def test_sigterm_during_cleanup_settles_and_is_visible(self):
         evidence = self.evidence()
-        with mock.patch.object(
-                trace.live_session, "restore_settings",
-                side_effect=support.cancel_on_return(
-                    trace.live_session.restore_settings)):
+        with mock.patch.object(trace.live_session, "_overridden", side_effect=support.cancel_on_return(
+                trace.live_session._overridden)):
             result = produce(self, mode="gl", evidence=evidence)
         root = Path(result["acquisition"])
         restoration = json.loads((root / "display-restoration.json").read_text())
-        primary = Path(restoration["primary"]["path"])
-        self.assertTrue(restoration["restored"])
-        self.assertTrue(restoration["cancelled"])
-        self.assertIn(b"fullScreen=yes", primary.read_bytes())
+        self.assertEqual((restoration["restored"], restoration["cancelled"]), (True, True))
         self.assertFalse(result["ok"])
         self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
         self.assert_reopened(evidence, root, result)
@@ -2078,45 +2021,23 @@ class ProducerVerifierTests(unittest.TestCase):
                 restore = json.loads(
                     (retained[0] / "display-restoration.json").read_text())
                 self.assertIs(restore["restored"], False)
-                primary = Path(restore["primary"]["path"])
-                backup = Path(restore["primary"]["backup"])
-                self.assertEqual(backup.read_bytes(), support.SETTINGS_ORIGINAL)
-                self.assertNotEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
+                self.assertTrue((retained[0] / "user/settings.txt").is_file())
                 with mock.patch.object(trace, "evidence_root", return_value=evidence):
                     cold = trace.acquisition_report(retained[0])
                 self.assertFalse(cold["ok"])
                 self.assertFalse(cold["operational"]["ok"])
-    def test_request_write_failure_restores_settings_before_spawn(self):
-        evidence = self.evidence()
-        seen = {}
-        real_prepare = trace.live_session.prepare_windowed_settings
-        real_write = Path.write_text
 
-        def capture_prepare(*args, **kwargs):
-            record = real_prepare(*args, **kwargs)
-            seen["primary"] = Path(record["path"])
-            return record
+    def test_request_write_failure_is_refused_before_spawn(self):
+        real_write = Path.write_text
 
         def fail_native_request(path, data, *args, **kwargs):
             if path.name == "request.json" and path.parent.name == "native":
                 raise OSError("simulated commit request write failure")
             return real_write(path, data, *args, **kwargs)
 
-        @contextlib.contextmanager
-        def faults():
-            with (mock.patch.object(
-                    trace.live_session, "prepare_windowed_settings",
-                    side_effect=capture_prepare),
-                  mock.patch.object(Path, "write_text", fail_native_request),
-                  mock.patch.object(
-                      trace.original_process.process, "run",
-                      side_effect=AssertionError("LLDB spawned after setup refusal"))):
-                yield
-
-        result = produce(self, mode="gl", evidence=evidence, patch=faults())
+        result = produce(self, mode="gl", evidence=self.evidence(),
+                         patch=mock.patch.object(Path, "write_text", fail_native_request))
         assert_settled_refusal(self, result, "simulated commit request")
-        self.assertEqual(seen["primary"].read_bytes(), support.SETTINGS_ORIGINAL)
-        self.assertEqual(seen["primary"].name, "settings.txt")
 
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = self.evidence()
@@ -2417,7 +2338,7 @@ class NativeObserverTests(unittest.TestCase):
         requested = int(rva, 16) + (0x12 if interior else 0)
         request = {"executable": str(host),
                    "executable_sha256": trace.sha256_file(host),
-                   "environment": environment,
+                   "environment": environment, "user_directory": str(root / "user"),
                    "display": display_record,
                    "function": "eu4_trace_fixture_entry", "rva": f"0x{requested:x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,
@@ -6073,9 +5994,11 @@ class SetterTrustedPathTests(unittest.TestCase):
         with (mock.patch.object(original_process.process, "run", side_effect=fake_run),
               mock.patch.object(original_process, "_stop_game", return_value={
                   "started": True, "identity_known": True, "terminated": True, "reaped": True})):
-            original_process.run(Path("/tmp/script.py"), {"function": "f"}, exe=exe, timeout=40.0,
+            original_process.run(Path("/tmp/script.py"), {"function": "f", "user_directory": "/user"},
+                                 exe=exe, timeout=40.0,
                                  out=out, deadline=time.monotonic() + 50.0)
         self.assertNotIn("deadline_monotonic", captured_spec["spec"])
+        self.assertEqual(captured_spec["spec"]["arguments"], ['--userdir="/user"'])
         self.assertGreater(captured_spec["spec"]["inner_budget"], 0.0)
         self.assertLess(captured_spec["spec"]["inner_budget"],
                         captured_spec["timeout"] - 3.5)
