@@ -17,7 +17,8 @@ Enable fully autonomous migration of authentic EU4 to a faithful, efficient nati
 
 Choose the smallest maintainable solution. Before substantial work verify the need and consider existing coverage, extension, consolidation, standard tools, ordinary data and simpler alternatives. Prefer direct functions and concrete data.
 
-- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An agent works in the inner loop, where judgment is required, on one offline scenario, and may launch EU4 when that helps. Do not add agent tooling for a step a program can decide.
+- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An offline agent works in the inner loop, where judgment is required, on one recorded scenario: it implements a missing function or corrects an existing one. It never launches EU4 and neither sees nor changes a scene. Do not add agent tooling for a step a program can decide.
+- **External agents.** Agents outside the loops build the architecture and harness, and evaluate and tune the setup and the offline agent. They do not write G or M function bodies.
 - **Where knowledge goes.** Shared mechanics (patching, call sequencing, identity tracking, observation transport, structural verification) know nothing about EU4 or a graphics API. Addresses, instruction prefixes and ABI belong in the build-specific site binding, layouts and recovered rules in the engine sources, per-function comparison in its adapter, API calls in the backend. Adapters depend on mechanics, never the reverse.
 - **Extension test.** A new scene changes configuration only. A new function with a known ABI changes its binding, adapter, body and one control. If it needs changes elsewhere, fix the boundary first.
 - **One fact, one place.** Generate other forms of a declaration instead of retyping or reparsing it. Validate once, at the trust boundary.
@@ -67,7 +68,7 @@ Each test checks a real, existing risk; aim for the fewest sensible tests. Exten
 
 ## 7. Live execution
 
-Any agent may launch EU4 whenever its task needs it. Launches need no approval, authorization or quota and may be repeated after a failure. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](dsh/README.md#background-isolation), which protect the operator's machine.
+The outer loop launches EU4. External agents may also launch it, for harness work and evaluation; the offline agent never does. Launches need no approval, authorization or quota and may be repeated after a failure. Live acquisition uses [tools/live_session.py](tools/live_session.py) and the [isolation requirements](dsh/README.md#background-isolation), which protect the operator's machine.
 
 - Never bypass isolation: refuse or terminate on failure, never activate EU4, send global input or move unrelated windows. Preserve and restore settings and clean up only owned processes.
 - Never launch EU4 around the live tools. After an isolation or settings restoration failure, stop, report it and do not launch again until the machine is restored.

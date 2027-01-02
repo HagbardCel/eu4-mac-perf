@@ -1,8 +1,9 @@
 # One offline assignment
 
-A reconstructed OpenGL (G) body did not reproduce an effect of the original call
-in EU4 1.37.5. The recording of that run replays offline. Correct the
-reconstruction so that the recorded calls replay with the original's effects.
+A reconstructed OpenGL (G) body is missing or did not reproduce an effect of the
+original call in EU4 1.37.5. The recording of that run replays offline. Implement
+the missing function or correct the existing one so that the recorded calls
+replay with the original's effects.
 
 - Start with `eu4_inspect_scenario` view `issue`: the first differing call, the
   kind of effect, the expected and observed values and the latest check.
