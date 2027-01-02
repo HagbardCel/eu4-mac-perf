@@ -1313,6 +1313,25 @@ eu4_gl_live_draw_2d_lines(void **handle, std::int32_t count, const float *points
 }
 // end lines
 
+// `_GfxSetScissorRectangle` (`0x15ed0aa`): a left, top, right, bottom rectangle
+// in signed 16-bit target pixels, flipped against the current target height.
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_set_scissor(void **handle, const void *rectangle) {
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the scissor handle is unreadable");
+    }
+    const void *master = *handle;
+    std::int16_t edge[4];
+    if (master == nullptr || !eu4_live_range_readable(master, 0xb0) ||
+        !eu4_live_range_readable(rectangle, sizeof edge)) {
+        refuse("the scissor master or rectangle is unreadable");
+    }
+    std::memcpy(edge, rectangle, sizeof edge);
+    const int width = edge[2] - edge[0], height = edge[3] - edge[1];
+    glScissor(edge[0], load_i32(master, 0xac) - edge[3],
+              width < 0 ? 0 : width, height < 0 ? 0 : height);
+}
+
 extern "C" __attribute__((visibility("default"))) void
 eu4_gl_live_clear(void *handle, std::uint32_t flags, const float *color) {
     if (handle == nullptr || !eu4_live_range_readable(handle, sizeof(void *))) {
