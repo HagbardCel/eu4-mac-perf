@@ -10,7 +10,6 @@ from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import signal
-import stat
 import struct
 import subprocess
 import sys
@@ -1040,22 +1039,21 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                   mock.patch.object(live_session.process, "run", side_effect=outputs) as probe,
                   mock.patch.object(live_session.time, "monotonic",
                                     side_effect=lambda: 120 if name == "deadline" and probe.called else 100),
-                  mock.patch.object(original_process, "prepare", return_value=prepared) as prepare,
-                  mock.patch.object(original_process, "DEFAULT_SETTINGS", primary)):
+                  mock.patch.object(original_process, "prepare", return_value=prepared) as prepare):
                 run = root / name
                 envelope = live_session.bounded(operator, root=run, cancelled=cancelled, state=state)
                 if error:
                     with self.assertRaisesRegex(live_session.SessionError, error), envelope:
                         self.fail("launch reached after a refused display")
                     prepare.assert_not_called()
-                    self.assertFalse(state["settings_owned"])
+                    self.assertNotIn("user_directory", state)
                     self.assertTrue(live_session.session_settled(state))
                     result = live_session.display_result({"operational": {"ok": False}}, state)
                     self.assertEqual(result["operational"]["display_preflight"], state["display_preflight"])
                     self.assertEqual(len(result["operational"]["display_preflight"]), identify.call_count)
                     self.assertNotIn("notice", result)
                 else:
-                    with envelope as session, live_session.settings(session):
+                    with envelope as session, live_session.user_directory(session):
                         prepare.assert_called_once()
                     result = live_session.display_result({"operational": {"ok": True}}, state)
                     receipt = json.loads((run / "display-restoration.json").read_text())
@@ -1072,78 +1070,6 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 self.assertEqual((identify.call_count, probe.call_count), (max(1, len(changes)), len(changes)))
                 self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
 
-    def test_windowed_settings_parser_and_restoration_contract(self):
-        root = support.scratch(self, prefix="settings-").resolve()
-        user = root / "Europa Universalis IV"
-        user.mkdir()
-        settings = user / "settings.txt"
-        inline = support.SETTINGS_ORIGINAL
-        newline = (b"graphics=\n{\n    fullScreen=yes\n    borderless=no\n    size=\n    {\n"
-                   b"        x=0\n        y=0\n    }\n}\nlanguage=english\nx=9\n"
-                   b"autosave=\"MONTHLY\"\n")
-        split = inline + b"outliner=\n{\n 2 3 4\n}\nlanguage=english\n"
-        for index, original in enumerate((inline, newline, split)):
-            with self.subTest(format=index):
-                settings.write_bytes(original)
-                record = live_session.prepare_windowed_settings(
-                    user, run_dir=root / f"run-{index}")
-                self.assertTrue(record["changed"])
-                self.assertEqual(Path(record["backup"]).read_bytes(), original)
-                self.assertIn(b"fullScreen=no", settings.read_bytes())
-                self.assertIn(b"x=1728", settings.read_bytes())
-                self.assertIn(b'autosave="NEVER"', settings.read_bytes())
-                settings.write_bytes(settings.read_bytes().replace(
-                    b"language=english", b"language=german"))
-                restored = live_session.restore_settings(record)
-                self.assertEqual((restored["reason"], restored["preserved_unrelated_changes"]),
-                                 ("controlled_fields_restored", True))
-                self.assertIn(b"fullScreen=yes", settings.read_bytes())
-                self.assertIn(b"language=german", settings.read_bytes())
-        self.assertIn(b"outliner=\n{\n 2 3 4\n}\n", settings.read_bytes())
-        commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n"
-                     b"\tborderless=no\r\n\tsize={\r\n"
-                     b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\nautosave=\"YEARLY\"\r\n")
-        settings.write_bytes(commented)
-        record = live_session.prepare_windowed_settings(user, run_dir=root / "comment-run")
-        self.assertIn(b"fullScreen = no # keep\r\n", settings.read_bytes())
-        self.assertIn(b"x = 1728\t# x\r\n", settings.read_bytes())
-        self.assertTrue(live_session.restore_settings(record)["restored"])
-        self.assertEqual(settings.read_bytes(), commented)
-        settings.write_bytes(
-            b"graphics={\r\n\tsize={\r\n\t\tx=1728\r\n\t\ty=1117\r\n\t}\r\n"
-            b"\tmin_gui={\r\n\t\tx=1280\r\n\t\ty=720\r\n\t}\r\n\tfullScreen=no\r\n"
-            b"\tborderless=yes\r\n}\r\noutliner={\r\n\t2 3 4 5 \r\n}\r\n"
-            b"primary_mapmode_names={\r\n\t{ GFX_mapmode_terrain }\r\n}\r\nautosave=\"NEVER\"\r\n")
-        self.assertTrue(live_session.restore_settings(record, game_normalized=True)["restored"])
-        for line in (b"fullScreen=yes", b"borderless=no", b"x=0", b"y=0", b"x=1280", b"outliner={",
-                     b'autosave="YEARLY"'):
-            self.assertIn(line, settings.read_bytes())
-        malformed = (
-            ("missing", b"graphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("nested", b"graphics={\n    size={\n        x=1\n        y=2\n        fullScreen=no\n    }\n}\n"),
-            ("unbalanced", b"graphics={\n    fullScreen=yes\n    size={\n        x=1\n        y=2\n    }\n"),
-            ("duplicate size", b"graphics={\n    fullScreen=yes\n    size={\n        x=1920\n    }\n    size={\n        y=1200\n    }\n}\n"),
-            ("duplicate graphics", b"graphics={\n    fullScreen=yes\n}\ngraphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("fullScreen block", b"graphics={\n    fullScreen={}\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("x block", b"graphics={\n    fullScreen=yes\n    size={\n        x={\n        }\n        y=2\n    }\n}\n"),
-            ("size scalar", b"graphics={\n    fullScreen=yes\n    size=invalid\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("split controlled block", b"graphics={\n    fullScreen=yes\n    size={\n        x=\n        {\n        }\n        y=2\n    }\n}\n"),
-            ("invalid borderless", b"graphics={\n    fullScreen=yes\n    borderless=maybe\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("duplicate fullScreen", b"graphics={\n    fullScreen=yes\n    fullScreen=no\n    borderless=no\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("ambiguous braces", b"graphics={\n    fullScreen=yes\n    borderless=no\n    size={\n        x=1\n        y=2\n    }\n}\nother=}{\n"),
-            ("hidden assignment", b"graphics={\n    fullScreen=yes\n    borderless=no\n    size={\n        x=1\n        y=2\n    }\n    shadows=no fullScreen=no\n}\n"),
-        )
-        for name, document in malformed:
-            with self.subTest(malformed=name):
-                document += b'autosave="NEVER"\n'
-                settings.write_bytes(document)
-                with self.assertRaisesRegex(live_session.SessionError, "settings_malformed"):
-                    live_session.prepare_windowed_settings(user, run_dir=root / name)
-                self.assertEqual(settings.read_bytes(), document)
-        settings.unlink()
-        with self.assertRaisesRegex(live_session.SessionError, "settings_missing"):
-            live_session.require_settings(settings)
-
     def _bounded_fixture(self, prefix):
         root = support.scratch(self, prefix=prefix).resolve()
         exe, lib = root / "eu4", root / "lib"
@@ -1158,257 +1084,119 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             ("placement_library", "isolation_library", "window_probe")}}
         return root, operator, primary, mocks, prepared
 
-    def test_pinned_save_route_retains_identity_and_restores_user_data(self):
-        root, operator, primary, mocks, prepared = self._bounded_fixture("scenario-")
-        user = primary.parent
-        (user / "save games").mkdir(parents=True, exist_ok=True)
-        save = root / "pinned.eu4"
-        with zipfile.ZipFile(save, "w") as archive:
-            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-        digest = sha256_file(save)
-        original_continue = b'{"filename": "save games/other.eu4"}\n'
-        (user / "continue_game.json").write_bytes(original_continue)
-        prepared["arguments"] = ["--start_tag=VEN"]
-        operator.update(gameArguments=["--start_tag=VEN"],
-                        continueSave={"path": str(save), "sha256": digest})
+    def _user_directory(self, operator, mocks, prepared, root, game=lambda _directory: None,
+                        state="terminated"):
+        """Run one launch interval in which `game` stands for the original."""
         with (support.patch_live(mocks),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-              mock.patch.object(original_process, "prepare", return_value=prepared) as prepare,
-              live_session.bounded(operator, root=root / "run") as session):
-            self.assertEqual(prepare.call_args.kwargs["arguments"], ["--start_tag=VEN"])
-            self.assertEqual(session["launch_request"]["scenario"],
-                             {"arguments": ["--start_tag=VEN"], "save_sha256": digest})
-            with live_session.settings(session):
-                working = Path(session["continuation"]["save_path"])
-                self.assertEqual(sha256_file(working), digest)
-                continuation = json.loads((user / "continue_game.json").read_text())
-                self.assertEqual(continuation["filename"], f"save games/{working.name}")
-                self.assertEqual(continuation["title"], "Venice 1444.11.11")
-                working.write_bytes(b"game wrote a save")
-                copied = working.with_name(f"{working.stem}_Backup.eu4")
-                copied.write_bytes(save.read_bytes())
-                session["launch_state"] = "terminated"
-        self.assertEqual((user / "continue_game.json").read_bytes(), original_continue)
-        self.assertFalse(working.exists() or copied.exists())
-        receipt = json.loads((root / "run/display-restoration.json").read_text())
-        self.assertTrue(receipt["restored"], receipt)
-        self.assertTrue(receipt["continuation"]["save_changed"], receipt)
-        self.assertEqual(Path(receipt["continuation"]["save_backup"]).read_bytes(),
-                         b"game wrote a save")
+              mock.patch.object(original_process, "prepare", return_value=dict(prepared)),
+              live_session.bounded(operator, root=root) as session,
+              live_session.user_directory(session)):
+            directory = Path(session["launch_request"]["user_directory"])
+            game(directory)
+            session["launch_state"] = state
+        return session, directory, json.loads((root / "display-restoration.json").read_text())
 
-    def test_launch_handoff_rechecks_staged_save(self):
-        save = support.scratch(self, prefix="pinned-save-").resolve() / "pinned.eu4"
-        with zipfile.ZipFile(save, "w") as archive:
-            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-        digest = sha256_file(save)
-        def symlink(path):
-            path.unlink()
-            path.symlink_to(save)
-        def fifo(path):
-            path.unlink()
-            os.mkfifo(path)
-        for name, mutate in (
-                ("deleted", lambda path: path.unlink()),
-                ("rewritten", lambda path: path.write_bytes(b"changed")),
-                ("symlink", symlink), ("fifo", fifo)):
-            with self.subTest(case=name):
-                root, operator, primary, mocks, prepared = (
-                    self._bounded_fixture(f"scenario-handoff-{name}-"))
-                user = primary.parent
-                (user / "save games").mkdir(parents=True, exist_ok=True)
-                original_continue = b'{"filename": "save games/other.eu4"}\n'
-                (user / "continue_game.json").write_bytes(original_continue)
-                prepared["arguments"] = ["--continuelastsave"]
-                operator.update(gameArguments=["--continuelastsave"],
-                                continueSave={"path": str(save), "sha256": digest})
-                real_prepare = live_session.prepare_continuation
-                def stage(user_data, binding, *, run_dir, state=None):
-                    record = real_prepare(user_data, binding, run_dir=run_dir, state=state)
-                    mutate(Path(record["save_path"]))
-                    return record
-                with (support.patch_live(mocks),
-                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-                      mock.patch.object(original_process, "prepare", return_value=prepared),
-                      mock.patch.object(live_session, "prepare_continuation", side_effect=stage),
-                      live_session.bounded(operator, root=root / "run") as session):
-                    with self.assertRaisesRegex(live_session.SessionError, "scenario_changed"):
-                        with live_session.settings(session):
-                            self.fail("launch reached after staged save change")
-                self.assertEqual((user / "continue_game.json").read_bytes(), original_continue)
-                receipt = json.loads((root / "run/display-restoration.json").read_text())
-                self.assertFalse(receipt["restored"])
-                entries = list((user / "save games").glob("EU4Scenario_*"))
-                if name in ("deleted", "rewritten"):
-                    self.assertEqual(entries, [])
-                else:
-                    self.assertEqual(len(entries), 1)
-                    if name == "symlink":
-                        self.assertTrue(entries[0].is_symlink())
-                    else:
-                        self.assertTrue(stat.S_ISFIFO(entries[0].lstat().st_mode))
-                    self.assertTrue(receipt["continuation"]["conflict"])
-                    self.assertIn("save_conflict", receipt["continuation"])
-                    entries[0].unlink()
+    def _operator_tree(self, primary):
+        return {path.relative_to(primary.parent): path.read_bytes()
+                for path in primary.parent.rglob("*") if path.is_file()}
 
-    def test_continuation_handoff_refuses_non_regular_entries(self):
-        save = support.scratch(self, prefix="pinned-cont-").resolve() / "pinned.eu4"
-        with zipfile.ZipFile(save, "w") as archive:
-            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-        digest = sha256_file(save)
-        for name in ("symlink", "fifo"):
-            with self.subTest(entry=name):
-                root, operator, primary, mocks, prepared = (
-                    self._bounded_fixture(f"scenario-cont-{name}-"))
-                user = primary.parent
-                (user / "save games").mkdir(parents=True, exist_ok=True)
-                continue_path = user / "continue_game.json"
-                continue_path.write_bytes(b'{"filename": "save games/other.eu4"}\n')
-                prepared["arguments"] = ["--continuelastsave"]
-                operator.update(gameArguments=["--continuelastsave"],
-                                continueSave={"path": str(save), "sha256": digest})
-                real_prepare = live_session.prepare_continuation
-                def stage(user_data, binding, *, run_dir, state=None):
-                    record = real_prepare(user_data, binding, run_dir=run_dir, state=state)
-                    path = Path(record["path"])
-                    target = Path(record["backup"]).with_name("continuation-target.json")
-                    target.write_bytes(path.read_bytes())
-                    path.unlink()
-                    if name == "symlink":
-                        path.symlink_to(target)
-                    else:
-                        os.mkfifo(path)
-                    return record
-                with (support.patch_live(mocks),
-                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-                      mock.patch.object(original_process, "prepare", return_value=prepared),
-                      mock.patch.object(live_session, "prepare_continuation", side_effect=stage),
-                      live_session.bounded(operator, root=root / "run") as session):
-                    with self.assertRaisesRegex(live_session.SessionError, "scenario_changed"):
-                        with live_session.settings(session):
-                            self.fail("launch reached after continuation entry change")
-                self.assertTrue(continue_path.is_symlink() if name == "symlink"
-                                else stat.S_ISFIFO(continue_path.lstat().st_mode))
-                receipt = json.loads((root / "run/display-restoration.json").read_text())
-                self.assertFalse(receipt["restored"])
-                self.assertTrue(receipt["continuation"]["conflict"])
-                self.assertIn("continuation_conflict", receipt["continuation"])
-                continue_path.unlink()
-                entries = list((user / "save games").glob("EU4Scenario_*"))
-                for entry in entries:
-                    entry.unlink()
-
-    def test_cleanup_keeps_changed_save_when_backup_check_fails(self):
-        root = support.scratch(self, prefix="scenario-backup-fail-").resolve()
-        user = root / "Europa Universalis IV"
-        (user / "save games").mkdir(parents=True)
+    def test_launch_gets_its_situation_in_a_private_user_directory(self):
+        root, operator, primary, mocks, prepared = self._bounded_fixture("private-")
+        before, seen = self._operator_tree(primary), {}
         save = root / "pinned.eu4"
         with zipfile.ZipFile(save, "w") as archive:
             archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-        digest = sha256_file(save)
-        (user / "continue_game.json").write_bytes(b'{"filename": "save games/other.eu4"}\n')
-        record = live_session.prepare_continuation(
-            user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
-        working = Path(record["save_path"])
-        working.write_bytes(b"game wrote a save")
-        with mock.patch.object(live_session, "_staged_save_unchanged",
-                               side_effect=[True, False, True]):
-            restored = live_session.restore_continuation(record)
-        self.assertFalse(restored["restored"])
-        self.assertTrue(restored["conflict"])
-        self.assertTrue(restored["save_kept"])
-        self.assertEqual(working.read_bytes(), b"game wrote a save")
-        self.assertFalse(Path(record["save_backup"]).exists())
-        working.unlink()
+        operator.update(live_session.capture_binding(
+            deadline=operator["deadline"], limit=30, workspace=root, files={}, mode="gl",
+            game_arguments=[], continue_save=save, speed=3,
+            graphics={"multi_sampling": 0, "shadows": "yes"}) | {"files": operator["files"]})
 
-    def test_atomic_write_uses_fresh_exclusive_temp(self):
-        root = support.scratch(self, prefix="atomic-temp-").resolve()
-        path = root / "continue_game.json"
-        path.write_bytes(b"old")
-        victim = root / "victim"
-        victim.write_bytes(b"sentinel")
-        predictable = root / "continue_game.json.harness-tmp"
-        predictable.symlink_to(victim)
-        live_session._atomic_write(path, b"new", expected=b"old")
-        self.assertEqual(path.read_bytes(), b"new")
-        self.assertEqual(victim.read_bytes(), b"sentinel")
-        self.assertTrue(predictable.is_symlink())
+        def game(directory):
+            seen.update(
+                settings=(directory / "settings.txt").read_text(),
+                mods=json.loads((directory / "dlc_load.json").read_text())["enabled_mods"],
+                descriptor=(directory / "mod/interface.mod").read_text(),
+                flags=(directory / "gfx/flags/flagfiles.txt").read_text(),
+                commands=(directory / live_session.COMMANDS).read_text(),
+                continuation=json.loads((directory / "continue_game.json").read_text()))
+            self.assertEqual(
+                (directory / seen["continuation"]["filename"]).read_bytes(), save.read_bytes())
+            (directory / "logs").mkdir()
+            (directory / "settings.txt").write_text(
+                seen["settings"].replace("shadows=yes", "shadows=no", 1))
 
-    def test_cleanup_treats_replaced_or_rewritten_staged_save_as_conflict(self):
-        for name, action in (
-                ("replaced", lambda path: (path.unlink(), path.write_bytes(b"replacement"))),
-                ("rewritten", lambda path: path.write_bytes(b"rewritten"))):
-            with self.subTest(case=name):
-                root = support.scratch(self, prefix=f"scenario-{name}-").resolve()
-                user = root / "Europa Universalis IV"
-                (user / "save games").mkdir(parents=True)
-                save = root / "pinned.eu4"
-                with zipfile.ZipFile(save, "w") as archive:
-                    archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-                digest = sha256_file(save)
-                (user / "continue_game.json").write_bytes(
-                    b'{"filename": "save games/other.eu4"}\n')
-                record = live_session.prepare_continuation(
-                    user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
-                working = Path(record["save_path"])
-                working.write_bytes(b"game wrote a save")
-                real_digest = live_session._digest_descriptor
-                mutated = [False]
-                def digest(descriptor):
-                    value = real_digest(descriptor)
-                    if not mutated[0]:
-                        mutated[0] = True
-                        action(working)
-                    return value
-                with mock.patch.object(live_session, "_digest_descriptor", side_effect=digest):
-                    restored = live_session.restore_continuation(record)
-                self.assertFalse(restored["restored"])
-                self.assertTrue(restored["conflict"])
-                self.assertIn("replaced or changed", restored["save_conflict"])
-                self.assertEqual(working.read_bytes(),
-                                 b"replacement" if name == "replaced" else b"rewritten")
-                working.unlink()
+        session, directory, receipt = self._user_directory(
+            operator, mocks, prepared, root / "run", game)
+        for line in ("fullScreen=no", "borderless=no", 'autosave="NEVER"', "multi_sampling=0",
+                     "\tshadows=yes"):
+            self.assertIn(line, seen["settings"])
+        self.assertRegex(seen["settings"], "x={}\\s+y={}\\s".format(*original_process.DEFAULT_WINDOW))
+        self.assertEqual((seen["mods"], seen["flags"], seen["commands"]),
+                         (["mod/interface.mod"], "flags", "speed 3\n"))
+        self.assertIn(str(primary.parent), seen["descriptor"])
+        self.assertEqual(seen["continuation"]["title"], "Venice 1444.11.11")
+        scenario = session["launch_request"]["scenario"]
+        self.assertEqual((scenario["save_sha256"], scenario["speed"], scenario["graphics"]),
+                         (sha256_file(save), 3, {"multi_sampling": 0, "shadows": "yes"}))
+        self.assertEqual(scenario["mods"],
+                         {"Proper 2K UI Enhanced": sha256_file(primary.parent / "mod/interface.mod")})
+        # The operator's files stay as they were and only the final settings remain.
+        self.assertEqual(self._operator_tree(primary), before)
+        self.assertTrue(receipt["restored"])
+        self.assertFalse(directory.exists())
+        self.assertIn("shadows=no", (root / "run/settings.txt").read_text())
+        self.assertEqual(receipt["user_directory"]["overridden"], {"shadows": "no"})
+        self.assertEqual(live_session.user_directory_problems(receipt),
+                         ["the game replaced the requested graphics value of shadows with no"])
 
-    def test_continuation_restoration_guards_final_replacement_read(self):
-        for name in ("symlink", "fifo"):
-            with self.subTest(case=name):
-                root = support.scratch(self, prefix=f"scenario-final-{name}-").resolve()
-                user = root / "Europa Universalis IV"
-                (user / "save games").mkdir(parents=True)
-                save = root / "pinned.eu4"
-                with zipfile.ZipFile(save, "w") as archive:
-                    archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-                digest = sha256_file(save)
-                continue_path = user / "continue_game.json"
-                continue_path.write_bytes(b'{"filename": "save games/other.eu4"}\n')
-                record = live_session.prepare_continuation(
-                    user, {"path": str(save), "sha256": digest}, run_dir=root / "run")
-                target = root / "prepared.json"
-                target.write_bytes(record["prepared"])
-                real_read = live_session._read_continuation
-                replaced = [False]
-                def read(path):
-                    data = real_read(path)
-                    if not replaced[0]:
-                        replaced[0] = True
-                        if name == "symlink":
-                            begin = Path(path)
-                            begin.unlink()
-                            begin.symlink_to(target)
-                        else:
-                            Path(path).unlink()
-                            os.mkfifo(path)
-                    return data
-                with mock.patch.object(live_session, "_read_continuation", side_effect=read):
-                    restored = live_session.restore_continuation(record)
-                self.assertFalse(restored["restored"])
-                self.assertTrue(restored["conflict"])
-                self.assertIn("continuation_conflict", restored)
-                if name == "symlink":
-                    self.assertTrue(continue_path.is_symlink())
-                else:
-                    self.assertTrue(stat.S_ISFIFO(continue_path.lstat().st_mode))
-                continue_path.unlink()
-                Path(record["save_path"]).unlink()
+    def test_situation_that_cannot_be_prepared_is_refused(self):
+        def relative(user):
+            (user / "mod/interface.mod").write_text(
+                'name="Proper 2K UI Enhanced"\npath="mod/interface"\n')
+
+        for name, change, edit, refusal in (
+                ("isolation", {"graphics": {"fullScreen": "yes"}}, None, "graphics_refused"),
+                ("window size", {"graphics": {"x": 800}}, None, "graphics_refused"),
+                ("autosave", {"graphics": {"autosave": "YEARLY"}}, None, "graphics_refused"),
+                ("unknown", {"graphics": {"raytracing": "yes"}}, None, "graphics_refused"),
+                ("type", {"graphics": {"multi_sampling": "yes"}}, None, "graphics_refused"),
+                ("mod", {"mods": ["Another"]}, None, "mod_unavailable"),
+                ("mod without content", {}, relative, "mod_unavailable"),
+                ("flags", {}, lambda user: shutil.rmtree(user / "gfx"), "flag_cache_missing"),
+                ("save", {"continueSave": {"path": __file__, "sha256": "0" * 64}}, None,
+                 "scenario_save_changed")):
+            with self.subTest(name):
+                root, operator, primary, mocks, prepared = self._bounded_fixture("refused-")
+                operator.update(change)
+                if edit is not None:
+                    edit(primary.parent)
+                before = self._operator_tree(primary)
+                with self.assertRaisesRegex(live_session.SessionError, refusal):
+                    self._user_directory(operator, mocks, prepared, root / "run",
+                                         lambda _directory: self.fail("launch reached"))
+                self.assertEqual(self._operator_tree(primary), before)
+                self.assertFalse((root / "run/user").exists())
+
+    def test_touched_operator_file_or_uncertain_end_is_not_settled(self):
+        root, operator, primary, mocks, prepared = self._bounded_fixture("touched-")
+        session, directory, receipt = self._user_directory(
+            operator, mocks, prepared, root / "touched", lambda _directory: primary.write_bytes(b"x"))
+        self.assertEqual((receipt["restored"], receipt["primary"]["changed"]),
+                         (False, ["settings.txt"]))
+        self.assertFalse(live_session.session_settled(session))
+        self.assertIn("the game did not use its private user directory",
+                      live_session.user_directory_problems(receipt))
+        # A game that ends without writing its settings confirms no requested value.
+        operator["graphics"] = {"multi_sampling": 0}
+        receipt = self._user_directory(operator, mocks, prepared, root / "unwritten")[2]
+        self.assertIn("the game did not write the requested graphics value of multi_sampling",
+                      live_session.user_directory_problems(receipt))
+        # A game that may still run keeps its files.
+        session, directory, receipt = self._user_directory(
+            operator, mocks, prepared, root / "uncertain", state="uncertain")
+        self.assertEqual((receipt["restored"], receipt["primary"]["reason"]),
+                         (False, "termination unestablished"))
+        self.assertTrue((directory / "settings.txt").is_file())
 
     def test_direct_launch_receipt_ignores_prepared_scenario(self):
         root = support.scratch(self, prefix="launch-forged-").resolve()
@@ -1419,7 +1207,6 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         def spawn(command, **kwargs):
             raise OSError("captured")
         with (mock.patch.object(original_process, "TARGET", target),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", root / "settings.txt"),
               mock.patch.object(original_process.subprocess, "Popen", side_effect=spawn),
               mock.patch.object(original_process, "_library_uuid", return_value="qualified")):
             receipt = original_process._run_monitored(
@@ -1429,99 +1216,6 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 require_placement_for_lsof=True, complete_fn=lambda *_: False,
                 finalize=lambda _receipt: None)
         self.assertNotIn("scenario", receipt)
-
-    def test_continuation_preserves_edits_and_requires_verified_termination(self):
-        root = support.scratch(self, prefix="scenario-guards-").resolve()
-        user = root / "Europa Universalis IV"
-        (user / "save games").mkdir(parents=True)
-        save = root / "pinned.eu4"
-        with zipfile.ZipFile(save, "w") as archive:
-            archive.writestr("meta", 'EU4txt\ndate=1444.11.11\ndisplayed_country_name="Venice"\n')
-        digest = sha256_file(save)
-        original = b'{"filename": "save games/other.eu4"}\n'
-        continue_path = user / "continue_game.json"
-        continue_path.write_bytes(original)
-        record = live_session.prepare_continuation(
-            user, {"path": str(save), "sha256": digest}, run_dir=root / "conflict")
-        working = Path(record["save_path"])
-        reformatted = json.dumps(json.loads(continue_path.read_text()), separators=(",", ":"))
-        continue_path.write_text(reformatted)
-        restored = live_session.restore_continuation(record)
-        self.assertFalse(restored["restored"])
-        self.assertTrue(restored["conflict"])
-        self.assertEqual(continue_path.read_text(), reformatted)
-        self.assertTrue(working.exists())
-        self.assertTrue(restored["save_kept"])
-        working.unlink()
-
-        # An unexpected continuation entry refuses before creating the working copy.
-        continue_path.unlink()
-        for name, replace in (
-                ("directory", lambda: continue_path.mkdir()),
-                ("symlink", lambda: continue_path.symlink_to(save)),
-                ("fifo", lambda: os.mkfifo(continue_path))):
-            with self.subTest(entry=name):
-                replace()
-                with self.assertRaisesRegex(live_session.SessionError,
-                                            "scenario_continuation_unsafe"):
-                    live_session.prepare_continuation(
-                        user, {"path": str(save), "sha256": digest}, run_dir=root / name)
-                self.assertEqual(list((user / "save games").glob("EU4Scenario_*")), [])
-                if continue_path.is_dir() and not continue_path.is_symlink():
-                    continue_path.rmdir()
-                else:
-                    continue_path.unlink()
-
-        # Uncertain termination leaves both the continuation file and working copy untouched.
-        root2, operator, primary, mocks, prepared = self._bounded_fixture("scenario-uncertain-")
-        user2 = primary.parent
-        (user2 / "save games").mkdir(parents=True, exist_ok=True)
-        prepared["arguments"] = ["--start_tag=VEN"]
-        operator.update(gameArguments=["--start_tag=VEN"],
-                        continueSave={"path": str(save), "sha256": digest})
-        with (support.patch_live(mocks),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-              mock.patch.object(original_process, "prepare", return_value=prepared),
-              live_session.bounded(operator, root=root2 / "run") as session):
-            with live_session.settings(session):
-                working2 = Path(session["continuation"]["save_path"])
-                prepared_continue = (user2 / "continue_game.json").read_bytes()
-                session["launch_state"] = "uncertain"
-        self.assertEqual((user2 / "continue_game.json").read_bytes(), prepared_continue)
-        self.assertTrue(working2.is_file())
-        receipt = json.loads((root2 / "run/display-restoration.json").read_text())
-        self.assertFalse(receipt["restored"])
-        self.assertEqual(receipt["continuation"]["reason"], "termination unestablished")
-
-    def test_running_situation_owns_its_command_file(self):
-        def replaced(path):
-            path.write_bytes(b"speed 5\n\xff")
-
-        for name, edit, kept in (("removed", lambda path: None, False),
-                                 ("replaced", replaced, True)):
-            with self.subTest(name):
-                root, operator, primary, mocks, prepared = self._bounded_fixture("speed-")
-                operator["speed"] = 3
-                commands = primary.parent / live_session.COMMANDS
-                with (support.patch_live(mocks),
-                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-                      mock.patch.object(original_process, "prepare", return_value=prepared),
-                      live_session.bounded(operator, root=root / "run") as session):
-                    with live_session.settings(session):
-                        self.assertEqual(commands.read_text(), "speed 3\n")
-                        edit(commands)
-                        session["launch_state"] = "terminated"
-                receipt = json.loads((root / "run/display-restoration.json").read_text())
-                self.assertEqual((commands.exists(), receipt["restored"]), (kept, not kept))
-        # A file that was there before is neither used nor removed.
-        with (support.patch_live(mocks),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-              mock.patch.object(original_process, "prepare", return_value=prepared),
-              live_session.bounded(operator, root=root / "again") as session,
-              self.assertRaisesRegex(live_session.SessionError, "scenario_commands_exist"),
-              live_session.settings(session)):
-            self.fail("the launch proceeded")
-        self.assertEqual(commands.read_bytes(), b"speed 5\n\xff")
 
     def test_direct_launch_forwards_game_arguments(self):
         root = support.scratch(self, prefix="launch-args-").resolve()
@@ -1535,7 +1229,6 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             seen["command"] = command
             raise OSError("captured")
         with (mock.patch.object(original_process, "TARGET", target),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", root / "settings.txt"),
               mock.patch.object(original_process.subprocess, "Popen", side_effect=spawn),
               mock.patch.object(original_process, "_library_uuid", return_value="qualified")):
             receipt = original_process._run_monitored(
@@ -1545,55 +1238,14 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 require_placement_for_lsof=True, complete_fn=lambda *_: False,
                 finalize=lambda _receipt: None)
         self.assertEqual(seen["command"],
-                         [str(exe.resolve()), "--continuelastsave", "--start_tag=VEN"])
+                         [str(exe.resolve()), f'--userdir="{request["user_directory"]}"',
+                          "--continuelastsave", "--start_tag=VEN"])
         self.assertEqual(receipt["scenario"], request["scenario"])
-        for refused in (["--a"] * 17, ["a\0b"], [""], ["x" * 513]):
+        for refused in (["--a"] * 17, ["a\0b"], [""], ["x" * 513],
+                        ["--a --userdir=/elsewhere"]):
             with self.assertRaises(original_process.LaunchError):
                 original_process.launch_arguments(refused)
 
-    def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
-        real_write = live_session._atomic_write
-        windowed = (b"graphics={\n    fullScreen=no\n    borderless=no\n    size={\n"
-                    b"        x=1728\n        y=1117\n    }\n}\nlanguage=english\n"
-                    b"autosave=\"NEVER\"\n")
-        cases = (
-            ("pre-replacement", support.SETTINGS_ORIGINAL,
-             lambda p, _name: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
-                 b"language=english", b"language=german"))),
-            ("after-backup", windowed,
-             lambda p, _name: p.write_bytes(windowed.replace(
-                 b"fullScreen=no", b"fullScreen=yes"))),
-            ("post-write", support.SETTINGS_ORIGINAL,
-             lambda p, name: p.write_bytes(p.read_bytes().replace(
-                 b"borderless=no", b"borderless=yes"))
-             if name == "settings.txt" else None),
-        )
-        for name, initial, edit in cases:
-            with self.subTest(case=name):
-                root, operator, primary, mocks, prepared = (
-                    self._bounded_fixture(f"settings-handoff-{name}-"))
-                primary.write_bytes(initial)
-
-                def race(path, payload, **options):
-                    real_write(path, payload, **options)
-                    edit(primary, Path(path).name)
-
-                with (support.patch_live(mocks),
-                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
-                      mock.patch.object(original_process, "prepare", return_value=prepared),
-                      mock.patch.object(live_session, "_atomic_write", side_effect=race),
-                      live_session.bounded(operator, root=root / "run") as session):
-                    with self.assertRaisesRegex(live_session.SessionError,
-                                                "settings_changed"):
-                        with live_session.settings(session):
-                            self.fail("launch reached after settings conflict")
-                display = root / "run/display"
-                restoration = json.loads((root / "run/display-restoration.json").read_text())
-                self.assertFalse(restoration["restored"])
-                self.assertTrue(restoration["primary"].get("conflict", False))
-                self.assertEqual((display / "settings.txt.original").read_bytes(),
-                                 initial)
-                self.assertNotEqual(primary.read_bytes(), initial)
 
 if __name__ == "__main__":
     unittest.main()

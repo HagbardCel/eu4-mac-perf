@@ -19,8 +19,6 @@ from tools.evidence import (EvidenceError, admit_output, admitted_output_file,
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
 LLDB = Path("/usr/bin/lldb")
-DEFAULT_SETTINGS = (Path.home() / "Documents/Paradox Interactive/Europa Universalis IV GOG"
-                    / "settings.txt")
 TERMINATION_GRACE = 5.0
 TRACE_FLUSH_RESERVE = 5.0
 QUALIFIED_DISPLAY = (1920, 1200)
@@ -47,10 +45,25 @@ def launch_arguments(value: object) -> list[str]:
         if (not isinstance(item, str) or not item or "\0" in item
                 or len(item) > 512):
             raise LaunchError("a game argument is malformed")
+        if "userdir" in item:
+            raise LaunchError("the live session owns the game's user directory")
         arguments.append(item)
     if sum(len(item) for item in arguments) > 4096:
         raise LaunchError("game arguments exceed the bounded length")
     return list(arguments)
+
+
+def game_arguments(request: dict) -> list[str]:
+    """The arguments of one launch, which always names its private user directory."""
+    directory = request.get("user_directory")
+    if not isinstance(directory, str) or not directory or re.search(r'[\s"\0]', directory):
+        raise LaunchError("a launch requires a private user directory without spaces")
+    return [f'--userdir="{directory}"', *launch_arguments(request.get("arguments"))]
+
+
+def user_directory_used(directory: Path | str) -> bool:
+    """Whether the game wrote its logs to this user directory."""
+    return (Path(directory) / "logs").is_dir()
 
 
 def _library_uuid(path: Path, *, handle_sigterm: bool = True,
@@ -447,7 +460,7 @@ def _record_probe(receipt: dict, sample: object) -> None:
 
 
 def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stopped,
-                loaded_paths: list[str], complete, display: dict, *,
+                loaded_paths: list[str], complete, display: dict, user_directory: str, *,
                 require_placement_for_lsof: bool = True) -> tuple[bool, str]:
     """Shared window-isolation monitoring loop."""
     placed = False
@@ -471,6 +484,9 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
         _record_probe(receipt, sample)
         placed = _probe_placement(sample, game.pid, placed, display)
         receipt["isolated"] = placed
+        # Without it the game would run with the operator's settings and files.
+        if sample["window_count"] and not user_directory_used(user_directory):
+            raise LaunchError("the game does not use its private user directory")
         if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \
                 not stopped() and (remaining := deadline - time.monotonic()) > 12:
             maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
@@ -709,7 +725,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
             if stopped() or deadline - time.monotonic() <= 12:
                 raise LaunchError(f"{protocol} cancelled or expired before launch")
             game = subprocess.Popen(
-                [str(executable), *launch_arguments(request.get("arguments"))],
+                [str(executable), *game_arguments(request)],
                 cwd=executable.parent, env=env,
                 stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                 pass_fds=lease_fds, start_new_session=True)
@@ -718,7 +734,8 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
             game, command, receipt, deadline, stopped,
             [str(path) for path in libraries] +
             [display["placement_library"], display["isolation_library"]],
-            complete, display, require_placement_for_lsof=require_placement_for_lsof)
+            complete, display, request["user_directory"],
+            require_placement_for_lsof=require_placement_for_lsof)
         if not done and on_incomplete is not None:
             on_incomplete(receipt, stopped())
     except (OSError, ValueError, TimeoutError, LaunchError) as error:
@@ -1260,7 +1277,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
             inner_budget = max(1.0, budget - min(TRACE_FLUSH_RESERVE, budget / 4.0))
             spec = dict(request, exe=str(Path(exe).resolve()),
                         out=str(observation_path),
-                        inner_budget=inner_budget)
+                        inner_budget=inner_budget, arguments=game_arguments(request))
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
                                EU4_REPO_ROOT=str(REPO_ROOT))

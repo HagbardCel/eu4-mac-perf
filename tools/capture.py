@@ -896,8 +896,10 @@ def _restoration_state(path: Path, directory: Path) -> tuple[bool, list[str]]:
     restored = live_session.restoration_ok(document)
     if not restored:
         problems.append("display or settings restoration was not verified")
-    if isinstance(document, dict) and document.get("cancelled") is True:
-        problems.append(live_session.CANCELLED_OUTCOME)
+    if isinstance(document, dict):
+        problems.extend(live_session.user_directory_problems(document))
+        if document.get("cancelled") is True:
+            problems.append(live_session.CANCELLED_OUTCOME)
     return restored, problems
 
 
@@ -3141,8 +3143,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     cancelled, restore_signal = live_session.watch_cancellation()
     root = None
     raw = None
-    session = {"launch_state": "not_started", "restored": False,
-               "settings_owned": False}
+    session = {"launch_state": "not_started", "restored": False}
     launch = None
     failure = None
     failure_request = False
@@ -3150,10 +3151,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureRequestError(
                 "the bounded session deadline closed before artifact preparation")
-        scenario = live_session.scenario_metadata(operator)
-        sanitized = {key: value for key, value in prepared.items() if key != "scenario"}
-        if scenario:
-            sanitized["scenario"] = scenario
+        sanitized = {**prepared, "scenario": live_session.scenario_metadata(operator)}
         prepared_changed = sanitized != prepared
         prepared = sanitized
         _verify_request(prepared, problems, verify_prepared=False, effective=False)
@@ -3267,7 +3265,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
         with live_session.bounded(operator, root=root,
                                   cancelled=cancelled, state=session):
             launch_request = session["launch_request"]
-            with live_session.settings(session, cancelled=cancelled, receipt_root=raw):
+            with live_session.user_directory(session, cancelled=cancelled, receipt_root=raw):
                 session["launch_state"] = "uncertain"
                 launch = None
                 try:

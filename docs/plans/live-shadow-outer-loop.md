@@ -115,7 +115,7 @@ bounded shadow request. Admit it explicitly through the launch binding,
 candidate snapshot, request verifier and launch receipt. Keep the current
 `gl-live` selector `all` for replacement runs. Bind the existing executable,
 save, arguments, candidate, evidence root, time and size limits. Use the
-[pinned gameplay route](../../dsh/README.md#pinned-in-game-scenario) when
+[pinned gameplay route](../../dsh/README.md#private-user-directory) when
 bound, including its existing preflight and receipt reuse. Start at process
 initialization even when the intended destination is gameplay. Keep the
 first startup issue if it occurs before the save loads.
