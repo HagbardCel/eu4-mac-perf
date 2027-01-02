@@ -444,6 +444,7 @@ int main(int argc, char **argv) {
         required(library, "eu4_gl_shadow_replay"))(recall);
 
     uint64_t replayed = 0;
+    std::string unused;
     for (Recorded &call : g_calls) {
         if (call.site < 0 || call.site >= SITE_COUNT || kRows[call.site].invoke == nullptr) {
             g_incomplete = "a recorded call has no replayable entry";
@@ -454,16 +455,17 @@ int main(int argc, char **argv) {
         apply(call.pre);
         kRows[call.site].invoke(entry, call.args);
         ++replayed;
-        if (g_issue.set || !g_incomplete.empty()) break;
+        if (!g_incomplete.empty()) break;
         for (const auto &values : call.values)
-            if (!values.second.empty())
-                g_incomplete = "the candidate left a recorded observation unused";
+            if (!values.second.empty()) unused = "a recorded observation was left unused";
+        if (g_issue.set || !unused.empty()) break;
     }
 
-    const char *status = !g_incomplete.empty() ? "incomplete" : g_issue.set ? "issue" : "clean";
+    const char *status = !g_incomplete.empty() ? "incomplete" : g_issue.set ? "issue"
+        : !unused.empty() ? "incomplete" : "clean";
     std::printf("{\"status\": \"%s\", \"reason\": %s, \"replayed\": %llu, "
                 "\"matched_presents\": %llu",
-                status, quoted(g_incomplete).c_str(),
+                status, quoted(g_incomplete + unused).c_str(),
                 static_cast<unsigned long long>(replayed),
                 static_cast<unsigned long long>(g_matched_presents));
     if (g_issue.set)

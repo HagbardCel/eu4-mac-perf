@@ -450,20 +450,23 @@ census **103,447**, +8 (live −15, acquisition +8, qualification −24, tests +
 **3 below** the ceiling. Removing value fallbacks that no recording used and
 sharing one drawable setup between the fixtures pays for most of the controls.
 
+The fifth review's fix (an observation left unused by the issue call): census
+**103,450**, +3 (acquisition +1, qualification +2), **at** the ceiling.
+
 ### Phase 2 autonomous inner loop (2027-01-02, ceiling approval requested)
 
 The operator requested [phase 2](plans/autonomous-inner-loop.md) with its
-estimate of 900 to 1,750 net lines. Census: **104,901**, +1,454 over 103,447.
+estimate of 900 to 1,750 net lines. Census: **104,904**, +1,454 over 103,450.
 The approved ceiling is 103,450, so this needs one of **105,000**.
 
 | Responsibility | Before | After | Net |
 | --- | ---: | ---: | ---: |
-| Acquisition (assignment, checker, scenario views, handoff) | 14,321 | 14,973 | +652 |
+| Acquisition (assignment, checker, scenario views, handoff) | 14,322 | 14,974 | +652 |
 | Agent (launcher and plugin of the inner profile) | 3,022 | 3,336 | +314 |
 | Build (profile overlay, provisioning) | 343 | 448 | +105 |
 | Live runtime (installer moved to its own file) | 13,829 | 13,849 | +20 |
 | Research (disassembly) | 4,446 | 4,500 | +54 |
-| Qualification | 14,887 | 14,881 | -6 |
+| Qualification | 14,889 | 14,883 | -6 |
 | Tests | 28,659 | 28,974 | +315 |
 
 Retired: the harness file list and its diff in `tools/shadow_loop.py`; the

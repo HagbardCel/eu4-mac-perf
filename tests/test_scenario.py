@@ -146,12 +146,12 @@ class ScenarioReplayTests(unittest.TestCase):
         self.assertEqual((report["result"], report["library"]["sha256"]),
                          ("reproduced",
                           hashlib.sha256(self.library.read_bytes()).hexdigest()))
-        # Neither a missing nor an unused original observation can pass.
-        for kind, copies in ((1, 0), (2, 0), (3, 0), (4, 0), (7, 0), (8, 0), (2, 2)):
+        # A missing observation cannot pass, nor an unused one reproduce.
+        for kind, copies in ((1, 0), (2, 0), (3, 0), (4, 0), (7, 0), (8, 0), (2, 2), (7, 2)):
             with self.subTest(kind=kind, copies=copies):
-                name = f"values-{kind}-{copies}"
-                report = self.run_replay(name + "-out", self.acquired(
-                    name, with_values(self.stream, kind, copies)), self.substitute)
+                source = self.acquired(f"v{kind}{copies}", with_values(self.stream, kind, copies))
+                report = self.run_replay(f"v{kind}{copies}-out", source,
+                                         self.library if copies else self.substitute)
                 self.assertEqual(report["result"], "incomplete", report["replay"])
         # A draw target that is not its extent's pixels is no observation.
         target = next(offset for tag, offset, _ in records(self.stream)

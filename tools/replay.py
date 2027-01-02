@@ -208,11 +208,13 @@ def _scenario_result(recorded: dict, host: dict, calls: int) -> str:
     issue = host.get("issue", {})
     # Presentations before the issue must have matched their originals again.
     earlier = presented - (recorded.get("selector") == "present")
-    same = host.get("replayed") == calls and all(
+    same = (host.get("replayed"), host.get("matched_presents")) == (calls, earlier) and all(
         issue.get(key) == recorded.get(key) for key in ("kind", "selector", "invocation"))
     # The observation keeps at most 4096 bytes of the detail.
-    same = same and issue.get("detail", "")[:4096] == recorded.get("detail")
-    return "reproduced" if same and host.get("matched_presents") == earlier else "different"
+    if not same or issue.get("detail", "")[:4096] != recorded.get("detail"):
+        return "different"
+    # Another issue may cut a call short; the same one leaves nothing unused.
+    return "incomplete" if host.get("reason") else "reproduced"
 
 
 def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
@@ -225,10 +227,9 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
     out_dir = admit_output(out_dir)
     source = artifacts.source(str(REPO_ROOT))
     with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as scratch:
-        # Everything that runs is a private copy, checked after copying, so the
-        # verdict names what ran whatever replaces the originals meanwhile.
+        # Everything that runs is a private copy (a clone, for size), checked after
+        # copying, so the verdict names what ran whatever replaces the originals.
         def copied(role: str, path: Path) -> Path:
-            # A clone: a scenario holds gigabytes.
             if process.run(["/bin/cp", "-c", path, f"{scratch}/{role}"],
                            timeout=timeout).returncode:
                 raise ReplayUnavailable(f"cannot copy the {role} {path}")
