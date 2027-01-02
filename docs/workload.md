@@ -475,14 +475,10 @@ bindings, each unit being the Metal texture and sampler index in the Metal
 sampler domain 0–15; `uniforms` is `null`/absent when the program has no ordinary
 uniforms, otherwise it declares the derived buffer binding and one member record
 per uniform (name, component width, stage mask, offset and array length, with
-zero for a non-array). `format_version` must be `2`; the new fields are additive. A sampler record that
-samples a render-target-backed texture carries `"flip_v": true`; the derived
-fragment stage introduces one generated helper (`eu4_target_uv`) and passes the
-coordinate expression to it once. The field is absent (or false) for an uploaded
-texture, whose original row orientation is already the sampling convention. A
-target-backed program that samples indirectly through a helper parameter or
-with additional arguments is refused. The backend validates the declared
-orientation against the actual texture binding before GPU allocation.
+zero for a non-array). `format_version` must be `2`; the new fields are additive. A
+program samples uploaded and render-target textures alike, because both backends
+store a target's rows in the original's order. Only a `drawable` target is
+stored top-down on Metal.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
@@ -562,8 +558,9 @@ reference schedule and a completed candidate execution; a missing or invalid
 observation is an evidence gap, never an exact comparison, and a sparse
 schedule cannot claim a verified prefix over unobserved operations. The
 OpenGL adapter implements selected readback; the Metal adapter encodes ordered
-texture-to-buffer blits on its single prepared command buffer. Metal
-observation records use a top-left origin.
+texture-to-buffer blits on its single prepared command buffer. A Metal
+observation record of a `drawable` target has a top-left origin, every other a
+lower-left one.
 
 ## draw
 

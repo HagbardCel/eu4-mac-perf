@@ -33,34 +33,32 @@ a trace cannot.
 - **Functions without a hook.** Four functions have no established interface:
   `_GfxUpdateTextureRectangle`, `_GfxWriteScreenshot`, `_GfxWriteTextureAsTGA` and
   `_GfxGetTextureBuffer`. The debugger is the live way to establish it.
-- **Metal.** On `redevelopment` the loop runs G only. Traces are the only comparison
-  of single Metal functions until PR #406 is merged. Afterwards they remain the only
-  one inside exclusive Metal, because the Metal shadow runs beside the original.
+- **Metal.** The Metal shadow runs beside the original. Traces remain the only
+  comparison of single functions inside exclusive Metal.
 - **Old evidence.** About 610 recorded traces could only be rechecked with an older
   revision.
 
 **Proposal.** Keep the recording. Remove the comparison rules, their tests and the
 emulator comparison: roughly 6,000 to 8,000 lines. Do it when all of this holds:
 
-1. PR #406 is merged.
-2. Metal passes the recordings that G passes.
-3. The four functions above have an established interface, or a raw recording is
+1. Metal passes the recordings that G passes.
+2. The four functions above have an established interface, or a raw recording is
    accepted as enough to establish it.
-4. `gpu_effect_record` is replaced or given up; it is built on the same rules.
+3. `gpu_effect_record` is replaced or given up; it is built on the same rules.
 
 **Decision needed.** Whether recordings without automatic comparison are enough for
 functions that have no hook.
 
 ## 2. Offline shader translator
 
-**What it is.** `tools/shader_translate.py` (1,426 lines, 654 lines of tests) translates
+**What it is.** `tools/shader_translate.py` (1,240 lines, 566 lines of tests) translates
 the GLSL of a recorded workload to Metal with the command line tools `glslangValidator`
 and `spirv-cross`. `renderer/metal/shader_translate.mm` does the same inside the Metal
 backend while the game runs.
 
 **Why it looks redundant.** Production uses only the built-in translator. The rules
-exist twice and are kept equal by hand: PR #407 removes the same sampling rewrite from
-both files. No test translates one shader with both and compares the results.
+exist twice and are kept equal by hand: PR #407 had to remove the same sampling rewrite
+from both files. No test translates one shader with both and compares the results.
 
 **What still depends on it.**
 
@@ -78,15 +76,14 @@ regenerated.
 
 **Proposal.** Replace it in this order:
 
-1. Merge PR #407, which shortens both translators.
-2. Let the offline Metal host call the built-in translator. It then needs the static
+1. Let the offline Metal host call the built-in translator. It then needs the static
    glslang and SPIRV-Cross libraries that the live library already links.
-3. Translate the recorded workloads with both once, and explain every difference.
-4. Move the seven cases to the host's own translation, remove the Python file and its
+2. Translate the recorded workloads with both once, and explain every difference.
+3. Move the seven cases to the host's own translation, remove the Python file and its
    tests, and qualify the new validator revision.
 
-This saves up to 2,080 lines, less what the host and the cases gain. Removing the file
-before step 4 breaks half of the qualification.
+This saves up to 1,800 lines, less what the host and the cases gain. Removing the file
+before step 3 breaks half of the qualification.
 
 **Decision needed.** Whether to spend a validator revision on this, and whether the
 cases should then test the built-in translator together with the backend. Today a
