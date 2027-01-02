@@ -119,6 +119,18 @@ when it ends in an issue. The record format is declared in
   two require the host to have run as many calls as were verified. A read that
   skips the range check would replay stale bytes; it shows only where it changes
   an effect.
+- **Equal render passes.** The OpenGL driver ends a render pass whenever it
+  submits pending work, and where a pass ends changes a few edge pixels of a
+  4× MSAA target. Without synchronization 3 of 12 replays of one running-gameplay
+  recording differed from the rest at a random resolve (20 to 439 of 7,720,704
+  bytes), and the live run that made it had stopped at such a difference (238
+  bytes, at most 12 levels). Ending the pass after every reconstructed call
+  instead gave the same picture 12 times out of 12, different from the
+  unsynchronized one. The clear and draw adapters therefore complete each call
+  with `glFinish` in both contexts. Comparison stays exact. With this, 24 of 24
+  replays of a second recording (205,548 calls) matched, and five live runs of
+  the same situation stayed clean.
+  Gameplay reaches about a quarter fewer calls in the same time.
 - **Draw targets.** `draw_2d_lines` and `draw_indexed_instanced` compare the
   bound RGBA8 render target before and after the call. A difference before the
   call belongs to an earlier G effect. Other target formats are refused, as is

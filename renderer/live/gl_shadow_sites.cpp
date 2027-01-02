@@ -800,6 +800,18 @@ void finish_master_call(Call &call, Body body) {
     if (!g_stopped) finish_master(call);
 }
 
+// The driver ends a render pass whenever it submits pending work, and where a
+// pass ends changes a few edge pixels of a multisampled target. Completing each
+// rendering call in both contexts gives both the same passes.
+template <typename Body>
+void finish_rendering_call(Call &call, Body body) {
+    glFinish();
+    finish_master_call(call, [&](Call &active) {
+        body(active);
+        glFinish();
+    });
+}
+
 // ---- state setters -------------------------------------------------------
 bool prepare_state_setter(Call &call, void **handle, const void *state, uint32_t field,
                           std::size_t size) {
@@ -1249,7 +1261,7 @@ bool shadow_prepare_clear(Call &call, void *handle, std::uint32_t flags, const f
 }
 
 void shadow_finish_clear(Call &call, void *, std::uint32_t flags, const float *) {
-    finish_master_call(call, [&](Call &) {
+    finish_rendering_call(call, [&](Call &) {
         eu4_gl_live_clear(&g_shadow_master, flags,
             call.snapshot[0].empty() ? nullptr
                 : reinterpret_cast<const float *>(call.snapshot[0].data()));
@@ -1423,13 +1435,13 @@ bool shadow_prepare_draw(Call &call, void **handle, std::int32_t, std::int32_t) 
 }
 
 void shadow_finish_draw(Call &call, void **, std::int32_t count_arg, std::int32_t first_arg) {
-    finish_master_call(call, [&](Call &) {
+    finish_rendering_call(call, [&](Call &) {
         eu4_gl_live_draw(&g_shadow_master, count_arg, first_arg);
     });
 }
 
 void shadow_finish_draw_indexed(Call &call, void **, std::int32_t count_arg, std::uint64_t, std::int32_t base_vertex) {
-    finish_master_call(call, [&](Call &) {
+    finish_rendering_call(call, [&](Call &) {
         eu4_gl_live_draw_indexed(&g_shadow_master, count_arg, 0, base_vertex);
     });
 }
