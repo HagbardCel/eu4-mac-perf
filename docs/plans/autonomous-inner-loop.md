@@ -138,7 +138,7 @@ observation beyond the failure. Exercise applicable DSH integration controls
 for denied access, stale outcomes, cancellation and settlement alongside
 this work. A successful cycle advances G reconstruction. Only the separate
 [G completion review](../architecture.md#complete-g-before-resuming-metal-migration)
-can reopen Metal migration.
+can reopen Metal migration. The operator approved it on 2027-01-02.
 
 ## Cost and retirement
 

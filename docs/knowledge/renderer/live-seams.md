@@ -127,6 +127,7 @@ when it ends in an issue. The record format is declared in
   up to it and the two images compared. The second run serves as reference only if it
   reproduces the whole recording, otherwise `draws` says why not. It is a
   diagnosis and never part of a result. Both runs are confined like any other.
+  The operator approved running the original's functions for this on 2027-01-02.
 - **Metal candidate.** `libeu4-metal-shadow.dylib` links the same installer,
   adapters and comparison with `metal_shadow_candidate.mm` instead of
   `gl_shadow_candidate.cpp`. Those two files hold everything that depends on the
@@ -140,7 +141,7 @@ when it ends in an issue. The record format is declared in
   G from the same build, which must replay the frame cleanly. Live, every clear
   and transfer of O needs its equal among G's GL calls. Metal makes none: its
   clears and transfers are judged at the next resolve or presentation, and a GL
-  effect of its own refuses the evidence.
+  effect of its own refuses the evidence (approved on 2027-01-02).
 - **Results.** `reproduced` (same kind, selector, invocation and detail after
   the same matched presentations), `passed` (every recorded call is clean and
   every recorded presentation matches), `different` or `incomplete`. The first

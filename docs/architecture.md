@@ -621,6 +621,9 @@ conditions and record the decision with the existing dossiers and evidence.
    corresponding intermediate effects and frames. Record coverage and any
    limits explicitly. Review requires both the inventory and the live results.
 
+The operator approved this review on 2027-01-02. [Status](status.md) lists the
+conditions that were still open.
+
 After approval, use the same loop in **M** mode with verified G read-only.
 Compare M directly with O and establish applicable G/M correspondence. If a
 G defect or missing required path emerges, pause affected M work, checkpoint

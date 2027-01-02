@@ -80,9 +80,9 @@ is reported; resolve it before launching again.
 ### Metal mode
 
 `"mode": "m"` runs the same loop for exclusive Metal (M) with G as read-only
-reference. It needs the recorded approval of the
+reference. The
 [G completion review](../docs/architecture.md#complete-g-before-resuming-metal-migration)
-before its corrections count as migration work.
+that opens it is approved.
 
 1. The loop replays every recording that G has passed on the Metal shadow, offline
    and in order. At the first difference it creates an assignment that ends with

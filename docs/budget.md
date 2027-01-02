@@ -10,7 +10,7 @@ This section holds the binding harness rules for [AGENTS.md §4](../AGENTS.md#4-
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The approved ceiling is **97,500 maintained LOC** ([PR #404](#consolidation-after-phase-4-2027-01-02-approved-with-the-merge-of-pr-404)). The entries below record each phase of the [loop](plans/live-shadow-replay-loop.md). Only measured harness savings free capacity for other work. Preserve [historical records](budget-history.md). Report any breach and resolve it before further growth. Promotion and merge require compliance with the approved ceiling.
+**Harness limits.** The approved ceiling is **98,600 maintained LOC** ([PR #406](#metal-mode-of-the-shadow-loop-2027-01-02)). The entries below record each phase of the [loop](plans/live-shadow-replay-loop.md). Only measured harness savings free capacity for other work. Preserve [historical records](budget-history.md). Report any breach and resolve it before further growth. Promotion and merge require compliance with the approved ceiling.
 
 The [temporary overlap terms](budget-history.md#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
@@ -226,7 +226,7 @@ functions are the only reference that needs no expectation of our own.
 ### Metal mode of the shadow loop (2027-01-02)
 
 Census: **98,283**, +630 over the inner loop tuning, within the approved
-103,450. The ceiling can then fall to **98,600** instead of 98,000.
+103,450. The operator approved a ceiling of **98,600** on 2027-01-02.
 
 | Responsibility | Before | After | Net |
 | --- | ---: | ---: | ---: |
