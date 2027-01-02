@@ -3344,12 +3344,23 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "the prepared index buffer is unavailable");
         }
-        [encoder drawIndexedPrimitives:primitive
-                            indexCount:draw->draw.count
-                             indexType:record.index_type
-                           indexBuffer:indexes
-                     indexBufferOffset:draw->draw.index_offset
-                         instanceCount:1];
+        if (draw->draw.base_vertex != 0) {
+            [encoder drawIndexedPrimitives:primitive
+                                indexCount:draw->draw.count
+                                 indexType:record.index_type
+                               indexBuffer:indexes
+                         indexBufferOffset:draw->draw.index_offset
+                             instanceCount:1
+                                baseVertex:(NSInteger)draw->draw.base_vertex
+                             baseInstance:0];
+        } else {
+            [encoder drawIndexedPrimitives:primitive
+                                indexCount:draw->draw.count
+                                 indexType:record.index_type
+                               indexBuffer:indexes
+                         indexBufferOffset:draw->draw.index_offset
+                             instanceCount:1];
+        }
     } else {
         [encoder drawPrimitives:primitive
                     vertexStart:(NSUInteger)draw->draw.first
@@ -3911,10 +3922,6 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
             if (draw->draw.instance_count != 1) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "operation %zu is an instanced draw", i);
-            }
-            if (draw->draw.indexed && draw->draw.base_vertex != 0) {
-                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "operation %zu uses a nonzero base vertex", i);
             }
             if (draw->draw.indexed) {
                 const uint32_t width =

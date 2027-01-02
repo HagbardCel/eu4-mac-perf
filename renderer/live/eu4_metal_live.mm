@@ -2424,10 +2424,6 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
     }
     uint32_t index_buffer = EU4_NO_BUFFER;
     if (indexed) {
-        if (base_vertex != 0) {
-            stop_ex(StopKind::Boundary, rva, symbol,
-                    "nonzero indexed base vertex is unsupported", ra);
-        }
         index_buffer = eu4_live_metal_bound_index_buffer(adapter);
         if (index_buffer == EU4_NO_BUFFER) {
             stop_ex(StopKind::Boundary, rva, symbol,
