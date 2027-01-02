@@ -132,10 +132,16 @@ passes `--userdir` instead, and the game reads and writes only
 | `save games/situation.eu4`, `continue_game.json` | `continue_save`, bound by digest |
 | `eu4_scenario_commands.txt` | `speed` |
 
+The tracked settings ask for the most detail the game and the Mac offer, so that
+the migration does not leave out a rendering path: 8× multisampling, 16×
+anisotropic filtering and every map detail. Shadows are the exception, because
+[the game never enables them](../docs/knowledge/gfx/init/_GfxInit.md#shadows-are-off-on-this-build-2027-01-02).
+A situation turns detail down, for example to isolate a difference:
+
 ```json
-{"name": "venice-trees", "duration_ms": 105000, "max_bytes": 8589934592,
+{"name": "venice-flat", "duration_ms": 105000, "max_bytes": 8589934592,
  "limit_seconds": 120, "continue_save": "<save.eu4>",
- "graphics": {"multi_sampling": 0, "draw_trees": "yes"}, "mods": []}
+ "graphics": {"multi_sampling": 0, "draw_trees": "no"}, "mods": []}
 ```
 
 `graphics` changes values of the `graphics` and `mapRenderingOptions` blocks.
