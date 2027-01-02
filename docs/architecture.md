@@ -586,12 +586,13 @@ definitions, brief, confinement and launcher; the tools map arguments to the
 trusted Python entry points and reimplement none of them. Every scientific
 operation is usable without DSH.
 
-One linked candidate worktree accumulates the corrections as ordinary commits
-made by the loop after a trusted check. Its history, the dossiers and external
-evidence survive independent harness changes. The candidate must be a checkout
-distinct from the trusted one, and may change only its editable files.
-Promotion, review and integration into `redevelopment` are separate decisions,
-and a passing check is never a qualification decision.
+Functions and harness share one checkout and one branch. The loop commits each
+correction that passes the trusted check, one commit each, so any of them can be
+reverted. What separates the two is what the agent can reach: it sees a working
+view, and the loop takes back only the assignment's editable files. Every
+function is judged against O on each run, reviewed or not. Pushing, review and
+integration into `redevelopment` are separate decisions, and a passing check is
+never a qualification decision.
 
 ### Live-shadow to replay loop
 
@@ -624,23 +625,23 @@ conditions and record the decision with the existing dossiers and evidence.
 The operator approved this review on 2027-01-02. [Status](status.md) lists the
 conditions that were still open.
 
-After approval, use the same loop in **M** mode with verified G read-only.
+After approval, the loop runs **M** after G, with the current G read-only.
 Compare M directly with O and establish applicable G/M correspondence. If a
 G defect or missing required path emerges, pause affected M work, checkpoint
 the evidence and return to G in a separate session. Correct and revalidate
 G, review the affected completion evidence and refresh dependent comparisons
-before resuming. Each session has one fixed mode.
+before resuming. Each assignment has one fixed mode.
 
 [M mode](operation.md#metal-mode) starts from the recordings that G has
-passed, so most M work needs no launch. The comparison with O is the same code
-for both candidates; only the file that opens, initializes and reads the
+passed, so most M work needs no launch, and runs live once G is clean. The
+comparison with O is the same code for both candidates; only the file that opens, initializes and reads the
 candidate differs (`renderer/live/gl_shadow_candidate.cpp`,
 `metal_shadow_candidate.mm`).
 
 #### Live discovery and offline correction
 
-The outer loop is a deterministic program in the trusted checkout. It owns
-builds, live launches, comparison, retries and stopping, and needs no agent
+The outer loop is a deterministic program. It owns
+builds, live launches, comparison, retries, commits and stopping, and needs no agent
 runtime. DSH runs only the inner loop, offline, against one verified scenario,
 without live bindings.
 

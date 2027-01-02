@@ -80,17 +80,6 @@ def snapshot(edits: Path, destination: Path, mode: str, trusted: Path = TRUSTED)
     return {"sha256": identity, "editable": {name: digests[name] for name in candidate}}
 
 
-def unbuilt(workspace: Path, mode: str, trusted: Path = TRUSTED) -> list[str]:
-    """Candidate renderer files that differ from trusted and are never built."""
-    editable = set(assignment.access(workspace, mode)["editable"])
-    ours, theirs = _sources(trusted), _sources(workspace)
-    return sorted(
-        name for name in {*ours, *theirs} - editable
-        if name.startswith("renderer/") and (
-            name not in ours or name not in theirs
-            or ours[name].read_bytes() != theirs[name].read_bytes()))
-
-
 def confinement(writable: Path, reads: tuple[Path, ...], *, execute: bool) -> tuple[str, ...]:
     """A Seatbelt prefix for building (`execute` false) or running candidate code.
 
@@ -303,7 +292,7 @@ def _receipt(document: dict, number: int, work: Path, source: dict, results: dic
 def settled_problems(receipt: dict, document: dict, workspace: Path) -> list[str]:
     """Why a settled checkpoint is not the source the receipt passed."""
     problems = []
-    if assignment.git(workspace, "status", "--porcelain").strip():
+    if assignment.uncommitted(workspace):
         problems.append("the candidate has unsettled changes")
     editable = receipt["source"]["editable"]
     if set(editable) != set(assignment.access(workspace, document["mode"])["editable"]):

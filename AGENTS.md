@@ -17,7 +17,8 @@ Enable fully autonomous migration of authentic EU4 to a faithful, efficient nati
 
 Choose the smallest maintainable solution. Before substantial work verify the need and consider existing coverage, extension, consolidation, standard tools, ordinary data and simpler alternatives. Prefer direct functions and concrete data.
 
-- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An offline agent works in the inner loop, where judgment is required, on one recorded scenario: it implements a missing function or corrects an existing one. It never launches EU4 and neither sees nor changes a scene. Do not add agent tooling for a step a program can decide.
+- **Two loops.** The outer loop is a deterministic program that owns builds, live launches, comparison, retries, commits and stopping. An offline agent works in the inner loop, where judgment is required, on one recorded scenario: it implements a missing function or corrects an existing one. It never launches EU4 and neither sees nor changes a scene. Do not add agent tooling for a step a program can decide.
+- **Functions and harness.** Every G and M function is the best version so far, judged against the original on each run. The loop commits each passing correction to the checked-out branch, one commit each, and never pushes. The offline agent changes only the editable functions; everything else is harness.
 - **External agents.** Agents outside the loops build the architecture and harness, and evaluate and tune the setup and the offline agent. They do not write G or M function bodies.
 - **Where knowledge goes.** Shared mechanics (patching, call sequencing, identity tracking, observation transport, structural verification) know nothing about EU4 or a graphics API. Addresses, instruction prefixes and ABI belong in the build-specific site binding, layouts and recovered rules in the engine sources, per-function comparison in its adapter, API calls in the backend. Adapters depend on mechanics, never the reverse.
 - **Extension test.** A new scene changes configuration only. A new function with a known ABI changes its binding, adapter, body and one control. If it needs changes elsewhere, fix the boundary first.
@@ -46,7 +47,7 @@ The [harness allowance](docs/budget.md#current-policy-role-separated-cumulative-
 - a new maintained enabling subsystem, substantial runtime dependency or changed execution model;
 - exceeding the harness allowance or temporary overlap;
 - changes to host safeguards, process ownership, launch or sandbox policy, admission or operational authority, provenance, evidence write controls, acquisition or observation boundaries, qualification, validator identity, verdict meaning, exactness or tolerance, including any material weakening of a claim;
-- running inner-loop agents beyond an authorized run, promoting or merging a candidate, or work outside the authorized mission.
+- running inner-loop agents beyond an authorized run, pushing or merging the loop's corrections, or work outside the authorized mission.
 
 Request it with the [approval fields](docs/budget.md#growth-approval-request-fields). Approval covers only the stated scope; never split work to evade it. Continue independent authorized work while waiting. Native `glslang` and `SPIRV-Cross` linkage with runtime `flip_v_mask` is already approved.
 

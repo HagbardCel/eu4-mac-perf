@@ -82,10 +82,7 @@ def candidate_checkout() -> Path:
         shutil.copyfile(support.REPO_ROOT / name, candidate / name)
     remove_body(candidate / BODIES, "eu4_gl_live_draw_2d_lines")
     (candidate / ".gitignore").write_text(".build/\n")
-    for command in (["init", "-q", "-b", "candidate"], ["add", "-A"],
-                    ["-c", "user.name=test", "-c", "user.email=test@localhost",
-                     "commit", "-q", "-m", "base"]):
-        subprocess.run(["git", "-C", str(candidate), *command], check=True, timeout=30)
+    support.repository(candidate)
     return candidate
 
 
@@ -138,7 +135,7 @@ exec "{self.dsh}" "$@"
         return str(path)
 
     def correct(self, candidate: Path, endpoint: str, minutes: float = 10):
-        config = {"mode": "g", "candidate": str(candidate), "situations": [{"limit_seconds": 15}],
+        config = {"mode": "g", "checkout": str(candidate), "situations": [{"limit_seconds": 15}],
                   "inner": {"checks": 3, "minutes": minutes, "corrections": 1}}
         with mock.patch.dict(os.environ, {
                 "EU4_EVIDENCE_ROOT": str(self.scratch / "evidence"),
@@ -193,8 +190,12 @@ exec "{self.dsh}" "$@"
                          [("failed", "active"), ("passed", None)])
         self.assertEqual(checks[0]["difference"]["result"], "reproduced")
         self.assertEqual(library, Path(receipt["library"]["path"]))
-        # The commit holds exactly the checked view.
+        # One commit holds exactly the corrected body.
         self.assertEqual(assignment.git(candidate, "status", "--porcelain"), "")
+        self.assertEqual(assignment.git(candidate, "rev-list", "--count", "HEAD").strip(), "2")
+        self.assertEqual(assignment.git(candidate, "diff", "--name-only", "HEAD~1").split(),
+                         [BODIES])
+        self.assertEqual(record["commit"], assignment.git(candidate, "rev-parse", "HEAD").strip())
         self.assertIn("draw_2d_lines", assignment.git(candidate, "log", "-1", "--format=%s"))
         self.assertEqual(scenario_check.settled_problems(
             receipt, assignment.load(path), candidate), [])

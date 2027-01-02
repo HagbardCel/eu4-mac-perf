@@ -175,9 +175,10 @@ Ghidra emulation; that is not part of routine retrieval.
 
 ## Migration loop
 
-`python3.14 -m tools.shadow_loop loop.json` builds the candidate, shadows the
-original with its reconstructed GL in live EU4, and hands each reproducible
-discrepancy to one offline agent assignment. Provisioning, configuration,
+`make loop` shadows the original in live EU4 with this checkout's reconstructed
+GL and then Metal, hands each reproducible discrepancy to one offline agent
+assignment and commits each passing correction. `make shadow` runs the same
+without the agent. Provisioning, configuration,
 confinement and limits are in [docs/operation.md](docs/operation.md#run-the-loop);
 policy is in [AGENTS.md](AGENTS.md#7-live-execution).
 

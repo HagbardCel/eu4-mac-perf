@@ -9,41 +9,61 @@ current state in [status.md](status.md).
 
 ## Run the loop
 
-Run it from the trusted checkout after [building](../README.md#build) the
-x86-64 observer there:
+From a checkout on the branch that should receive the corrections:
 
 ```sh
-python3.14 -m tools.shadow_loop loop.json
+make test     # both builds and the full suite; no game
+make shadow   # the loop without the agent: where G and Metal stand
+make loop     # the autonomous loop
 ```
+
+`make shadow` changes nothing. `make loop` also [provisions](../agent/README.md#provision)
+the agent, and refuses to start while tracked files or files under `renderer/`
+are uncommitted. Exit status is 0 for clean coverage, 1 for a difference and 2
+otherwise; a difference means that the harness works and the renderer is
+incomplete.
+
+A machine needs these once:
+
+- BetterDisplay with the `EU4 Test` display ([isolation](#background-isolation));
+- `libeu4_display_placement.dylib`, `libeu4_display_isolate.dylib` and the saves
+  the configuration names in `<evidence root>/operator/`;
+- the shader libraries the Metal backend links, DSH and its
+  [credentials](../agent/README.md#provider-credentials).
+
+### Configuration
+
+[`tools/loop.json`](../tools/loop.json) names the scenes and limits;
+`make loop CONFIG=<file>` takes another:
 
 ```json
-{"executable": "<pinned eu4 executable>",
- "capture_library": "<trusted checkout>/.build/x86_64/libeu4-gl-capture.dylib",
- "window_probe": "<trusted checkout>/.build/x86_64/eu4-window-probe",
- "placement_library": "<libeu4_display_placement.dylib>",
- "isolate_library": "<libeu4_display_isolate.dylib>",
- "candidate": "<candidate checkout>",
- "deadline_seconds": 14400,
+{"deadline_seconds": 14400,
  "situations": [
-   {"name": "venice-paused", "duration_ms": 105000, "max_bytes": 8589934592,
-    "limit_seconds": 120, "continue_save": "<save.eu4>"},
    {"name": "venice-running", "duration_ms": 105000, "max_bytes": 8589934592,
-    "limit_seconds": 120, "continue_save": "<save.eu4>", "speed": 3,
+    "limit_seconds": 120, "continue_save": "venice_paused.eu4", "speed": 3,
     "graphics": {"multi_sampling": 0}}],
- "inner": {"corrections": 3, "checks": 8, "minutes": 60}}
+ "inner": {"corrections": 20, "checks": 8, "minutes": 60}}
 ```
 
+`continue_save` is a file in `<evidence root>/operator/` or an absolute path.
 `max_bytes` bounds the recording as well as the retained evidence, and
 `limit_seconds` (15–120) the whole launch. `speed` (1–5) unpauses the continued
 game through the game's own `--auto_run` command file, without input events.
 `graphics` and `mods` are described [below](#private-user-directory).
-Without `inner` the loop stops at the first discrepancy.
 
-`candidate` must be a clean checkout on its own branch, separate from the
-trusted one. At a discrepancy the loop reproduces the recording offline, creates
-the assignment, runs [`agent.inner`](../agent/inner.py), commits a passing change to the
-candidate and repeats the situation. The correction counts only once a live run
-matches the frame of the former failure and dispatches the former function.
+### What a run does
+
+G runs first, then Metal. Each part:
+
+1. replays every recording that G has passed, offline and in order;
+2. runs the configured situations live.
+
+At a difference the loop reproduces the recording offline, creates an
+assignment, runs [`agent.inner`](../agent/inner.py), commits a passing change
+and repeats the run. A live correction counts only once a live run matches the
+frame of the former failure and dispatches the former function. A correction has
+to keep passing every recording that the functions passed before it. Without
+`inner`, or with `--no-agent`, each part stops at its first difference.
 
 Run one loop at a time: launches share a host-wide lease, and a launch that
 finds it taken ends its loop as incomplete. `SIGINT` or `SIGTERM` cancels a loop:
@@ -51,30 +71,32 @@ the game, the agent and a running check are reaped and the private user director
 is removed before it exits. Uncertain cleanup stops the loop and
 is reported; resolve it before launching again.
 
+### Commits
+
+Every G and Metal function is the best version so far, judged against the
+original on each run. Each passing correction is one commit on the checked-out
+branch, which names its check record. A correction that had to change two
+functions together is one commit, because only the combination was checked.
+Nothing is pushed.
+
+`git revert <commit>` undoes a correction; the next run finds the gap again and
+hands it to the agent. If the game later contradicts a correction, the loop stops
+and names its commit. Merging and [independent qualification](../README.md#qualify),
+the only source of a verdict, remain separate decisions.
+
 ### Metal mode
 
-`"mode": "m"` runs the same loop for exclusive Metal (M) with G as read-only
-reference. The
+The second part checks exclusive Metal (M) with G as read-only reference. The
 [G completion review](architecture.md#complete-g-before-resuming-metal-migration)
-that opens it is approved.
+that opens it is approved. Its recordings are those G has passed, so a recording
+found with G needs no launch to serve M. It runs live only once G is clean; until
+then it stays offline.
 
-1. The loop replays every recording that G has passed on the Metal shadow, offline
-   and in order. At the first difference it creates an assignment that ends with
-   the frame of that difference, commits a passing change and replays the same
-   recording again, until M is as far as G. A recording found with G needs no
-   launch to serve M.
-2. Then it runs the configured situations live with the Metal shadow, as for G.
-   `situations` may be empty to stay offline.
-
-Every result is compared with the recorded original. G, built from the trusted
-checkout, replays the same frame: its drawing calls locate a difference, and if G
-does not replay that frame itself the loop stops, because G has to come first.
-An M assignment edits the Metal bodies, adapter, backend, translation and
+Every result is compared with the recorded original. G of the same checkout
+replays the same frame: its drawing calls locate a difference, and if G does not
+replay that frame itself the part stops, because G has to come first. An M
+assignment edits the Metal bodies, adapter, backend, translation and
 `renderer/workload.mm`; every file that G compiles is read-only.
-
-Passing corrections accumulate as commits on the candidate branch. Promoting or
-merging that branch is a separate operator decision, and only
-[independent qualification](../README.md#qualify) issues a verdict.
 
 ## Background isolation
 
@@ -144,7 +166,7 @@ observer and boundary stay the same.
 
 ## Scientific tools
 
-Operators run these from the trusted checkout. Options are in `--help`; results
+Operators run these from their checkout. Options are in `--help`; results
 are diagnostic, and only `validation.qualify` issues a verdict.
 
 | Command | Role |
@@ -167,7 +189,8 @@ identified before launch; its source association stays unverified. An acquisitio
 binds only the binary it observed, so reacquire after consequential edits.
 
 Live captures and traces take the launch binding as JSON.
-`tools.live_session.capture_binding` builds it from the same files as `loop.json`.
+`tools.live_session.capture_binding` builds it from the files
+`tools.shadow_loop.bound_files` names.
 Add the library under test as `{"path", "root", "workspace"}`: a capture reads
 `candidateGl` for `gl-live` and `gl-shadow` and `candidate` for `metal-live`; a
 trace reads `candidate`, with `candidateRole` `gl` or `metal`.
