@@ -4355,7 +4355,8 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
     }
     status = eu4_workload_admit_texture(texture, reason, reason_size);
     if (status != EU4_OK) return status;
-    const Eu4TextureLevel *base = eu4_gfx_texture_level(texture, 0);
+    const Eu4TextureLevel *base =
+        eu4_gfx_texture_level(texture, texture->base_level);
     MTLPixelFormat format = MTLPixelFormatInvalid;
     status = texture_pixel_format(base, &format, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -4363,6 +4364,24 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
         resources->device.supportsBCTextureCompression == NO) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal device does not support BC textures");
+    }
+    const int32_t depth = texture->max_level - texture->base_level;
+    for (int32_t offset = 1; offset <= depth; offset++) {
+        const Eu4TextureLevel *level =
+            eu4_gfx_texture_level(texture, texture->base_level + offset);
+        if (level == nullptr) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "texture is missing mip level %d",
+                              (int)(texture->base_level + offset));
+        }
+        MTLPixelFormat level_format = MTLPixelFormatInvalid;
+        status = texture_pixel_format(level, &level_format, reason, reason_size);
+        if (status != EU4_OK) return status;
+        if (level_format != format) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "texture mip level %d changes its native pixel "
+                              "representation", (int)level->level);
+        }
     }
     if (resources->textures.size() >= UINT32_MAX) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -4386,7 +4405,7 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
     entry.format = format;
     entry.owner_target = -1;
     resources->textures.push_back(entry);
-    resources->texture_depths.push_back(0);
+    resources->texture_depths.push_back(depth);
     status = prepare_texture_resource(resources, next, &copy, reason,
                                       reason_size);
     if (status != EU4_OK) {

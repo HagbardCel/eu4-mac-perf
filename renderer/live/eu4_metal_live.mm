@@ -1731,10 +1731,16 @@ void eu4_metal_live_initialize_texture(void *handle, void *header,
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture format is outside the admitted startup formats", ra);
     }
-    const void *base_payload = nullptr;
-    const void *base_face_payloads[EU4_MAX_CUBE_FACES] = {};
-    uint32_t base_width = 0, base_height = 0, base_row_stride = 0;
-    uint64_t base_payload_extent = 0;
+    struct TextureLevelInput {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t row_stride = 0;
+        uint64_t payload_extent = 0;
+        const uint8_t *pixels[EU4_MAX_CUBE_FACES] = {};
+        bool present[EU4_MAX_CUBE_FACES] = {};
+    };
+    const uint32_t face_count = is_cube ? EU4_MAX_CUBE_FACES : 1u;
+    std::vector<TextureLevelInput> inputs(levels_per_face);
     uint32_t previous_width = 0, previous_height = 0;
     for (uint32_t i = 0; i < count; i++) {
         const auto *record = static_cast<const uint8_t *>(images) +
@@ -1801,109 +1807,129 @@ void eu4_metal_live_initialize_texture(void *handle, void *header,
             stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                     "a texture level payload is outside the admitted format", ra);
         }
-        if (i == 0) {
-            base_width = level_width;
-            base_height = level_height;
-            base_row_stride = static_cast<uint32_t>(level_row_stride);
-            base_payload_extent = level_payload;
+        TextureLevelInput &input = inputs[level_in_chain];
+        if (input.width == 0) {
+            input.width = level_width;
+            input.height = level_height;
+            input.row_stride = static_cast<uint32_t>(level_row_stride);
+            input.payload_extent = level_payload;
+        } else if (input.width != level_width || input.height != level_height ||
+                   input.row_stride != static_cast<uint32_t>(level_row_stride) ||
+                   input.payload_extent != level_payload) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "a cube texture level disagrees across its faces", ra);
         }
-        if (is_cube) {
-            if (level_in_chain == 0) {
-                base_face_payloads[expected_face] = payload;
-            }
-        } else if (i == 0) {
-            base_payload = payload;
+        const uint32_t face_slot = is_cube ? expected_face : 0u;
+        if (input.present[face_slot]) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "a texture level is supplied more than once", ra);
         }
+        input.pixels[face_slot] = static_cast<const uint8_t *>(payload);
+        input.present[face_slot] = true;
         previous_width = level_width;
         previous_height = level_height;
     }
-    if (base_width == 0 || base_height == 0 || base_payload_extent == 0 ||
-        (!is_cube && base_payload == nullptr)) {
-        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "the base texture level is missing", ra);
-    }
-    if (is_cube) {
-        for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
-            if (base_face_payloads[face] == nullptr) {
+    for (uint32_t index = 0; index < levels_per_face; index++) {
+        const TextureLevelInput &input = inputs[index];
+        if (input.width == 0 || input.height == 0) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "a declared mip level is missing", ra);
+        }
+        for (uint32_t face = 0; face < face_count; face++) {
+            if (input.pixels[face] == nullptr || !input.present[face]) {
                 stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                        "a cube texture face is missing at level zero", ra);
+                        "a cube texture face is missing from its mip level", ra);
             }
         }
     }
-    const uint8_t *base_pixels[EU4_MAX_CUBE_FACES] = {};
-    const uint32_t face_count = is_cube ? EU4_MAX_CUBE_FACES : 1u;
-    for (uint32_t face = 0; face < face_count; face++) {
-        base_pixels[face] = static_cast<const uint8_t *>(
-            is_cube ? base_face_payloads[face] : base_payload);
-    }
-    uint8_t *expanded = nullptr;
-    const uint64_t pixel_count =
-        static_cast<uint64_t>(base_width) * base_height;
-    const uint64_t staged_face_bytes = pixel_count * 4u;
-    if ((format == 9u || format == 16u) &&
-        staged_face_bytes > SIZE_MAX / face_count) {
-        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "texture staging extent is outside the address space", ra);
-    }
-    if (format == 9u || format == 16u) {
-        const uint64_t staged_bytes = staged_face_bytes * face_count;
-        auto *staged = static_cast<uint8_t *>(
-            malloc(static_cast<size_t>(staged_bytes)));
-        if (staged == nullptr) {
+    const bool expand_pixels = format == 9u || format == 16u;
+    std::vector<uint8_t> staged;
+    if (expand_pixels) {
+        uint64_t total_staged = 0;
+        for (uint32_t index = 0; index < levels_per_face; index++) {
+            const uint64_t pixels =
+                static_cast<uint64_t>(inputs[index].width) * inputs[index].height;
+            if (pixels > SIZE_MAX / 4u) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "texture staging extent is outside the address space", ra);
+            }
+            const uint64_t face_bytes = pixels * 4u;
+            if (face_bytes > SIZE_MAX / face_count) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "texture staging extent is outside the address space", ra);
+            }
+            const uint64_t level_bytes = face_bytes * face_count;
+            if (level_bytes > SIZE_MAX - total_staged) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "texture staging extent is outside the address space", ra);
+            }
+            total_staged += level_bytes;
+        }
+        try {
+            staged.resize(static_cast<size_t>(total_staged));
+        } catch (...) {
             stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
                     "texture staging allocation failed", ra);
         }
-        for (uint32_t face = 0; face < face_count; face++) {
-            const uint8_t *pixels = base_pixels[face];
-            uint8_t *destination =
-                staged + static_cast<size_t>(face) * staged_face_bytes;
-            for (size_t p = 0; p < static_cast<size_t>(pixel_count); p++) {
-                if (format == 9u) {
-                    destination[p * 4 + 0] = pixels[p * 3 + 0];
-                    destination[p * 4 + 1] = pixels[p * 3 + 1];
-                    destination[p * 4 + 2] = pixels[p * 3 + 2];
-                } else {
-                    destination[p * 4 + 0] = pixels[p];
-                    destination[p * 4 + 1] = pixels[p];
-                    destination[p * 4 + 2] = pixels[p];
-                }
-                destination[p * 4 + 3] = 0xffu;
-            }
-            base_pixels[face] = destination;
-        }
-        expanded = staged;
     }
-    Eu4TextureLevel level = {};
-    level.level = 0;
-    level.width = base_width;
-    level.height = base_height;
-    level.internal_format = compressed ? internal_format : 0x8058u;
-    level.layout = compressed ? EU4_LAYOUT_RGBA8 : EU4_LAYOUT_BGRA8;
-    level.compressed = compressed;
-    level.row_stride = compressed ? base_row_stride : base_width * 4u;
-    const size_t upload_bytes = compressed
-                                    ? static_cast<size_t>(base_payload_extent)
-                                    : static_cast<size_t>(staged_face_bytes);
-    if (is_cube) {
-        for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
-            level.faces[face] = {const_cast<uint8_t *>(base_pixels[face]),
-                                 upload_bytes};
+    std::vector<Eu4TextureLevel> levels(levels_per_face);
+    size_t stage_offset = 0;
+    for (uint32_t index = 0; index < levels_per_face; index++) {
+        const TextureLevelInput &input = inputs[index];
+        Eu4TextureLevel &level = levels[index];
+        level.level = static_cast<int32_t>(index);
+        level.width = input.width;
+        level.height = input.height;
+        level.internal_format = compressed ? internal_format : 0x8058u;
+        level.layout = compressed ? EU4_LAYOUT_RGBA8 : EU4_LAYOUT_BGRA8;
+        level.compressed = compressed;
+        level.row_stride = compressed ? input.row_stride : input.width * 4u;
+        const size_t pixel_count =
+            static_cast<size_t>(input.width) * input.height;
+        const size_t staged_bytes = pixel_count * 4u;
+        for (uint32_t face = 0; face < face_count; face++) {
+            const uint8_t *pixels = input.pixels[face];
+            const size_t upload_bytes =
+                compressed ? static_cast<size_t>(input.payload_extent)
+                           : staged_bytes;
+            uint8_t *destination = const_cast<uint8_t *>(pixels);
+            if (expand_pixels) {
+                destination = staged.data() + stage_offset;
+                stage_offset += staged_bytes;
+                if (format == 9u) {
+                    for (size_t p = 0; p < pixel_count; p++) {
+                        destination[p * 4 + 0] = pixels[p * 3 + 0];
+                        destination[p * 4 + 1] = pixels[p * 3 + 1];
+                        destination[p * 4 + 2] = pixels[p * 3 + 2];
+                        destination[p * 4 + 3] = 0xffu;
+                    }
+                } else {
+                    for (size_t p = 0; p < pixel_count; p++) {
+                        destination[p * 4 + 0] = pixels[p];
+                        destination[p * 4 + 1] = pixels[p];
+                        destination[p * 4 + 2] = pixels[p];
+                        destination[p * 4 + 3] = 0xffu;
+                    }
+                }
+            }
+            if (is_cube) {
+                level.faces[face] = {destination, upload_bytes};
+            } else {
+                level.data = {destination, upload_bytes};
+            }
         }
-    } else {
-        level.data = {const_cast<uint8_t *>(base_pixels[0]), upload_bytes};
     }
     Eu4Texture texture = {};
     texture.target = is_cube ? 0x8513u : 0x0de1u;
     texture.base_level = 0;
-    texture.max_level = 0;
-    texture.levels = &level;
-    texture.level_count = 1;
-    const bool projected = is_cube ? levels_per_face > 1u : count > 1u;
+    texture.max_level = static_cast<int32_t>(levels_per_face - 1u);
+    texture.levels = levels.data();
+    texture.level_count = levels.size();
+    const bool projected = levels_per_face > 1u;
     uint32_t index = EU4_NO_TEXTURE_INDEX;
     char reason[192] = "";
     const Eu4Status status = eu4_live_metal_create_texture(
         adapter, header, &texture, projected, &index, reason, sizeof reason);
-    free(expanded);
     if (status != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
                 reason[0] ? reason : "texture creation failed", ra);
