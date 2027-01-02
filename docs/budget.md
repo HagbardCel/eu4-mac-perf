@@ -504,6 +504,20 @@ and merge. **62 below** that ceiling.
   discrepancies end its frame first, at most once per allowed correction.
 - **Recording limit.** 8 GiB instead of 2 GiB.
 
+### Phase 4 cutover to the inner loop (2027-01-02)
+
+Census: **98,899**, -6,295 against phase 3. The goal-driven DSH session had no
+use beside the loops, so its launcher, plugin, profile, brief and tests are gone.
+The ceiling can fall to **99,500** once this is merged.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (agent evidence mode) | 15,098 | 15,094 | -4 |
+| Agent (launcher, plugin, brief) | 3,336 | 319 | -3017 |
+| Build (profile overlay, provisioning) | 448 | 348 | -100 |
+| Shared | 5,077 | 5,062 | -15 |
+| Tests (session, launcher, plugin) | 29,052 | 25,893 | -3159 |
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This

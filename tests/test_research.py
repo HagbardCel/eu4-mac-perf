@@ -10,12 +10,12 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from dsh import run as launcher
 from tests import support
 from tools import emulate, evidence, research
 
 TARGET = research.load_target()
 SHA = TARGET["sha256"]
+UNUSABLE = (evidence.EvidenceError, research.ResearchError)
 BASE = int(TARGET["image_base"])
 ENTRY = "0x15ec36a"
 EMULATION = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182", "max_steps": 64,
@@ -382,7 +382,10 @@ class ResearchRetrievalTests(unittest.TestCase):
 
     def test_corpus_binding_identity_and_read_only(self):
         def preflight():
-            return launcher.research_corpus(self.root / "candidate", set())
+            corpus = evidence.research_corpus()
+            connection, _ = research.open_corpus(TARGET, corpus)
+            connection.close()
+            return corpus
 
         self.assertEqual((self._q("callers", "0x3000")["limit"], self._q("resolve", "x")["limit"]),
                          (100, 20))
@@ -408,7 +411,7 @@ class ResearchRetrievalTests(unittest.TestCase):
                                    ("", "absolute"), ("relative/corpus", "absolute")):
             with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": configured}):
                 document = self._q("resolve", "Exact::Name()")
-                with self.assertRaisesRegex(SystemExit, detail):
+                with self.assertRaisesRegex(UNUSABLE, detail):
                     preflight()
             self.assertEqual((document["status"], detail in document["detail"]), ("unavailable", True))
         self.assertFalse((self.root / "missing").exists())
@@ -418,7 +421,7 @@ class ResearchRetrievalTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
                 document = self._q("resolve", "Exact::Name()")
                 if wal:
-                    with self.assertRaisesRegex(SystemExit, "WAL"):
+                    with self.assertRaisesRegex(UNUSABLE, "WAL"):
                         preflight()
             self.assertEqual((document["status"], bool(wal) and "WAL" in document["detail"]),
                              (status, bool(wal)))
@@ -427,7 +430,7 @@ class ResearchRetrievalTests(unittest.TestCase):
             (directory / name).symlink_to(self.root / "wal" / name)
         with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
             self.assertEqual(self._q("resolve", "Exact::Name()")["status"], "unavailable")
-            with self.assertRaisesRegex(SystemExit, "regular files required"):
+            with self.assertRaisesRegex(UNUSABLE, "regular files required"):
                 preflight()
         for name, options, detail in (("wrong", {"executable_sha": "0" * 64}, "executable identity"),
                                       ("stale", {"bundle": "new", "stored_bundle": "old"},
@@ -435,7 +438,7 @@ class ResearchRetrievalTests(unittest.TestCase):
             directory = _write_corpus(self.root / name, **options)
             with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
                 document = self._q("resolve", "Exact::Name()")
-                with self.assertRaisesRegex(SystemExit, detail):
+                with self.assertRaisesRegex(UNUSABLE, detail):
                     preflight()
             self.assertEqual((document["status"], document["result"]), ("identity_mismatch", None))
             self.assertIn(detail, document["detail"])
@@ -443,7 +446,7 @@ class ResearchRetrievalTests(unittest.TestCase):
         checkout.mkdir()
         os.environ.pop("EU4_RESEARCH_CORPUS", None)
         with mock.patch.object(evidence, "REPO_ROOT", checkout):
-            with self.assertRaisesRegex(SystemExit, "unavailable"):
+            with self.assertRaisesRegex(UNUSABLE, "unavailable"):
                 preflight()
             self.corpus.rename(checkout / "static-research")
             self.assertEqual(preflight(), (checkout / "static-research").resolve())

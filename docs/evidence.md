@@ -137,8 +137,7 @@ and isolation libraries, verifies the executable identity, stops at one
 declared function entry, captures declared registers and memory before and
 after the function returns, and retains `request.json`, `observation.json` and
 `lldb.log` in a fresh admitted directory. The result is authentic-original
-evidence for that invocation; it is not independent qualification and is not
-exposed through the autonomous DSH tools.
+evidence for that invocation; it is not independent qualification.
 
 The tool requires the explicit executable path, LLDB function symbol, entry
 RVA, display isolation libraries, SDL window position and observation
@@ -381,12 +380,8 @@ were missing or stale, a one-time rebuild would be performed with the
 historical indexing tools in a disposable environment, outside the maintained
 runtime.
 
-The launcher resolves the corpus through the same default (the primary
-checkout's ignored `static-research/` directory) or an explicitly configured
-`EU4_RESEARCH_CORPUS`, requires that resolved directory to exist outside the
-candidate workspace and writable temporary storage, using the existing
-trusted-path admission helper, and binds its absolute path into the confined
-DSH environment. The retained `index.sqlite` and `provenance.json` must be
+The corpus is the primary checkout's ignored `static-research/` directory or an
+explicitly configured absolute `EU4_RESEARCH_CORPUS`. The retained `index.sqlite` and `provenance.json` must be
 regular non-symlink files; WAL inspection and immutable SQLite access use the
 same canonical database path.
 The same resolved corpus protects output admission: query destinations inside
@@ -410,7 +405,7 @@ unavailable project does not degrade or redirect static retrieval.
 The canonical operational contract (`resolve`, `search_text`, `function`,
 `decompile`, `callers`, `callees`, FTS5 syntax and tokenization, pagination,
 excerpt and response bounds, statuses and corpus provisioning) is in the
-[native tool guide](../dsh/README.md#scientific-tools). Search matches are
+[tool guide](../dsh/README.md#scientific-tools). Search matches are
 static-analysis leads, not proof that the original binary lacks or performs a
 behavior; absent results are limited to the retained export and tokenization.
 `function` reports only retained metadata and never fabricates body extents,

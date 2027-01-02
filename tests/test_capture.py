@@ -2923,7 +2923,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 "libraries": {"gl-live": str(fixture.candidate),
                               "metal-live": str(fixture.candidate)},
             }
-            questions = []
             for label, effect_name, admitted in (
                     ("presentation", "presented-frame-pixels", admitted_frames),
                     ("resolve", "resolve-destination-pixels", admitted_destinations),
@@ -2935,20 +2934,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     for pair in (("gl", "gl-live"), ("gl", "metal-live"),
                                  ("gl-live", "metal-live"))
                 ]
-                identity = items[0]["result"]["identity"]
-                reference = identity["reference"]
-                occurrence = reference["effect_occurrence"]
-                questions.append({
-                    "question": f"Does the {label} correspond across O, G and M?",
-                    "dossier": f"{label}-acceptance",
-                    "effect": effect_name,
-                    "scope": {
-                        "entry": reference["entry"], "caller": reference["caller"],
-                        "effect_occurrences": {"gl": occurrence, "gl-live": occurrence,
-                                               "metal-live": occurrence},
-                    },
-                    "items": items,
-                })
                 for item in items:
                     record = {
                         "id": item["pair"], "pair": item["pair"], "reviewed": True,
@@ -2992,66 +2977,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                             rejected = {}
                             got = fc.progress_proof(full, rejected)
                             self.assertEqual((got, rejected), ([rec["id"]], {}) if expected is None else ([], {rec["id"]: expected}))
-
-            proof_code = (
-                "import json, sys\n"
-                "from pathlib import Path\n"
-                "from unittest import mock\n"
-                "from tools import capture, original_process\n"
-                "from validation import function_compare as fc\n"
-                "data = json.load(sys.stdin)\n"
-                "with mock.patch.object(capture, 'TARGET_PATH', Path(data['target'])), "
-                "mock.patch.object(original_process, 'TARGET', Path(data['target'])), "
-                "mock.patch.object(fc.artifacts, 'build_current', return_value=True):\n"
-                "    print('1' if fc._gpu_progress_rejection(data['record'], data['plan']) is None else '0')\n")
-            node_source = fixture.scratch / "progression.mjs"
-            node_source.write_text(
-                "import { readFileSync } from 'node:fs'\n"
-                "import { execFileSync } from 'node:child_process'\n"
-                "import { pathToFileURL } from 'node:url'\n"
-                "const payload = JSON.parse(readFileSync(process.argv[2], 'utf8'))\n"
-                "const { scientificProgress } = await import(pathToFileURL(payload.progress).href)\n"
-                "for (const q of payload.questions) {\n"
-                "  const progress = scientificProgress(null, () => {})\n"
-                "  const proof = record => {\n"
-                "    const out = execFileSync('python3.14', ['-c', payload.proof_code], {\n"
-                "      cwd: payload.repo, encoding: 'utf8',\n"
-                "      env: { ...process.env, EU4_EVIDENCE_ROOT: payload.evidence },\n"
-                "      input: JSON.stringify({ record, plan: payload.plan, target: payload.target }) })\n"
-                "    return out.trim() === '1'\n"
-                "  }\n"
-                "  const opened = progress.progress({ action: 'open', question: q.question,\n"
-                "    scope: q.scope, effects: [q.effect] })\n"
-                "  if (!opened.ok) throw new Error('open ' + JSON.stringify(opened))\n"
-                "  const id = opened.active.id\n"
-                "  const og = q.items.find(item => item.pair === 'gl/gl-live')\n"
-                "  progress.observe(id, { reference: og.reference, candidate: og.candidate },\n"
-                "    og.result, true)\n"
-                "  const advanced = progress.progress({ action: 'advance', id }, proof)\n"
-                "  if (!advanced.ok || advanced.active.stage !== 'metal')\n"
-                "    throw new Error('advance ' + JSON.stringify(advanced))\n"
-                "  for (const item of q.items.filter(item => item.pair !== 'gl/gl-live'))\n"
-                "    progress.observe(id, { reference: item.reference, candidate: item.candidate },\n"
-                "      item.result, true)\n"
-                "  const settled = progress.progress({ action: 'settle', id,\n"
-                "    dossier: q.dossier }, proof)\n"
-                "  if (!settled.ok || settled.settlement?.provenance !== 'reviewed')\n"
-                "    throw new Error('settle ' + JSON.stringify(settled))\n"
-                "}\n"
-                "process.stdout.write('OK')\n")
-            payload = {
-                "progress": str((support.REPO_ROOT / "dsh/plugin/progress.js").resolve()),
-                "repo": str(support.REPO_ROOT), "proof_code": proof_code,
-                "target": str(fixture.target), "evidence": str(fixture.evidence),
-                "plan": plan, "questions": questions,
-            }
-            payload_path = fixture.scratch / "progression.json"
-            payload_path.write_text(json.dumps(payload))
-            completed = subprocess.run(
-                ["node", str(node_source), str(payload_path)],
-                capture_output=True, text=True, timeout=120)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertEqual(completed.stdout.strip(), "OK")
 
     def test_selected_metal_image_is_receipt_bound(self):
         fixture = self.fixture(gl_live=True)

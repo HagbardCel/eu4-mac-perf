@@ -2,7 +2,7 @@
 
 Maintain the EU4 macOS harness, scientific tooling and safeguards. Stay within the requested task. Read the [source budget](docs/budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18) and §4 before source changes, verify under §6 and report under §8.
 
-DSH migration sessions use [AGENTS.migration.md](AGENTS.migration.md). Both roles follow the [architecture](docs/architecture.md), [evidence rules](docs/evidence.md) and [operating guide](dsh/README.md#normal-operating-mode).
+Follow the [architecture](docs/architecture.md), [evidence rules](docs/evidence.md) and [operating guide](dsh/README.md). Inner-loop agents receive only their [brief](dsh/inner.md) and one assignment.
 
 ## 1. Mission and authority
 
@@ -17,7 +17,7 @@ Enable fully autonomous migration of authentic EU4 to a faithful, efficient nati
 
 Choose the smallest maintainable solution. Before substantial work verify the need and consider existing coverage, extension, consolidation, standard tools, ordinary data and simpler alternatives. Prefer direct functions and concrete data.
 
-- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An agent works in the inner loop, where judgment is required, on one offline scenario, and may launch EU4 when that helps. Do not add agent tooling for a step a program can decide. Until the [roadmap](docs/plans/live-shadow-replay-loop.md) is delivered, existing DSH migration sessions keep their current live tools.
+- **Two loops.** The outer loop is a deterministic program in the trusted checkout that owns builds, live launches, comparison, retries and stopping. An agent works in the inner loop, where judgment is required, on one offline scenario, and may launch EU4 when that helps. Do not add agent tooling for a step a program can decide.
 - **Where knowledge goes.** Shared mechanics (patching, call sequencing, identity tracking, observation transport, structural verification) know nothing about EU4 or a graphics API. Addresses, instruction prefixes and ABI belong in the build-specific site binding, layouts and recovered rules in the engine sources, per-function comparison in its adapter, API calls in the backend. Adapters depend on mechanics, never the reverse.
 - **Extension test.** A new scene changes configuration only. A new function with a known ABI changes its binding, adapter, body and one control. If it needs changes elsewhere, fix the boundary first.
 - **One fact, one place.** Generate other forms of a declaration instead of retyping or reparsing it. Validate once, at the trust boundary.
@@ -45,7 +45,7 @@ The [harness allowance](docs/budget.md#current-policy-role-separated-cumulative-
 - a new maintained enabling subsystem, substantial runtime dependency or changed execution model;
 - exceeding the harness allowance or temporary overlap;
 - changes to host safeguards, process ownership, launch or sandbox policy, admission or operational authority, provenance, evidence write controls, acquisition or observation boundaries, qualification, validator identity, verdict meaning, exactness or tolerance, including any material weakening of a claim;
-- starting or extending a DSH migration session, promoting or merging a candidate, or work outside the authorized mission.
+- running inner-loop agents beyond an authorized run, promoting or merging a candidate, or work outside the authorized mission.
 
 Request it with the [approval fields](docs/budget.md#growth-approval-request-fields). Approval covers only the stated scope; never split work to evade it. Continue independent authorized work while waiting. Native `glslang` and `SPIRV-Cross` linkage with runtime `flip_v_mask` is already approved.
 
@@ -76,7 +76,7 @@ Any agent may launch EU4 whenever its task needs it. Launches need no approval, 
 
 ## 8. Execution, documentation and completion
 
-Use the designated worktree and check branch, revision and pending changes before resuming. Protect other branches, the primary checkout, originals and qualification. Keep generated output, binaries and private evidence out of source, and both instruction files out of checkpoints. Read before editing, check actual diffs and preserve shell failures.
+Use the designated worktree and check branch, revision and pending changes before resuming. Protect other branches, the primary checkout, originals and qualification. Keep generated output, binaries and private evidence out of source. Read before editing, check actual diffs and preserve shell failures.
 
 Record addresses, ABI, effects, decisions, failures and uncertainties once, in the relevant dossier. Keep [orientation](docs/status.md#migration-orientation) concise and revision-separated.
 

@@ -16,7 +16,7 @@ without review, move hook installation and installation reporting out of
 
 ## 1. Bind one offline assignment
 
-Extend [the DSH launcher](../../dsh/run.py) and [plugin](../../dsh/plugin/index.js)
+Extend the DSH launcher and plugin
 to take the assignment from the trusted controller. Reuse the pinned DSH
 runtime, candidate worktree, locks, model, history, absolute deadline,
 cancellation and checkpoint handling. No separate agent service is needed.
@@ -40,8 +40,7 @@ the remaining envelope cannot accommodate it.
 
 ## 2. Restrict access by responsibility
 
-Use [session guards](../../dsh/plugin/session.js) and
-[tool registration](../../dsh/plugin/tools.js) together. Disabling live
+Use session guards and tool registration together. Disabling live
 bindings alone currently leaves other tools available. Register an explicit
 allowlist, enforce it again at invocation and reject unrecognized tools.
 
@@ -176,8 +175,7 @@ Choices that differ from the text above:
   candidate's editable bodies and the trusted declarations. The checker builds
   everything else from the trusted checkout, which replaces the harness diff.
 - The inner session is a separate DSH profile with its own small launcher and
-  plugin. It does not extend the goal-driven session, so Phase 4 can remove that
-  session without touching the inner loop.
+  plugin. It did not extend the goal-driven session, which Phase 4 removed.
 - The controller commits the checked view after DSH has exited. Process exit
   closes editing; no in-session checkpoint is needed.
 - No live tools are mounted. The plan permits them; the outer loop performs
