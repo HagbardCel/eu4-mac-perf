@@ -19,14 +19,13 @@ import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts, capture, evidence as evidence_tools, live_session, original_process
+from tools import candidate as artifacts, capture, live_session, original_process
 from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file, workload_record
 
@@ -4113,14 +4112,6 @@ class ShadowCaptureTests(unittest.TestCase):
         broken.write_bytes(payload[:at] + b"\0" * len(name) + payload[at + len(name):])
         with self.assertRaises((ValueError, artifacts.InspectionError)):
             artifacts.verify_snapshot(broken, mode="gl-shadow", site="all")
-        inspection = evidence_tools.inspect_gl_capture(result["acquisition"])
-        self.assertEqual(inspection["mode"], "gl-shadow")
-        self.assertIn("gl_shadow", inspection["observation"])
-        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(fixture.evidence)}):
-            listing = evidence_tools.inventory(mode="gl-shadow")
-        self.assertTrue(any(Path(entry.get("path", "")).name ==
-                            Path(result["acquisition"]).parent.name
-                            for entry in listing["research"]["entries"]))
 
     def test_shadow_preflight_rejects_boundary_and_wrapper_tampering(self):
         fixture = self.fixture()
@@ -4551,13 +4542,12 @@ class ShadowCaptureTests(unittest.TestCase):
         header = (
             '#define EU4_GL_LIVE_SITES(X) \\\n'
             '    X(types, TYPES, 0x1, 0x1, "types", p, p, void, live, shadow, '
-            '(void *uint_name, int float_name, unsigned double_name, GLboolean int_flag, '
-            'bool uint_flag, GLenum short_mode), '
-            '(uint_name, float_name, double_name, int_flag, uint_flag, short_mode))\n'
+            '(void *uint_name, int float_name, unsigned double_name), '
+            '(uint_name, float_name, double_name))\n'
             '#define EU4_GL_OPTIONAL_SITES(X) \\\n'
             '    X(boundary, BOUNDARY, 0x2, 0x2, "boundary", p, p, body, wrapper, '
-            '(const void *const *uint_buffers, double float_gain, std::int64_t int_count, '
-            'GLint size_point, GLuint uint_size, _Bool ok), (), '
+            '(const void *const *uint_buffers, float gain, std::int64_t int_count, '
+            'std::uint32_t uint_size), (), '
             'EU4_BOUNDARY_SPANS(EU4_BOUNDARY_HEADER(0, 8)))\n'
             '#define EU4_GL_SHADOW_UNCERTAIN_SITES(X) \\\n'
             '    X(uncertain, UNCERTAIN, 0x3, 0x3, "uncertain", p, wrapper)\n'
@@ -4570,12 +4560,12 @@ class ShadowCaptureTests(unittest.TestCase):
                 artifacts.gl_live_registration_inventory.cache_clear()
         self.assertEqual(
             inventory["live"]["types"]["arguments"],
-            ["ptr", "signed", "unsigned", "unsigned", "unsigned", "unsigned"])
+            ["ptr", "signed", "unsigned", "none", "none", "none"])
         self.assertEqual(
             inventory["boundaries"]["boundary"]["arguments"],
-            ["ptr", "float", "signed", "signed", "unsigned", "unsigned"])
+            ["ptr", "float", "signed", "unsigned", "none", "none"])
         for invalid, message in (
-                (header.replace("GLuint uint_size", "NSUInteger uint_size"), "unsupported"),
+                (header.replace("float gain", "double gain"), "unsupported"),
                 (header.replace("EU4_BOUNDARY_HEADER(0, 8)",
                                 "EU4_BOUNDARY_HEADER(x, 8)"), "span")):
             with mock.patch.object(Path, "read_text", return_value=invalid):

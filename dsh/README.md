@@ -166,7 +166,7 @@ are diagnostic, and only `validation.qualify` issues a verdict.
 | Command | Role |
 | --- | --- |
 | `python3.14 -m tools.research` | Static corpus: resolve, search, decompile, callers, callees, disassemble |
-| `python3.14 -m tools.evidence` | Inventory and bounded inspection of retained evidence and workloads |
+| `python3.14 -m tools.workload_view` | Bounded inspection of one retained workload |
 | `python3.14 -m tools.capture` | Prepare, acquire and verify rendering captures (`gl`, `gl-live`, `metal-live`, `gl-shadow`) |
 | `python3.14 -m tools.trace` | Observe one function's entry and exit in a live run |
 | `python3.14 -m tools.replay` | Replay a workload, or a shadow recording with `--scenario` |

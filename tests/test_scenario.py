@@ -1,4 +1,5 @@
 """A recorded first issue reproduces offline and shows whether a body fixes it."""
+import functools
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import capture, process, replay, scenario, scenario_check
+from tools import process, replay, scenario, scenario_check, shadow_evidence
 from tools.evidence import EvidenceError
 
 
@@ -213,17 +214,17 @@ class ScenarioReplayTests(unittest.TestCase):
             with self.subTest(name):
                 source = self.acquired(name, stream, issue)
                 observation = json.loads((source / "observation.json").read_text())
-                integrity, scientific = [], []
-                capture._verify_shadow_scenario(
-                    observation["artifacts"], observation["gl_shadow"], source,
-                    integrity, scientific)
+                check = functools.partial(
+                    shadow_evidence.check_scenario, observation["artifacts"],
+                    observation["gl_shadow"], source)
                 if expected is None:
-                    expected = "recorded in format EU4SCN1; record it again"
-                    self.assertEqual((integrity, scientific), (
-                        [], [f"the replay scenario is unreadable: {expected}"]))
+                    expected, unreadable = "recorded in format EU4SCN1; record it again", []
+                    check(unreadable)
+                    self.assertEqual(unreadable,
+                                     [f"the replay scenario is unreadable: {expected}"])
                 else:
-                    self.assertEqual((integrity, scientific),
-                                     ([f"the replay scenario {expected}"], []))
+                    with self.assertRaisesRegex(shadow_evidence.Rejected, expected):
+                        check([])
                 with self.assertRaisesRegex(EvidenceError, expected):
                     self.run_replay(name + "-out", source, self.library)
         # The engine constants must come from the executable that was recorded.

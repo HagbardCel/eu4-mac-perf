@@ -1,8 +1,8 @@
 # G-first live shadow and offline replay
 
-**Target design only.** This roadmap grants no implementation, budget,
-validator or cutover approval. The [current operating rules](../../AGENTS.md)
-remain in force. Each phase requires prior [§4 approval](../../AGENTS.md#4-budget-and-approval).
+**Status.** Phases 0 to 4 are implemented. This roadmap grants no budget,
+validator or promotion approval; the [operating rules](../../AGENTS.md) remain
+in force. [dsh/README.md](../../dsh/README.md) describes how to run the loops.
 
 Start with the complete existing G implementation on the actual EU4 route.
 **One genuine issue connects the first three phases.** Observe it during live

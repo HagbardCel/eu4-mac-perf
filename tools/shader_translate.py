@@ -237,24 +237,6 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
                 "supported subset")
     return records
 
-def _link_names(declared: list[str], observed: dict[str, int], what: str,
-                limit: int = MAX_LOCATION) -> dict[str, int]:
-    """Require exactly the observed name-to-index mapping."""
-    missing = sorted(set(declared) - set(observed))
-    extra = sorted(set(observed) - set(declared))
-    if missing or extra:
-        raise TranslationError(
-            f"the captured {what} do not match the shader"
-            + (f"; missing {missing}" if missing else "")
-            + (f"; unexpected {extra}" if extra else ""))
-    for name, index in observed.items():
-        if type(index) is not int or not 0 <= index <= limit:
-            raise TranslationError(
-                f"{what[:-1]} {name} has an index outside 0..{limit}")
-    if len(set(observed.values())) != len(observed):
-        raise TranslationError(f"two {what} share one index")
-    return dict(observed)
-
 def _link_varyings(vertex: list[tuple[str, str]],
                    fragment: list[tuple[str, str]]) -> dict[str, int]:
     outputs = dict((name, type_name) for type_name, name in vertex)
@@ -334,12 +316,6 @@ def _reachable_definitions(code: str) -> tuple[set[int] | None,
                         chosen = matching
             pending.extend(chosen)
     return reachable, functions
-
-
-def _reachable_functions(code: str) -> set[int] | None:
-    """Reachable definition header positions; None when `main` is absent."""
-    reachable, _functions_list = _reachable_definitions(code)
-    return reachable
 
 
 def _remove_unreachable_functions(code: str) -> tuple[str, list[str]]:

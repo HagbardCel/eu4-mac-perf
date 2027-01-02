@@ -314,7 +314,7 @@ opaque green.
 > (`38,109` maintained total; `+401` scientific candidate closure; `+1,401`
 > enabling; `+277` tests) at qualified revision
 > `0032129b06c2414661ab9f1dbdb38989f95559b3`. See
-> [`docs/budget.md`](../budget.md#stage-e1-approved-census-and-budget-exception).
+> [`docs/budget.md`](../budget-history.md#stage-e1-approved-census-and-budget-exception).
 
 The proposed +410–575 LOC envelope describes the maximum anticipated scope
 and requires separate operator approval. Implement the smallest complete

@@ -128,7 +128,7 @@ closure, effective request and provenance behaviour are documented in
 [dsh/README.md](../../dsh/README.md#scientific-tools). The acceptance record and
 the pending source-budget/boundary approval are in
 [status.md](../status-history.md#a1-autonomous-live-execution) and
-[budget.md](../budget.md#a1-autonomous-live-execution-census).
+[budget.md](../budget-history.md#a1-autonomous-live-execution-census).
 
 ### Operational limitation
 
@@ -307,7 +307,7 @@ The separate Metal-extension work order proposed +95…+185 enabling and
 +65…+120 tests (target +220, upper +305). The pre-correction implementation
 measured +177/+150 (+327); the W01–W06 and X01–X04 corrective passes
 measured +215/+185 (+400 total). The measured allocation and the deviation are in
-[budget.md](../budget.md#a3a-metal-function-observation-census). The historical A3b
+[budget.md](../budget-history.md#a3a-metal-function-observation-census). The historical A3b
 estimate was +200…+400 enabling and +80…+150 test LOC; any extension requires
 approval jointly with the corresponding A2b work under the current growth-approval policy.
 

@@ -21,7 +21,7 @@ import sys
 from tools import candidate as artifacts, capture
 from tools import live_session
 from tools import original_process
-from tools.evidence import (EvidenceError, admitted_output_file,
+from tools.evidence import (EvidenceError, admitted_output_file, is_digest, is_integer,
                             root as evidence_root, sha256_bytes, sha256_file)
 
 TARGET = original_process.TARGET
@@ -72,8 +72,8 @@ def _memory_selector(selector: object, names: set[str]) -> dict:
     if (not isinstance(name, str) or not SELECTOR_NAME.fullmatch(name) or
             name in names or not isinstance(source, str) or
             not REGISTER_NAME.fullmatch(source) or
-            not capture._integer(offset) or not -(1 << 31) <= offset < (1 << 31) or
-            not capture._integer(size) or not 1 <= size <= 0x100000 or
+            not is_integer(offset) or not -(1 << 31) <= offset < (1 << 31) or
+            not is_integer(size) or not 1 <= size <= 0x100000 or
             phase not in ("both", "exit") or
             not isinstance(selector.get("indirection", False), bool)):
         raise TraceError("a memory selector is malformed or out of bounds")
@@ -176,7 +176,7 @@ def _candidate_problems(request: dict, mode: str, *,
         if not isinstance(prepared, dict) or \
                 not isinstance(prepared.get("directory"), str) or \
                 not prepared["directory"] or \
-                not capture._digest(prepared.get("association_sha256")):
+                not is_digest(prepared.get("association_sha256")):
             return ["the prepared program association binding is malformed"]
     if mode == "gl-live":
         if "metal" in request:
@@ -258,9 +258,9 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
     names = set()
     for selector in memory:
         _memory_selector(selector, names)
-    if not capture._integer(invocation) or not 1 <= invocation <= MAX_INVOCATION:
+    if not is_integer(invocation) or not 1 <= invocation <= MAX_INVOCATION:
         raise TraceError("the invocation selector is outside its bounds")
-    if not capture._integer(count) or not 1 <= count <= MAX_COUNT:
+    if not is_integer(count) or not 1 <= count <= MAX_COUNT:
         raise TraceError("the invocation count is outside its bounds")
 
 
@@ -577,10 +577,6 @@ def lldb_launch_state(lifecycle: dict | None) -> str:
 
 def _launch_state(native: Path) -> str:
     return lldb_launch_state(_document(native / "lifecycle.json"))
-
-
-def _settled(lifecycle: dict | None) -> bool:
-    return lldb_launch_state(lifecycle) == "terminated"
 
 
 def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
@@ -1237,7 +1233,7 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         raise TraceError("the trace has no register observations")
     for selector in request.get("registers", ()):
         for phase in ("entry", "exit"):
-            if not capture._integer(registers[phase].get(selector)):
+            if not is_integer(registers[phase].get(selector)):
                 raise TraceError(
                     f"the {selector} {phase} register was not observed")
     if record.get("returned") is not True:

@@ -20,7 +20,7 @@ The [budget history](../budget.md) gives several different units of work.
 | A4.2 | +907 | Vertex binding in a narrow domain, trusted observation and controls |
 
 E.2a fit its estimate. E.3a cost 4,061 against 610–870. A4.2 exceeded the revised 722 ceiling by 185.
-Of the [907 lines](../budget.md#a42-_gfxsetvertexbuffers-census), 279 went to engine and live code, 381 to other responsibilities and 247 to tests.
+Of the [907 lines](../budget-history.md#a42-_gfxsetvertexbuffers-census), 279 went to engine and live code, 381 to other responsibilities and 247 to tests.
 Adding 907 lines 35 or 40 more times gives 83,235 or 87,770 total. These are sensitivity examples. They assume no consolidation, identical effort and a replacement count that authentic execution has yet to establish.
 
 ## 2. Live coverage and its limits

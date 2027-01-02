@@ -1626,7 +1626,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
     def test_retained_process_and_execution_identity_controls(self):
-        self.assertFalse(trace._settled({"cleanup": "malformed"}))
+        self.assertNotEqual(trace.lldb_launch_state({"cleanup": "malformed"}), "terminated")
         cases = (
             ("window", "native/observation.json", "observation_sha256",
              lambda d: d["invocations"][0]["window_observation"].update(pid=1),
@@ -2452,7 +2452,8 @@ class NativeObserverTests(unittest.TestCase):
             self.assertEqual(observation["debuggee_exit_status"], 4)
             self.assertEqual(observation["gl_refusal"], "fixture")
             self.assertIsNotNone(observation["refusal_dispatch"]["target"], observation)
-            self.assertTrue(trace._settled(trace._document(root / "out/lifecycle.json")))
+            self.assertEqual(trace.lldb_launch_state(
+                trace._document(root / "out/lifecycle.json")), "terminated")
 
     def test_candidate_observation_is_admitted(self):
         for variant in ("", "-debug"):

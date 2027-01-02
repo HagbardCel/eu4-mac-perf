@@ -205,13 +205,14 @@ live equivalence.
 | Offline assignment, trusted check and receipts | `tools/assignment.py`, `tools/scenario_check.py` |
 | Inner-loop agent session and its tools | DSH runtime; `dsh/` supplies the launcher, tools, brief and confinement |
 | Authentic function observation acquisition and admission | `tools/trace.py`, `tools/capture.py` |
+| Verification of a live shadow run    | `tools/shadow_evidence.py` |
 | Live function semantic contracts and comparison | `validation/function_compare.py` |
 | Rendering, pixel and GPU witness comparison | `tools/compare.py` (pixels and witnesses); `validation/function_compare.py` (GPU effect correspondence and progression admission) |
 | Shared comparator regression fixtures | `tests/test_trace.py` and existing test helpers |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
 | Shader translation                   | Metal owns dynamic translation during authentic execution; `tools/shader_translate.py` is the current offline preparation path until replaced |
-| Evidence discovery and inspection    | `tools/evidence.py`, `tools/workload_view.py` |
+| Evidence admission and workload inspection | `tools/evidence.py`, `tools/workload_view.py` |
 | Evidence and offline execution       | `tools/`             |
 | Static reverse engineering           | `tools/research.py` (indexed retrieval and bounded emulation), `tools/ghidra/` |
 | Independent qualification            | Approved clean validator revision (`validation/` in that checkout); candidate copies are diagnostics |
@@ -473,10 +474,8 @@ constant vertex attributes, cube textures with captured LOD limits, and
 single-sample RGB8 and RGBA8 colour attachments, while other target internal
 formats remain refused precisely.
 
-Evidence discovery (`tools/evidence.inventory`) reads the root's existing
-records; it writes no index and reads no payload. Bounded workload inspection
-(`tools/workload_view.inspect`) normalizes through the canonical view and reads
-declared metadata only. The bounded migration agent uses admitted diagnostic
+Bounded workload inspection (`tools/workload_view.inspect`) normalizes through
+the canonical view and reads declared metadata only. The bounded migration agent uses admitted diagnostic
 observations and inputs. Operator review can inspect protected references
 and admit a provenance-bound extract for diagnostics. Candidate execution
 receives admitted inputs and a bounded output destination. Keep behavior
