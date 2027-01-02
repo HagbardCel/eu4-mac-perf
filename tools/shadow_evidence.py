@@ -34,7 +34,6 @@ OUTCOMES = {
 }
 OWNERSHIP = artifacts.gl_shadow_ownership_rules()
 STARTUP_PATHS, APPKIT_STARTUP = OWNERSHIP["startup_paths"], OWNERSHIP["appkit_startup"]
-STARTUP_NAMES = {APPKIT_STARTUP, *(name for _first, _last, name in STARTUP_PATHS)}
 ATTRIBUTION = {"site", "parent", "thread", "caller_rva"}
 ARGUMENTS = ("none", "ptr", "signed", "unsigned", "float")
 MAX_RECORDS = 65536

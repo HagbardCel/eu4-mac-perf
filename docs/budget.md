@@ -10,7 +10,7 @@ This section holds the binding harness rules for [AGENTS.md §4](../AGENTS.md#4-
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The approved ceiling is **103,450 maintained LOC** ([PR #398](#phase-1-scenario-record-and-replay-2027-01-01-approved)). The entries below request a change with each phase of the [loop](plans/live-shadow-replay-loop.md) and end well under it. Only measured harness savings free capacity for other work. Preserve [historical records](budget-history.md). Report any breach and resolve it before further growth. Promotion and merge require compliance with the approved ceiling.
+**Harness limits.** The approved ceiling is **97,500 maintained LOC** ([PR #404](#consolidation-after-phase-4-2027-01-02-approved-with-the-merge-of-pr-404)). The entries below record each phase of the [loop](plans/live-shadow-replay-loop.md). Only measured harness savings free capacity for other work. Preserve [historical records](budget-history.md). Report any breach and resolve it before further growth. Promotion and merge require compliance with the approved ceiling.
 
 The [temporary overlap terms](budget-history.md#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
@@ -135,17 +135,31 @@ then ordered its review and merge. **581 below** that ceiling.
 - **Cancellation.** `tools/process.py` can give a command time to stop its own
   workers. The loop uses it for DSH, so cancelling no longer leaves a check running.
 
-### Consolidation after phase 4 (2027-01-02)
+### Consolidation after phase 4 (2027-01-02, approved with the merge of PR #404)
 
-Census: **97,261**, -1,638 against phase 4. The ceiling can fall to **97,500**
-once this is merged. Each removal names what still covers its purpose:
+Census: **97,288**, -1,631 against phase 4's 98,919. PR #404 asked for the ceiling
+to fall to **97,500**; the operator then ordered its review and merge. **212 below**
+that ceiling.
 
-| Removed or reduced | Lines | What covers it now |
-| --- | ---: | --- |
-| Shadow verification inside `tools/capture.py`, rewritten as `tools/shadow_evidence.py` | -400 | The same rules. 16,004 mutated observations of four recorded runs give the same verdict in the old and new code |
-| Evidence inventory and capture summaries in `tools/evidence.py` and their tests | -1,150 | Nothing used them but the retired agent's `eu4_inspect`. They verified nothing; admission, digests and confinement stay |
-| C declaration parser in `tools/candidate.py` | -50 | A rule per parameter type of the site table. The derived inventory is unchanged |
-| Helpers without a caller | -40 | None needed |
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (verifier, site table types) | 15,100 | 14,647 | -453 |
+| Shared (evidence inventory and summaries) | 5,065 | 4,412 | -653 |
+| Workload (inspection command) | 4,482 | 4,489 | +7 |
+| Research and shader (helpers without a caller) | 5,964 | 5,936 | -28 |
+| Tests | 25,894 | 25,390 | -504 |
+
+Each removal names what still covers its purpose:
+
+- **Shadow verification inside `tools/capture.py`**, rewritten as
+  `tools/shadow_evidence.py` (-401). The rules are the same. About 104,000 altered
+  copies of five recorded runs and all 59 recorded shadow runs get the same verdict
+  from the old and the new code; only some messages differ.
+- **Evidence inventory and capture summaries in `tools/evidence.py`** and their
+  tests. Nothing used them but the retired agent's `eu4_inspect`. They verified
+  nothing; admission, digests and confinement stay.
+- **C declaration parser in `tools/candidate.py`** (-52). A rule per parameter type
+  of the site table. The derived inventory is unchanged.
 
 The history of earlier allowances moved to [budget-history.md](budget-history.md).
 

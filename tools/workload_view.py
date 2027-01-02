@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -660,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
                          resource=arguments.resource, program=arguments.program,
                          limit=arguments.limit, offset=arguments.offset)
     except (EvidenceError, ValueError) as refused:
-        print(f"inspect: {refused}")
+        print(f"inspect: {refused}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

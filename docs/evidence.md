@@ -112,7 +112,7 @@ candidate observation through the existing trusted output check first and
 attributes the admitted dictionary in memory, leaving the raw native file
 unchanged. Receipt inconsistencies are refused, not silently ignored.
 
-`python3.14 -m tools.evidence` exposes both operations and only reads. A
+`python3.14 -m tools.workload_view` exposes the inspection and only reads. A
 prepared association may be named `evidence:<relative path>`, which resolves only
 under `$EU4_EVIDENCE_ROOT/research/`. An inner-loop agent reaches neither: it
 inspects its own recorded scenario. Protected references remain independently
@@ -413,10 +413,10 @@ artifact. Established findings belong in `docs/knowledge/`, not in a
 query-artifact store. Static evidence remains distinct from native behavioral
 evidence.
 
-Static `resolve` reports an explicit signature mismatch as absent, gives exact full-signature matches precedence, and
-labels signature-less corpus candidates `match: name-only` rather than exact;
-an explicitly incompatible signature or qualifier does not fall back to a
-partial substring match.
+Static `resolve` reports an explicit signature mismatch as absent, gives exact
+full-signature matches precedence, and labels signature-less corpus candidates
+`match: name-only` rather than exact; an explicitly incompatible signature or
+qualifier does not fall back to a partial substring match.
 
 ## Raw acquisition artifacts
 

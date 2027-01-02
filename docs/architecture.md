@@ -475,11 +475,11 @@ single-sample RGB8 and RGBA8 colour attachments, while other target internal
 formats remain refused precisely.
 
 Bounded workload inspection (`tools/workload_view.inspect`) normalizes through
-the canonical view and reads declared metadata only. The bounded migration agent uses admitted diagnostic
-observations and inputs. Operator review can inspect protected references
-and admit a provenance-bound extract for diagnostics. Candidate execution
-receives admitted inputs and a bounded output destination. Keep behavior
-driven by engine state and resources when using observations.
+the canonical view and reads declared metadata only. An inner-loop agent
+inspects only its own recorded scenario. Operator review can inspect protected
+references and admit a provenance-bound extract for diagnostics. Candidate
+execution receives admitted inputs and a bounded output destination. Keep
+behavior driven by engine state and resources when using observations.
 
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical
