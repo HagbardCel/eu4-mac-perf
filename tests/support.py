@@ -63,6 +63,14 @@ FILL_FRAGMENT = (b"#version 120\nuniform vec4 u_Color;\n"
 def build(architecture: str = "arm64") -> Path:
     return REPO_ROOT / f".build/{architecture}"
 
+def repository(root: Path) -> None:
+    """Commit everything in `root` as the first revision of a scratch repository."""
+    for command in (["init", "-q"], ["add", "-A"],
+                    ["-c", "user.name=test", "-c", "user.email=test@localhost",
+                     "commit", "-q", "-m", "base"]):
+        subprocess.run(["git", "-C", str(root), *command], check=True, timeout=30)
+
+
 def scratch(test, prefix: str = "eu4-test-", *, base: Path | None = None) -> Path:
     if base is not None:
         base.mkdir(parents=True, exist_ok=True)

@@ -305,7 +305,7 @@ import subprocess
 from pathlib import Path
 
 source = re.compile(
-    r"(^|/)(CMakeLists\.txt|package\.json)$|"
+    r"(^|/)(CMakeLists\.txt|Makefile|package\.json)$|"
     r"\.(c|cpp|h|hpp|m|mm|metal|vert|frag|glsl|msl|java|py|js|sh|S|def|cmake|yml|yaml)$"
 )
 groups = {
@@ -335,7 +335,7 @@ groups = {
                               "tools/live_session.py", "tools/process_identity.h",
                               "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
-    "build": lambda p: p in ("CMakeLists.txt", "agent/provision.sh",
+    "build": lambda p: p in ("CMakeLists.txt", "Makefile", "agent/provision.sh",
                              "agent/plugin/package.json",
                              "agent/profile/inner.patch.yml"),
     "tests": lambda p: p.startswith("tests/"),

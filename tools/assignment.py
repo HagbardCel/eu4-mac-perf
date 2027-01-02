@@ -106,8 +106,8 @@ def passed(mode: str, excluding: str | None = None) -> list[dict]:
 
 
 def create(workspace: Path, acquisition: Path, *, mode: str, deadline: float, checks: int,
-           trusted: Path, draws: dict | None = None, issue: dict | None = None,
-           until: int | None = None) -> Path:
+           trusted: Path, regressions: list[dict], draws: dict | None = None,
+           issue: dict | None = None, until: int | None = None) -> Path:
     """Bind one failing scenario, its view and the fixed regression set.
 
     `draws` is how its replay drew differently from the reference. An `issue` found
@@ -133,7 +133,7 @@ def create(workspace: Path, acquisition: Path, *, mode: str, deadline: float, ch
         "format": 1, "mode": mode, "candidate": str(workspace), "view": str(view),
         "head": git(workspace, "rev-parse", "HEAD").strip(),
         "deadline": deadline, "checks": checks, "active": active,
-        "regressions": passed(mode, excluding=active["scenario_sha256"]), **files})
+        "regressions": regressions, **files})
     return directory / "assignment.json"
 
 
@@ -152,6 +152,13 @@ def write(path: Path, document: dict) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
     temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
     os.replace(temporary, path)
+
+
+def uncommitted(checkout: Path) -> str:
+    """What a correction's commit would mix up or lose: tracked changes, and new
+    files among the renderer's."""
+    return (git(checkout, "status", "--porcelain", "--untracked-files=no")
+            + git(checkout, "status", "--porcelain", "--", "renderer")).strip()
 
 
 def git(workspace: Path, *arguments: str) -> str:

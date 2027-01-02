@@ -31,12 +31,12 @@ override the default `opencode-go/deepseek-v4.1-flash`.
 
 ## The assignment
 
-The agent works in `<candidate>/.build/inner/<assignment>`, which holds the
+The agent works in `<checkout>/.build/inner/<assignment>`, which holds the
 editable bodies and the declarations they compile against. It has file tools
 confined to that view, static research, scenario inspection, the check and
 escalation; no shell, live tools, goals or project instructions
 ([brief](inner.md)). `eu4_check_scenario` builds the view's files with everything
-else taken from the trusted checkout, inside a Seatbelt profile without network,
+else taken from the checkout, inside a Seatbelt profile without network,
 then runs the native controls, the active scenario and every previously passed
 one.
 

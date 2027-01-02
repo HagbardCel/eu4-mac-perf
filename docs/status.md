@@ -19,9 +19,11 @@ and [evidence rules](evidence.md); the plan is
   (acquisition `dsh-gl-r7co228_`): 72 of 72 presentations matched, 35 entries
   reached, 47,853 reconstructed dispatches, then `_GfxDraw2dLines` missing at
   invocation 48,049. Process reaped and display settings restored.
-- The library is built from the trusted checkout plus the candidate's editable
-  bodies and engine rules, so a candidate cannot change hook installation,
-  recording or comparison.
+- An assignment's check builds the library from the checkout plus the agent's
+  editable bodies and engine rules, so a correction cannot change hook
+  installation, recording or comparison.
+- [`make loop`](operation.md#run-the-loop) runs G and then Metal on the checked-out
+  branch and commits each passing correction there.
 - A run that finds a discrepancy records
   `scenario.bin`, and `tools.replay --scenario` replays it offline
   ([live-seams](knowledge/renderer/live-seams.md#scenario-record-and-replay)).

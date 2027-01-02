@@ -1,0 +1,7 @@
+{"deadline_seconds": 14400,
+ "situations": [
+   {"name": "venice-paused", "duration_ms": 105000, "max_bytes": 8589934592,
+    "limit_seconds": 120, "continue_save": "venice_paused.eu4"},
+   {"name": "venice-running", "duration_ms": 105000, "max_bytes": 8589934592,
+    "limit_seconds": 120, "continue_save": "venice_paused.eu4", "speed": 3}],
+ "inner": {"corrections": 20, "checks": 8, "minutes": 60}}
