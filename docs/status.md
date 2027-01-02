@@ -25,9 +25,11 @@ and [evidence rules](evidence.md); the plan is
 - A run that finds a discrepancy records
   `scenario.bin`, and `tools.replay --scenario` replays it offline
   ([live-seams](knowledge/renderer/live-seams.md#scenario-record-and-replay)).
-  An authentic recording of 2027-01-02 (acquisition `dsh-gl-8unrdzup`, 47,855
-  calls) reproduces the missing `_GfxDraw2dLines` offline after 72 matching
-  presentations.
+  An authentic recording of 2027-01-02 from the merged build `9701e5ab`
+  (acquisition `dsh-gl-jte9tt3a`, 47,855 calls) reproduces the missing
+  `_GfxDraw2dLines` offline after 72 matching presentations. With a deliberately
+  wrong body, the same recording shows equal render targets before that draw and
+  reports the difference after it.
 - The [inner loop](plans/autonomous-inner-loop.md#delivered) is built and
   off unless the loop configuration has `inner`. A scripted model has passed it
   end to end on a recorded control fixture. No model has yet corrected an
