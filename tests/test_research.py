@@ -205,7 +205,8 @@ class ResearchRetrievalTests(unittest.TestCase):
             self.assertLessEqual(len(row["excerpt"]), research.MAX_EXCERPT_CHARS)
         self.assertEqual(self._rvas(self._q("search_text", "glBindTexture AND glTexParameteri")),
                          ["0x3000"])
-        for expression in ("glBindTexture AND", "Exact::Name", "foo-bar", '"unterminated', "*",
+        self.assertEqual(self._rvas(self._q("search_text", "Exact::Name")), ["0x1000"])
+        for expression in ("glBindTexture AND", "foo-bar", '"unterminated', "*",
                            '"x.y":hello', '"x.y" : hello', '{"x.y" body}:hello'):
             with self.subTest(expression=expression):
                 malformed = self._q("search_text", expression)

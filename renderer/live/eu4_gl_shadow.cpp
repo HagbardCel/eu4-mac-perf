@@ -716,6 +716,29 @@ void eu4_gl_shadow_replay(decltype(ObserverApi::recall) recall) {
     g_observer.recall = recall;
 }
 
+// Replay diagnosis after a drawing call: `visit` runs in the candidate's context, and
+// `pixels`, unless null, receives the bound color target, known by its framebuffer
+// and attachment and valid until the next call. It stays null if it cannot be read.
+extern "C" __attribute__((visibility("default")))
+int eu4_gl_shadow_target(uint64_t *identity, const uint8_t **pixels, std::size_t *size,
+                         void (*visit)(void)) {
+    static std::vector<uint8_t> target;
+    CGLContextObj previous = nullptr;
+    if (g_shadow_context == nullptr || !enter_context(g_shadow_context, -1, &previous)) return 0;
+    visit();
+    GLint framebuffer = 0, attached = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
+    if (framebuffer != 0)
+        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                              GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &attached);
+    *identity = static_cast<uint64_t>(framebuffer) << 32 | static_cast<uint32_t>(attached);
+    if (pixels != nullptr && read_bound_target(target)) {
+        *pixels = target.data();
+        *size = target.size();
+    }
+    return leave_context(previous, -1);
+}
+
 extern "C" void eu4_gl_shadow_install_complete(const Eu4PatchTx *tx,
                                                const Eu4LiveSite *sites,
                                                int count, uint8_t *image_base) {

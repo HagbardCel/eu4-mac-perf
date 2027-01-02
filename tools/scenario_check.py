@@ -170,7 +170,8 @@ def replayed(acquisition: Path, work: Path, name: str, deadline: float) -> dict:
             acquisition, work / "build" / LIBRARY, out,
             binary=work / "build/eu4-scenario-host",
             timeout=max(1.0, min(600.0, deadline - time.time())),
-            confine=lambda inputs: confinement(scratch, (inputs,), execute=True))
+            confine=lambda inputs: confinement(scratch, (inputs,), execute=True),
+            scratch=scratch)
     except TimeoutError:
         raise
     except (EvidenceError, OSError) as error:
@@ -186,7 +187,8 @@ def difference(report: dict) -> dict:
             "replayed_calls": host.get("replayed"), "recorded_calls": report["recorded_calls"],
             "reached": issue if issue is not None else {"reason": host.get("reason")},
             "recorded": {key: recorded.get(key) for key in
-                         ("kind", "selector", "invocation", "detail")}}
+                         ("kind", "selector", "invocation", "detail")},
+            **({"draws": report["draws"]} if "draws" in report else {})}
 
 
 def prepare(workspace: Path, edits: Path, deadline: float) -> tuple[Path, dict, str | None]:
@@ -304,14 +306,19 @@ def settled_problems(receipt: dict, document: dict, workspace: Path) -> list[str
     return problems
 
 
-def sites() -> list[str]:
-    """Selector names in the order the scenario numbers its sites."""
+def function(selector: str) -> dict:
+    """What the issue's function is called, exports and is already known to do."""
     inventory = artifacts.gl_live_registration_inventory()
-    return [*inventory["live"], *inventory["boundaries"]]
+    row = inventory["live"].get(selector) or inventory["boundaries"].get(selector) or {}
+    symbol = row.get("symbol", "")
+    return {"symbol": symbol, "entry_rva": f"{row.get('entry', 0):#x}",
+            "declaration": row.get("declaration"),
+            "knowledge": sorted(path.relative_to(TRUSTED).as_posix() for path in
+                                (TRUSTED / "docs/knowledge/gfx").glob(f"*/{symbol}.md"))}
 
 
 def inspect(path: Path, request: dict) -> dict:
-    """The recorded issue, the latest check and bounded views of a bound scenario."""
+    """The issue with its offline replay, or a bounded view of a bound scenario."""
     document = assignment.load(path)
     bound = [document["active"], *document["regressions"]]
     selected = request.get("scenario", 0)
@@ -321,7 +328,11 @@ def inspect(path: Path, request: dict) -> dict:
     if request.get("view", "issue") == "issue":
         checks = sorted(Path(document["directory"]).glob(f"{CHECKS}/*.json"),
                         key=lambda check: int(check.stem))
+        drawn = item.get("draws")
         return {"view": "issue", "acquisition": item["acquisition"], "issue": item["issue"],
+                # Another function than the one it surfaced at drew a difference.
+                **({"draws": drawn} if drawn and drawn.get("first") else
+                   {"function": function(item["issue"].get("selector"))}),
                 "regressions": [other["acquisition"] for other in document["regressions"]],
                 "checks_used": len(checks), "check_budget": document["checks"],
                 "seconds_left": max(0, int(document["deadline"] - time.time())),
@@ -330,7 +341,7 @@ def inspect(path: Path, request: dict) -> dict:
     observation = json.loads((acquisition / "observation.json").read_text())
     row, = [row for row in observation["artifacts"] if row["path"] == scenario.FILE]
     calls = scenario.parse(verified_file(acquisition, scenario.FILE, row["bytes"], row["sha256"]))
-    return scenario.view(calls, sites(), request)
+    return scenario.view(calls, artifacts.gl_live_selectors(), request)
 
 
 def main(argv: list[str] | None = None) -> int:

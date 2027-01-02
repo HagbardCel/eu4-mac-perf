@@ -15,7 +15,7 @@ export const inject = ['tools']
 const FILE_TOOLS = { read: 'file_path', edit: 'file_path', write: 'file_path', grep: 'path', glob: 'path' }
 const RESEARCH = ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees',
   'disassemble']
-const VIEWS = ['issue', 'calls', 'call', 'object']
+const VIEWS = ['issue', 'call', 'calls', 'object']
 const OUTSIDE = 'paths must stay inside the assignment view'
 const WRAPUP_STEPS = 3
 
@@ -76,8 +76,8 @@ export function apply(ctx, config) {
   const definitions = [{
     name: 'eu4_research',
     description: 'Static analysis of the pinned original: resolve (symbol or 0x RVA), search_text, '
-      + 'function, decompile, callers, callees, and disassemble (a function, or from an address; '
-      + 'offset and limit are bytes).',
+      + 'function, decompile, callers, callees, and disassemble (a function, or from an address, '
+      + 'with the constants its operands load; offset and limit are bytes).',
     properties: { operation: { type: 'string', enum: RESEARCH }, target: { type: 'string' },
       offset: { type: 'integer' }, limit: { type: 'integer' } },
     required: ['operation', 'target'],
@@ -86,11 +86,12 @@ export function apply(ctx, config) {
       ...(args.limit === undefined ? [] : ['--limit', String(args.limit)])], signal),
   }, {
     name: 'eu4_inspect_scenario',
-    description: 'Inspect the recorded original calls. view=issue: the first discrepancy and the '
-      + 'latest check. view=calls: a page of calls (offset, limit). view=call: one invocation with '
-      + 'its recorded memory, effects and resource values (bytes limits each preview). '
-      + 'view=object: every call passing or returning an address (object lifetime). scenario '
-      + 'selects 0, the active one, or an earlier passed regression.',
+    description: 'Inspect the recorded original calls. view=call: one invocation with its '
+      + 'recorded memory as little-endian 32-bit words, effects and resource values, shader '
+      + 'sources included (bytes limits each preview). view=calls: a page of calls (offset, '
+      + 'limit). view=object: every call passing or returning an address. view=issue: the issue '
+      + 'as assigned, and the latest check. scenario selects 0, the active one, or an earlier '
+      + 'passed regression.',
     properties: { view: { type: 'string', enum: VIEWS }, scenario: { type: 'integer' },
       offset: { type: 'integer' }, limit: { type: 'integer' }, invocation: { type: 'integer' },
       address: { type: 'string' }, bytes: { type: 'integer' } },
@@ -100,8 +101,8 @@ export function apply(ctx, config) {
   }, {
     name: 'eu4_check_scenario',
     description: 'Build the edited bodies and run the trusted check: native controls, the recorded '
-      + 'scenario, then every previously passed scenario. It takes no options and each use counts '
-      + 'against the check budget. A pass ends the assignment.',
+      + 'scenario, then every previously passed scenario, and locate the first difference. It '
+      + 'takes no options and each use counts against the check budget. A pass ends the assignment.',
     properties: {}, required: [],
     execute: async (_args, signal) => {
       checking = true

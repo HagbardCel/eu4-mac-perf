@@ -162,7 +162,7 @@ def correct(config: dict, acquisition: Path, deadline: float, *,
         return None, {"stopped": "the recording does not reproduce offline",
                       "difference": scenario_check.difference(offline)}
     path = assignments.create(candidate, acquisition, deadline=end, checks=limits["checks"],
-                              trusted=TRUSTED)
+                              trusted=TRUSTED, draws=offline.get("draws"))
     record = {"assignment": str(path), **inner(path)}
     if record["stopped"] != "passed":
         return None, record

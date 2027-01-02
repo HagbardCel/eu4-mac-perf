@@ -22,11 +22,15 @@ from tools import evidence
 EDITABLE = ("renderer/live/eu4_gl_live.cpp", "renderer/engine/gfx_*.cpp",
             "renderer/engine/gfx_*.hpp")
 # The ABI and backend declarations those bodies compile against, and what is
-# already known about the original.
+# already known about the original functions.
 READABLE = ("renderer/engine/gfx_state_contract.h", "renderer/live/gl_live_sites.h",
             "renderer/live/gl_live_runtime.h", "renderer/live/gl_shadow_sites.h",
             "renderer/live/readable_range.h", "renderer/live/shadow_contract.h",
-            "renderer/gl/*.h", "docs/knowledge/**/*.md")
+            "renderer/gl/*.h", "docs/knowledge/gfx/*/*.md", "docs/knowledge/gfx/types.md",
+            "docs/knowledge/gfx/e0a-draw-abi.md", "docs/knowledge/functions/*/contract.md",
+            "docs/knowledge/renderer/e0b-shader-discovery.md",
+            "docs/knowledge/renderer/compressed_textures.md",
+            "docs/knowledge/renderer/live-seams.md")
 # Metal sources are hidden from a G assignment.
 HIDDEN = ("renderer/engine/gfx_init_metal.*",)
 MODE = "g"  # M assignments open only after the G completion review.
@@ -83,9 +87,12 @@ def passed(excluding: str | None = None) -> list[dict]:
 
 
 def create(workspace: Path, acquisition: Path, *, deadline: float, checks: int,
-           trusted: Path) -> Path:
-    """Bind one failing scenario, its view and the fixed regression set."""
-    active = scenario_identity(acquisition.resolve())
+           trusted: Path, draws: dict | None = None) -> Path:
+    """Bind one failing scenario, its view and the fixed regression set.
+
+    `draws` is how its replay drew differently from the original's own functions.
+    """
+    active = {**scenario_identity(acquisition.resolve()), "draws": draws}
     name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:8]}"
     directory = loop_root() / name
     directory.mkdir(parents=True)

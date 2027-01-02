@@ -28,8 +28,9 @@ the composed profile offers any tool beyond its own.
 ### Provider credentials
 
 The profile names the provider and model and references `OPENCODE_GO_API_KEY`.
-DSH resolves the value from the dedicated home's `.credentials.yaml` (mode 600)
-or the environment; it is never tracked. `EU4_DSH_PROVIDER` and `EU4_DSH_MODEL`
+DSH resolves the value from the dedicated home's `.credentials.yaml` (mode 600),
+through the credentials plugin that the overlay enables, or from the environment;
+it is never tracked. `EU4_DSH_PROVIDER` and `EU4_DSH_MODEL`
 override the default `opencode-go/deepseek-v4.1-flash`.
 
 ## Run the loop
@@ -86,6 +87,13 @@ escalation; no shell, live tools, goals or project instructions
 else taken from the trusted checkout, inside a Seatbelt profile without network,
 then runs the native controls, the active scenario and every previously passed
 one.
+
+The agent starts with the recorded issue. A difference in contents or a frame
+surfaces at a resolve or presentation that is usually correct itself, so its
+issue also carries `draws`: the recording is replayed a second time with the
+original's own state and drawing functions, and the first drawing call that left
+another GL state or other pixels is named with both values
+([how](../docs/knowledge/renderer/live-seams.md#scenario-record-and-replay)).
 
 Records are under `<evidence root>/loop/g/<assignment>/`: `assignment.json`,
 `checks/`, `receipt.json` or `escalation.json`, and `session-<n>.jsonl`, the full
@@ -252,7 +260,8 @@ supports quoted phrases, `AND`/`OR`/`NOT` and prefix `*`; its default
 underscores as separators, so code punctuation, hexadecimal literals and
 substrings are not literal matches. Query-parser failures (including
 `no such column`, unterminated strings and unknown operators) return a concise
-`invalid` result, while genuine database failures remain `unavailable`.
+`invalid` result, while genuine database failures remain `unavailable`. A query
+that contains `::` is taken as one phrase.
 Retrieval covers the retained decompilation and call-edge export (including
 its failed decompilations, absent thunks, unresolved indirect calls and
 historical qualification limits in

@@ -7,6 +7,7 @@ compiles the same backend sources into its own trusted host.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 import re
@@ -28,6 +29,8 @@ SCENARIO_HOST = REPO_ROOT / ".build/x86_64/eu4-scenario-host"
 # The host exits 75 when a recorded address is taken; a new process places its
 # own allocations elsewhere.
 _OCCUPIED, _PLACEMENTS = 75, 8
+# Issues that an earlier drawing call may have caused.
+_CONTENT_ISSUES = {"frame_divergence", "resource_divergence"}
 
 
 class ReplayUnavailable(EvidenceError): pass
@@ -217,23 +220,58 @@ def _scenario_result(recorded: dict, host: dict, calls: int) -> str:
     return "incomplete" if host.get("reason") else "reproduced"
 
 
+def _leaves(value: object, path: str = ""):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _leaves(item, f"{path}.{key}" if path else key)
+    else:
+        yield path, value
+
+
+def compare_draws(candidate: dict, original: dict, selectors: dict[int, str]) -> dict:
+    """What the candidate's drawing calls left differently from the original's own
+    functions: the first such call and how often each value differs."""
+    first, differing = None, Counter()
+    for invocation, ours in candidate.items():  # it may stop before the recording does
+        theirs = original.get(invocation, {})
+        if ours == theirs:
+            continue
+        ours, theirs = dict(_leaves(ours)), dict(_leaves(theirs))
+        # A digest covers which pixels changed and to what.
+        found = {name.removeprefix("gl."): {"candidate": ours.get(name), "original": value}
+                 for name, value in {**dict.fromkeys(ours), **theirs}.items()
+                 if name != "changed" and ours.get(name) != value}
+        if found.pop("digest", None):
+            found["pixels_changed"] = {"candidate": ours.get("changed"),
+                                       "original": theirs.get("changed")}
+        differing.update(found.keys())
+        if found and first is None:
+            first = {"invocation": int(invocation), "selector": selectors.get(int(invocation)),
+                     "differences": found}
+    return {"compared": len(candidate), "first": first,
+            "differing": dict(differing.most_common(20))}
+
+
 def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
                     binary: Path | None = None, *, timeout: float = 120,
-                    confine=lambda _inputs: ()) -> dict:
+                    confine=lambda _inputs: (), scratch: Path | None = None) -> dict:
     """Run one recorded first issue against a candidate library.
 
     `confine` maps the directory of everything the host reads to a sandbox prefix.
+    With `scratch`, which the host may write, a divergence of contents or frames is
+    replayed again with the original's own state and drawing functions and every
+    drawing call is compared.
     """
     out_dir = admit_output(out_dir)
     source = artifacts.source(str(REPO_ROOT))
-    with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as private:
         # Everything that runs is a private copy (a clone, for size), checked after
         # copying, so the verdict names what ran whatever replaces the originals.
         def copied(role: str, path: Path) -> Path:
-            if process.run(["/bin/cp", "-c", path, f"{scratch}/{role}"],
+            if process.run(["/bin/cp", "-c", path, f"{private}/{role}"],
                            timeout=timeout).returncode:
                 raise ReplayUnavailable(f"cannot copy the {role} {path}")
-            return Path(scratch) / role
+            return Path(private) / role
 
         ran, provenance = [], {}
         for role, path in (("host", (binary or SCENARIO_HOST).resolve()),
@@ -259,25 +297,40 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
                 f"the acquisition has no usable replay scenario: {error}") from error
         out_dir.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + timeout
-        for placement in range(1, _PLACEMENTS + 1):
-            completed = process.run([*confine(Path(scratch)), ran[0], recording, ran[1],
-                                     executable],
-                                    timeout=max(deadline - time.monotonic(), 0.001))
-            if completed.returncode != _OCCUPIED:
-                break
-    try:
-        host = json.loads(completed.stdout.strip().splitlines()[-1]) \
-            if completed.returncode == 0 else None
-    except (ValueError, IndexError):
-        host = None
-    if host is None:
-        host = {"status": "incomplete",
-                "reason": f"host exit {completed.returncode}: "
-                          f"{completed.stderr.strip()[-2000:]}"}
-    report = {"result": _scenario_result(issue, host, len(calls)),
-              "recorded_issue": issue, "replay": host, "recorded_calls": len(calls),
-              "placements": placement, "scenario_sha256": row["sha256"],
-              "scenario_bytes": row["bytes"], **provenance, "source": source}
+
+        def replayed(*drawing) -> tuple[int, dict]:
+            for placement in range(1, _PLACEMENTS + 1):
+                completed = process.run([*confine(Path(private)), ran[0], recording, ran[1],
+                                         executable, *drawing],
+                                        timeout=max(deadline - time.monotonic(), 0.001))
+                if completed.returncode != _OCCUPIED:
+                    break
+            try:
+                if completed.returncode == 0:
+                    return placement, json.loads(completed.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                pass
+            return placement, {"status": "incomplete",
+                               "reason": f"host exit {completed.returncode}: "
+                                         f"{completed.stderr.strip()[-2000:]}"}
+
+        drawn = [scratch / name for name in ("candidate.json", "original.json")] if scratch else []
+        placement, host = replayed(*drawn[:1])
+        report = {"result": _scenario_result(issue, host, len(calls)),
+                  "recorded_issue": issue, "replay": host, "recorded_calls": len(calls),
+                  "placements": placement, "scenario_sha256": row["sha256"],
+                  "scenario_bytes": row["bytes"], **provenance, "source": source}
+        if drawn and host.get("issue", {}).get("kind") in _CONTENT_ISSUES:
+            try:
+                _, reference = replayed(drawn[1], "original")
+            except TimeoutError as error:  # a diagnosis never costs the verdict
+                reference = {"status": "incomplete", "reason": str(error)}
+            selectors = artifacts.gl_live_selectors()
+            # Only a run that reproduces the recording can serve as reference.
+            report["draws"] = compare_draws(
+                *(json.loads(path.read_text()) for path in drawn),
+                {call.invocation: selectors[call.site] for call in calls}) \
+                if reference["status"] == "clean" else {"unavailable": reference}
     (out_dir / "replay.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 

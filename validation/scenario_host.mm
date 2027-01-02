@@ -4,6 +4,11 @@
 // dereference them unchanged. The host stands in for the observer and for the
 // original functions; it owns no rendering rule and no comparison.
 //
+// With a fourth argument it also writes, as JSON per drawing call, the GL state the
+// call left and, in the frame of the last call, a digest of the pixels it changed.
+// With a fifth, `original`, the functions that set that state and draw are the
+// recorded executable's own instead of the candidate's.
+//
 // Exit codes: 0 report written, 2 unusable input, 75 an address is occupied (a
 // fresh process may succeed). The candidate library exits with its own codes.
 
@@ -13,6 +18,7 @@
 #include <mach/mach.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <mach/mach_vm.h>
 
 #include <algorithm>
@@ -156,50 +162,94 @@ void parse(const char *path) {
     if (g_calls.empty()) refuse(2, "scenario has no calls");
 }
 
+[[noreturn]] void missing_import() { refuse(2, "the original called an unresolved import"); }
+
 // Candidate bodies read constants of the engine image that no adapter records.
-// Those are fixed by the admitted executable, so its __TEXT goes where it was.
-void load_image_text(const char *path) {
-    FILE *file = std::fopen(path, "rb");
-    if (file == nullptr) refuse(2, "executable is unreadable");
-    const auto read_at = [&](uint64_t offset, void *out, std::size_t size) {
-        if (std::fseek(file, static_cast<long>(offset), SEEK_SET) != 0 ||
-            std::fread(out, 1, size, file) != size)
+// Those are fixed by the admitted executable, so its __TEXT goes where it was. With
+// `runs` the original code can be called too: its data and imports are in place.
+void load_image(const char *path, bool runs) {
+    std::vector<uint8_t> file;
+    FILE *stream = std::fopen(path, "rb");
+    if (stream == nullptr) refuse(2, "executable is unreadable");
+    std::fseek(stream, 0, SEEK_END);
+    file.resize(static_cast<std::size_t>(std::max(std::ftell(stream), 0l)));
+    std::fseek(stream, 0, SEEK_SET);
+    const bool read = std::fread(file.data(), 1, file.size(), stream) == file.size();
+    std::fclose(stream);
+    const auto at = [&]<typename T>(uint64_t offset, T, uint64_t count = 1) {
+        if (!read || offset > file.size() || count > (file.size() - offset) / sizeof(T))
             refuse(2, "executable is truncated");
+        return reinterpret_cast<const T *>(file.data() + offset);
     };
     uint64_t slice = 0;
-    fat_header fat = {};
-    read_at(0, &fat, sizeof fat);
-    if (fat.magic == OSSwapHostToBigInt32(FAT_MAGIC))
-        for (uint32_t i = 0; i < OSSwapBigToHostInt32(fat.nfat_arch); ++i) {
-            fat_arch arch = {};
-            read_at(sizeof fat + i * sizeof arch, &arch, sizeof arch);
-            if (OSSwapBigToHostInt32(arch.cputype) == CPU_TYPE_X86_64)
-                slice = OSSwapBigToHostInt32(arch.offset);
+    const fat_header *fat = at(0, fat_header{});
+    if (fat->magic == OSSwapHostToBigInt32(FAT_MAGIC))
+        for (uint32_t i = 0; i < OSSwapBigToHostInt32(fat->nfat_arch); ++i) {
+            const fat_arch *arch = at(sizeof *fat + i * sizeof(fat_arch), fat_arch{});
+            if (OSSwapBigToHostInt32(arch->cputype) == CPU_TYPE_X86_64)
+                slice = OSSwapBigToHostInt32(arch->offset);
         }
-    mach_header_64 header = {};
-    read_at(slice, &header, sizeof header);
-    if (header.magic != MH_MAGIC_64 || header.cputype != CPU_TYPE_X86_64)
+    const mach_header_64 *header = at(slice, mach_header_64{});
+    if (header->magic != MH_MAGIC_64 || header->cputype != CPU_TYPE_X86_64)
         refuse(2, "executable has no x86-64 image");
-    uint64_t at = slice + sizeof header;
-    for (uint32_t i = 0; i < header.ncmds; ++i) {
-        segment_command_64 segment = {};
-        read_at(at, &segment, sizeof(load_command));
-        if (segment.cmd == LC_SEGMENT_64) {
-            read_at(at, &segment, sizeof segment);
-            if (std::strncmp(segment.segname, SEG_TEXT, sizeof segment.segname) == 0) {
-                // Below the reserve lies this host's own code.
-                const uint64_t low = reinterpret_cast<uint64_t>(g_image_reserve);
-                const uint64_t begin = std::max(segment.vmaddr, low);
-                const uint64_t end = std::min(segment.vmaddr + segment.filesize,
-                                              low + sizeof g_image_reserve);
-                if (begin < end)
-                    read_at(slice + segment.fileoff + (begin - segment.vmaddr),
-                            reinterpret_cast<void *>(begin), end - begin);
+    // Below the reserve lies this host's own code.
+    const uint64_t low = (reinterpret_cast<uint64_t>(g_image_reserve) + vm_page_mask) &
+                         ~static_cast<uint64_t>(vm_page_mask);
+    const uint64_t high = reinterpret_cast<uint64_t>(g_image_reserve) + sizeof g_image_reserve;
+    std::vector<section_64> pointers;
+    symtab_command symbols = {};
+    dysymtab_command dynamic = {};
+    uint64_t next = slice + sizeof *header;
+    for (uint32_t i = 0; i < header->ncmds; ++i) {
+        const load_command *command = at(next, load_command{});
+        if (command->cmd == LC_SYMTAB) symbols = *at(next, symtab_command{});
+        if (command->cmd == LC_DYSYMTAB) dynamic = *at(next, dysymtab_command{});
+        if (command->cmd == LC_SEGMENT_64) {
+            const segment_command_64 *segment = at(next, segment_command_64{});
+            const bool text = std::strncmp(segment->segname, SEG_TEXT, 16) == 0;
+            const bool data = std::strncmp(segment->segname, SEG_DATA, 16) == 0;
+            mach_vm_address_t begin = std::max(segment->vmaddr, low);
+            const uint64_t end = std::min(segment->vmaddr + segment->filesize, high);
+            if ((text || (data && runs)) && begin < end) {
+                if (runs && (mach_vm_allocate(mach_task_self(), &begin, end - begin,
+                                              VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE) !=
+                                 KERN_SUCCESS ||
+                             mach_vm_protect(mach_task_self(), begin, end - begin, false,
+                                             VM_PROT_ALL) != KERN_SUCCESS))
+                    refuse(2, "the original code cannot be mapped");
+                const uint64_t source = slice + segment->fileoff + (begin - segment->vmaddr);
+                std::memcpy(reinterpret_cast<void *>(begin), at(source, uint8_t{}, end - begin),
+                            end - begin);
             }
+            const auto *section = at(next + sizeof *segment, section_64{}, segment->nsects);
+            for (uint32_t n = 0; data && n < segment->nsects; ++n)
+                if ((section[n].flags & SECTION_TYPE) == S_LAZY_SYMBOL_POINTERS ||
+                    (section[n].flags & SECTION_TYPE) == S_NON_LAZY_SYMBOL_POINTERS)
+                    pointers.push_back(section[n]);
         }
-        at += segment.cmdsize;
+        next += command->cmdsize;
     }
-    std::fclose(file);
+    if (!runs) return;
+    const auto *table = at(slice + symbols.symoff, nlist_64{}, symbols.nsyms);
+    const auto *names = at(slice + symbols.stroff, char{}, symbols.strsize);
+    const auto *indirect = at(slice + dynamic.indirectsymoff, uint32_t{}, dynamic.nindirectsyms);
+    for (const section_64 &section : pointers)
+        for (uint64_t n = 0; n < section.size / sizeof(void *); ++n) {
+            const uint32_t symbol = indirect[section.reserved1 + n];
+            if ((symbol & (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) != 0 ||
+                (table[symbol].n_type & N_TYPE) != N_UNDF)
+                continue;
+            void *found = dlsym(RTLD_DEFAULT, names + table[symbol].n_un.n_strx + 1);
+            reinterpret_cast<void **>(section.addr)[n] =
+                found != nullptr ? found : reinterpret_cast<void *>(&missing_import);
+        }
+    // GLEW's function pointers, which the engine fills at startup.
+    for (uint32_t n = 0; n < symbols.nsyms; ++n) {
+        const char *name = names + table[n].n_un.n_strx;
+        if ((table[n].n_type & N_TYPE) == N_SECT && std::strncmp(name, "___glew", 7) == 0)
+            *reinterpret_cast<void **>(table[n].n_value) =
+                dlsym(RTLD_DEFAULT, (std::string("gl") + (name + 7)).c_str());
+    }
 }
 
 // Every recorded byte outside the reserve gets its original page, before any
@@ -274,7 +324,7 @@ template <typename R, typename... A> struct Thunk<R (*)(A...)> {
 };
 
 struct Row {
-    const char *selector, *symbol, *entry;
+    const char *selector, *symbol, *entry, *body;
     uint32_t entry_rva, hook_rva;
     void *original;
     void (*invoke)(void *, const uint64_t *);
@@ -283,17 +333,20 @@ struct Row {
 // Uncertain entries stop a live run before any effect and are never invoked.
 const Row kRows[] = {
 #define EU4_ROW(sel, id, entry, hook, sym, pro, spro, ret, fn, sfn, params, args) \
-    {#sel, sym, #sfn, entry, hook, reinterpret_cast<void *>(&Thunk<ret (*) params>::original), \
+    {#sel, sym, #sfn, #fn, entry, hook, \
+     reinterpret_cast<void *>(&Thunk<ret (*) params>::original), \
      &Thunk<ret (*) params>::invoke},
     EU4_GL_LIVE_SITES(EU4_ROW)
 #undef EU4_ROW
 #define EU4_ROW(sel, id, entry, hook, sym, pro, spro, fn, sfn, params, ...) \
-    {#sel, sym, #sfn, entry, hook, reinterpret_cast<void *>(&Thunk<void (*) params>::original), \
+    {#sel, sym, #sfn, #fn, entry, hook, \
+     reinterpret_cast<void *>(&Thunk<void (*) params>::original), \
      &Thunk<void (*) params>::invoke},
     EU4_GL_OPTIONAL_SITES(EU4_ROW)
 #undef EU4_ROW
 #define EU4_ROW(sel, id, entry, hook, sym, ...) \
-    {#sel, sym, nullptr, entry, hook, reinterpret_cast<void *>(&Thunk<void (*)()>::original), nullptr},
+    {#sel, sym, nullptr, nullptr, entry, hook, \
+     reinterpret_cast<void *>(&Thunk<void (*)()>::original), nullptr},
     EU4_GL_SHADOW_UNCERTAIN_SITES(EU4_ROW)
 #undef EU4_ROW
 };
@@ -397,6 +450,178 @@ int recall(int kind, std::size_t expected, const void **data, std::size_t *size)
     return 1;
 }
 
+// The GL state a draw used, as far as a body sets it. Enumerations are hexadecimal.
+std::string describe_state() {
+    const auto integers = [](GLenum name, int count, bool hex = false) {
+        GLint values[4] = {};
+        glGetIntegerv(name, values);
+        std::string out = count > 1 ? "[" : "";
+        for (int i = 0; i < count; ++i) {
+            char text[24];
+            std::snprintf(text, sizeof text, hex ? "\"%#x\"" : "%d", values[i]);
+            out += (i ? "," : "") + std::string(text);
+        }
+        return out + (count > 1 ? "]" : "");
+    };
+    std::string out = "{\"viewport\":" + integers(GL_VIEWPORT, 4);
+    const struct {
+        const char *name;
+        GLenum value;
+        int count;
+        bool hex;
+    } fields[] = {
+        {"scissor", GL_SCISSOR_TEST, 1, false}, {"scissor_box", GL_SCISSOR_BOX, 4, false},
+        {"blend", GL_BLEND, 1, false}, {"blend_src_rgb", GL_BLEND_SRC_RGB, 1, true},
+        {"blend_dst_rgb", GL_BLEND_DST_RGB, 1, true},
+        {"blend_src_alpha", GL_BLEND_SRC_ALPHA, 1, true},
+        {"blend_dst_alpha", GL_BLEND_DST_ALPHA, 1, true},
+        {"blend_equation_rgb", GL_BLEND_EQUATION_RGB, 1, true},
+        {"blend_equation_alpha", GL_BLEND_EQUATION_ALPHA, 1, true},
+        {"alpha_test", GL_ALPHA_TEST, 1, false}, {"color_mask", GL_COLOR_WRITEMASK, 4, false},
+        {"depth_test", GL_DEPTH_TEST, 1, false}, {"depth_func", GL_DEPTH_FUNC, 1, true},
+        {"depth_mask", GL_DEPTH_WRITEMASK, 1, false},
+        {"stencil_test", GL_STENCIL_TEST, 1, false}, {"stencil_func", GL_STENCIL_FUNC, 1, true},
+        {"stencil_ref", GL_STENCIL_REF, 1, false}, {"cull", GL_CULL_FACE, 1, false},
+        {"cull_mode", GL_CULL_FACE_MODE, 1, true}, {"front_face", GL_FRONT_FACE, 1, true},
+        {"polygon_mode", GL_POLYGON_MODE, 2, true},
+        {"framebuffer_srgb", GL_FRAMEBUFFER_SRGB_EXT, 1, false},
+        {"framebuffer", GL_DRAW_FRAMEBUFFER_BINDING_EXT, 1, false},
+        {"index_buffer", GL_ELEMENT_ARRAY_BUFFER_BINDING, 1, false}};
+    for (const auto &field : fields)
+        out += ",\"" + std::string(field.name) + "\":" +
+               integers(field.value, field.count, field.hex);
+    GLint program = 0, count = 0, active = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    out += ",\"program\":" + std::to_string(program) + ",\"attributes\":{";
+    char name[256], row[512];
+    GLint size = 0;
+    GLenum type = 0;
+    if (program != 0) glGetProgramiv(program, GL_ACTIVE_ATTRIBUTES, &count);
+    for (GLint i = 0, rows = 0; i < count; ++i) {
+        glGetActiveAttrib(program, i, sizeof name, nullptr, &size, &type, name);
+        const GLint location = glGetAttribLocation(program, name);
+        if (location < 0) continue;
+        GLint values[5] = {};
+        const GLenum queries[] = {GL_VERTEX_ATTRIB_ARRAY_SIZE, GL_VERTEX_ATTRIB_ARRAY_TYPE,
+                                  GL_VERTEX_ATTRIB_ARRAY_NORMALIZED,
+                                  GL_VERTEX_ATTRIB_ARRAY_STRIDE,
+                                  GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING};
+        for (int q = 0; q < 5; ++q) glGetVertexAttribiv(location, queries[q], &values[q]);
+        void *offset = nullptr;
+        glGetVertexAttribPointerv(location, GL_VERTEX_ATTRIB_ARRAY_POINTER, &offset);
+        std::snprintf(row, sizeof row,
+                      "%s\"%s\":{\"location\":%d,\"components\":%d,\"type\":\"%#x\","
+                      "\"normalized\":%d,\"stride\":%d,\"offset\":%zu,\"buffer\":%d}",
+                      rows++ ? "," : "", name, location, values[0], values[1], values[2],
+                      values[3], reinterpret_cast<std::size_t>(offset), values[4]);
+        out += row;
+    }
+    out += "}";
+    std::string samplers, uniforms;
+    count = 0;
+    if (program != 0) glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    for (GLint i = 0; i < count; ++i) {
+        glGetActiveUniform(program, i, sizeof name, nullptr, &size, &type, name);
+        const GLint location = glGetUniformLocation(program, name);
+        if (location < 0) continue;
+        if (type != GL_SAMPLER_2D && type != GL_SAMPLER_CUBE) {
+            GLfloat first[16] = {};
+            glGetUniformfv(program, location, first);
+            std::snprintf(row, sizeof row, "%s\"%s\":{\"count\":%d,\"first\":\"%g %g %g %g\"}",
+                          uniforms.empty() ? "" : ",", name, size, first[0], first[1], first[2],
+                          first[3]);
+            uniforms += row;
+            continue;
+        }
+        const bool cube = type == GL_SAMPLER_CUBE;
+        const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+        GLint unit = 0, texture = 0, level[3] = {}, state[6] = {};
+        glGetUniformiv(program, location, &unit);
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glGetIntegerv(cube ? GL_TEXTURE_BINDING_CUBE_MAP : GL_TEXTURE_BINDING_2D, &texture);
+        const GLenum face = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X : GL_TEXTURE_2D;
+        glGetTexLevelParameteriv(face, 0, GL_TEXTURE_WIDTH, &level[0]);
+        glGetTexLevelParameteriv(face, 0, GL_TEXTURE_HEIGHT, &level[1]);
+        glGetTexLevelParameteriv(face, 0, GL_TEXTURE_INTERNAL_FORMAT, &level[2]);
+        const GLenum queries[] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
+                                  GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_BASE_LEVEL,
+                                  GL_TEXTURE_MAX_LEVEL};
+        for (int q = 0; q < 6; ++q) glGetTexParameteriv(target, queries[q], &state[q]);
+        GLfloat lod[4] = {};
+        glGetTexParameterfv(target, GL_TEXTURE_MIN_LOD, &lod[0]);
+        glGetTexParameterfv(target, GL_TEXTURE_MAX_LOD, &lod[1]);
+        glGetTexParameterfv(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, &lod[2]);
+        glGetTexEnvfv(GL_TEXTURE_FILTER_CONTROL, GL_TEXTURE_LOD_BIAS, &lod[3]);
+        std::snprintf(row, sizeof row,
+                      "%s\"%s\":{\"unit\":%d,\"texture\":%d,\"format\":\"%#x\",\"size\":[%d,%d],"
+                      "\"min_filter\":\"%#x\",\"mag_filter\":\"%#x\",\"wrap\":[\"%#x\",\"%#x\"],"
+                      "\"levels\":[%d,%d],\"lod\":[%g,%g],\"anisotropy\":%g,\"lod_bias\":%g}",
+                      samplers.empty() ? "" : ",", name, unit, texture, level[2], level[0],
+                      level[1], state[0], state[1], state[2], state[3], state[4], state[5],
+                      lod[0], lod[1], lod[2], lod[3]);
+        samplers += row;
+    }
+    glActiveTexture(active);
+    while (glGetError() != GL_NO_ERROR) {}
+    return out + ",\"samplers\":{" + samplers + "},\"uniforms\":{" + uniforms + "}}";
+}
+
+// Every target drawn since the last presentation, as its latest drawing call left it.
+std::map<uint64_t, std::vector<uint8_t>> g_targets;
+std::string g_draws;
+
+void observe_draw(void *library, uint64_t invocation, bool pixels) {
+    static std::string state;
+    static const auto read =
+        reinterpret_cast<int (*)(uint64_t *, const uint8_t **, std::size_t *, void (*)())>(
+            dlsym(library, "eu4_gl_shadow_target"));
+    uint64_t identity = 0;
+    const uint8_t *data = nullptr;
+    std::size_t size = 0;
+    if (read == nullptr ||
+        !read(&identity, pixels ? &data : nullptr, &size, [] { state = describe_state(); }))
+        return;
+    g_draws += (g_draws.empty() ? "{\"" : ",\n\"") + std::to_string(invocation) +
+               "\":{\"gl\":" + state;
+    if (data != nullptr) {
+        std::vector<uint8_t> &before = g_targets[identity];
+        if (before.size() != size) before.assign(size, 0);
+        uint64_t changed = 0, digest = 0;
+        for (std::size_t i = 0; i + 4 <= size; i += 4) {
+            uint32_t pixel;
+            std::memcpy(&pixel, data + i, sizeof pixel);
+            if (std::memcmp(&before[i], &pixel, sizeof pixel) == 0) continue;
+            std::memcpy(&before[i], &pixel, sizeof pixel);
+            ++changed;
+            digest = (digest ^ (uint64_t{i} << 32 ^ pixel)) * 0x9e3779b97f4a7c15u;
+            digest ^= digest >> 29;
+        }
+        char text[80];
+        std::snprintf(text, sizeof text, ",\"changed\":%llu,\"digest\":\"%016llx\"", changed,
+                      digest);
+        g_draws += text;
+    }
+    g_draws += "}";
+}
+
+// Sends one body of the library to the original function it reconstructs.
+void redirect(void *library, const Row &row) {
+    auto *body = static_cast<uint8_t *>(dlsym(library, row.body));
+    if (body == nullptr) return;  // not reconstructed yet
+    uint8_t jump[14] = {0xff, 0x25};
+    const uint64_t entry = 0x100000000u + row.entry_rva;
+    std::memcpy(jump + 6, &entry, sizeof entry);
+    const auto at = reinterpret_cast<mach_vm_address_t>(body);
+    if (mach_vm_protect(mach_task_self(), at, sizeof jump, false,
+                        VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS)
+        refuse(2, "a body cannot be redirected to the original");
+    std::memcpy(body, jump, sizeof jump);
+    if (mach_vm_protect(mach_task_self(), at, sizeof jump, false,
+                        VM_PROT_READ | VM_PROT_EXECUTE) != KERN_SUCCESS)
+        refuse(2, "a body cannot be redirected to the original");
+}
+
 void *required(void *library, const std::string &name) {
     void *symbol = dlsym(library, name.c_str());
     if (symbol == nullptr) refuse(2, ("candidate lacks " + name).c_str());
@@ -406,10 +631,12 @@ void *required(void *library, const std::string &name) {
 }  // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 4) refuse(2, "usage: eu4-scenario-host SCENARIO LIBRARY EXECUTABLE");
+    const bool runs = argc == 6;
+    if (argc != 4 && argc != 5 && !runs)
+        refuse(2, "usage: eu4-scenario-host SCENARIO LIBRARY EXECUTABLE [DRAWS [original]]");
     parse(argv[1]);
     map_recorded_memory();
-    load_image_text(argv[3]);
+    load_image(argv[3], runs);
 
     void *library = dlopen(argv[2], RTLD_NOW | RTLD_GLOBAL);
     if (library == nullptr) refuse(2, dlerror());
@@ -443,6 +670,17 @@ int main(int argc, char **argv) {
     reinterpret_cast<void (*)(decltype(&recall))>(
         required(library, "eu4_gl_shadow_replay"))(recall);
 
+    // Functions whose whole effect is GL state, drawing or the engine master.
+    for (const int site :
+         {SITE_SHADER, SITE_SET_TEXTURES, SITE_VERTEX_BUFFERS, SITE_SET_INDEX_BUFFER,
+          SITE_SET_BLEND_STATE, SITE_SET_DEPTH_STATE, SITE_SET_RASTERIZER_STATE,
+          SITE_SET_VIEWPORT, SITE_SET_SCISSOR, SITE_CLEAR, SITE_DRAW, SITE_DRAW_INDEXED,
+          SITE_DRAW_INDEXED_INSTANCED, SITE_DRAW_2D_LINES})
+        if (runs) redirect(library, kRows[site]);
+
+    // The frame of the last call starts after the presentation before it.
+    std::size_t frame = g_calls.size() - 1;
+    while (frame > 0 && g_calls[frame - 1].site != SITE_PRESENT) --frame;
     uint64_t replayed = 0;
     std::string unused;
     for (Recorded &call : g_calls) {
@@ -452,8 +690,12 @@ int main(int argc, char **argv) {
         }
         void *entry = required(library, kRows[call.site].entry);
         g_call = &call;
+        const std::size_t index = static_cast<std::size_t>(&call - g_calls.data());
+        const bool draws = call.site == SITE_CLEAR ||
+                           std::strncmp(kRows[call.site].selector, "draw", 4) == 0;
         apply(call.pre);
         kRows[call.site].invoke(entry, call.args);
+        if (argc >= 5 && draws) observe_draw(library, call.invocation, index >= frame);
         ++replayed;
         if (!g_incomplete.empty()) break;
         for (const auto &values : call.values)
@@ -476,6 +718,13 @@ int main(int argc, char **argv) {
                     quoted(g_issue.reason).c_str(), quoted(g_issue.detail).c_str());
     std::printf("}\n");
     std::fflush(stdout);
+    if (argc >= 5) {
+        FILE *file = std::fopen(argv[4], "w");
+        if (file == nullptr ||
+            std::fprintf(file, "%s}\n", g_draws.empty() ? "{" : g_draws.c_str()) < 0 ||
+            std::fclose(file) != 0)
+            refuse(2, "the drawing calls cannot be written");
+    }
     // The candidate's contexts and mappings end with the process.
     std::_Exit(0);
 }

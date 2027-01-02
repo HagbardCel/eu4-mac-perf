@@ -8,6 +8,9 @@
       opencode-go:
         apiKeyEnv: OPENCODE_GO_API_KEY
 
+# The headless template leaves the dedicated home's .credentials.yaml unread.
+- id: credentials
+  disabled: false
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
