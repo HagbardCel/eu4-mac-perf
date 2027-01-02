@@ -25,6 +25,9 @@ PATCH = ROOT / "dsh/profile/inner.patch.yml"
 BRIEF = ROOT / "dsh/inner.md"
 TOOL_ROWS = {"tool-fs", "tool-fs-search", "tool-executor-native", "tool-result-pruner"}
 INVOCATIONS = 3
+# A tool's worker ends at the deadline and stops what it runs. Killing DSH with it
+# would leave that process, which has its own session, running.
+SETTLE_SECONDS = 10
 RESUME = ("The assignment is still open: no check has passed and nothing was escalated. "
           "Continue, check again, or escalate.")
 
@@ -127,14 +130,16 @@ def run(path: Path, *, invocations: int = INVOCATIONS, dsh: str | None = None,
         command = [dsh, "--profile", PROFILE, "--json",
                    *(["--session-id", session] if session else []), task]
         try:
-            completed = process.run(command, cwd=view, env=environment, timeout=remaining)
+            completed = process.run(command, cwd=view, env=environment,
+                                    timeout=remaining + SETTLE_SECONDS)
         except TimeoutError:
             stopped = finished(document) or "deadline"
             break
         (directory / f"session-{number}.jsonl").write_text(completed.stdout)
         report = events(completed.stdout)
         session = report.get("session", session)
-        stopped = finished(document)
+        stopped = finished(document) or (
+            "deadline" if time.time() >= document["deadline"] else None)
         if stopped is None and (completed.returncode != 0 or session is None
                                 or report.get("reason") != "completed"):
             stopped = f"the model session failed: {completed.stderr.strip()[-500:]}"

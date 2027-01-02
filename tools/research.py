@@ -474,7 +474,8 @@ def _disassemble(connection: sqlite3.Connection, document: dict, kind: str,
                  value: str, offset: int, limit: int, target: dict) -> dict:
     """Instructions of the pinned executable: one function, or from an address.
 
-    `offset` and `limit` are bytes from the function entry or the address.
+    `offset` and `limit` are bytes from the function entry or the address. A page
+    ends before the first instruction past `limit`, where the next one continues.
     """
     row, state, count = _one(connection, kind, value)
     if row is None and (kind != "rva" or state == "ambiguous"):
@@ -492,7 +493,8 @@ def _disassemble(connection: sqlite3.Connection, document: dict, kind: str,
     executable = Path(target["default_executable"])
     if not executable.is_file() or sha256_file(executable) != target["sha256"]:
         return _status(document, "unavailable", "the pinned executable is not installed")
-    low, high = start + offset, min(start + offset + limit, end)
+    # Enough for the longest instruction that starts inside the page.
+    low, high = start + offset, min(start + offset + limit + 15, end)
     base = int(target["image_base"])
     tool = os.environ.get("EU4_OBJDUMP")
     try:
@@ -506,6 +508,9 @@ def _disassemble(connection: sqlite3.Connection, document: dict, kind: str,
         return _status(document, "unavailable",
                        f"disassembly failed: {completed.stderr.strip()[:MAX_EXCERPT_CHARS]}")
     lines = [line for line in completed.stdout.splitlines() if _LISTING.match(line)]
+    addresses = [int(line.split()[0].rstrip(":"), 16) - base for line in lines]
+    high = next((rva for rva in addresses if rva >= low + limit), high)
+    lines = [line for rva, line in zip(addresses, lines) if rva < high]
     document.update(status="present", result={
         "start_rva": _rva(low), "end_rva": _rva(high),
         "name": (row["name_demangled"] or row["name_mangled"]) if row is not None else None,

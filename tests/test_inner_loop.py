@@ -183,8 +183,15 @@ exec "{self.dsh}" "$@"
         self.assertEqual(scenario_check.settled_problems(
             receipt, assignment.load(path), candidate), [])
         (candidate / BODIES).write_text("// later edit\n")
+        document = assignment.load(path)
         self.assertIn(f"{BODIES} changed after the check", scenario_check.settled_problems(
-            receipt, assignment.load(path), candidate))
+            receipt, document, candidate))
+        # A view edited after its check is not committed.
+        assignment.git(candidate, "reset", "-q", "--hard", document["head"])
+        (Path(document["view"]) / BODIES).write_text("// late edit\n")
+        with self.assertRaisesRegex(RuntimeError, "changed after its check"):
+            shadow_loop.settle(document)
+        self.assertEqual(assignment.git(candidate, "rev-parse", "HEAD").strip(), document["head"])
 
     def test_escalation_and_deadline_leave_the_candidate_unchanged(self):
         candidate = candidate_checkout()
@@ -204,7 +211,18 @@ exec "{self.dsh}" "$@"
                           assignment.git(candidate, "status", "--porcelain")), (head, ""))
 
 
-class ConfinementTests(unittest.TestCase):
+class CandidateCodeTests(unittest.TestCase):
+    def test_a_replay_that_never_ends_fails_the_check(self):
+        document = {"active": {"acquisition": "recorded"}, "regressions": []}
+        with mock.patch.object(scenario_check, "verify_library"), \
+                mock.patch.object(scenario_check, "controls", return_value=None), \
+                mock.patch.object(scenario_check.replay, "replay_scenario",
+                                  side_effect=TimeoutError("process exceeded 600s")):
+            stage, first, results = scenario_check.evaluate(
+                document, support.scratch(self), time.time() + 60)
+        self.assertEqual((stage, results), ("active", None))
+        self.assertIn("does not end", first["reached"]["reason"])
+
     def test_candidate_code_reads_writes_and_starts_only_what_it_was_given(self):
         scratch = support.scratch(self).resolve()
         work, private = scratch / "work", scratch / "private"

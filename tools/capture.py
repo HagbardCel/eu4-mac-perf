@@ -1781,13 +1781,16 @@ def _verify_shadow_observation(request: dict, observation: dict, integrity: list
         expected_shadow = artifacts.gl_shadow_expected_inventory()
         inventory = artifacts.gl_live_registration_inventory()
         boundaries = inventory["boundaries"]
-        missing_boundaries = {selector for selector, row in boundaries.items()
-                              if row["kind"] == "missing"}
-        expected_live = {
-            selector: (row["live_wrapper"], row["entry"])
-            for selector, row in inventory["live"].items()
-        }
         live_index = artifacts.gl_live_sites(Path(library["path"]))
+        # An optional site is live when the library exports its body.
+        optional = {selector: (row["body"], row["entry"])
+                    for selector, row in boundaries.items() if row["kind"] == "missing"}
+        missing_boundaries = optional.keys() - live_index.keys()
+        expected_live = {
+            **{selector: (row["live_wrapper"], row["entry"])
+               for selector, row in inventory["live"].items()},
+            **{selector: row for selector, row in optional.items() if selector in live_index},
+        }
     except (artifacts.InspectionError, OSError, KeyError) as error:
         integrity.append(f"the authoritative GL registration inventory is unavailable: {error}")
         return

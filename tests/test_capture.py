@@ -3834,8 +3834,8 @@ def finalize_shadow_retained(observation: dict) -> None:
 
 
 class ShadowCaptureTests(unittest.TestCase):
-    def fixture(self):
-        library = support.build("x86_64") / "libeu4-gl-live.dylib"
+    def fixture(self, library_name="libeu4-gl-live.dylib"):
+        library = support.build("x86_64") / library_name
         if not library.is_file():
             self.skipTest("x86_64 reconstructed-GL library is not built")
         scratch = build_scratch(self, "capture-shadow-")
@@ -4838,6 +4838,18 @@ class ShadowCaptureTests(unittest.TestCase):
         self.assertFalse(result["ok"], result)
         self.assertIn("do not account for the missing invocations",
                       " ".join(all_problems(result)))
+
+    def test_shadow_admits_a_library_that_implements_an_optional_site(self):
+        fixture = self.fixture("libeu4-gl-live-control.dylib")
+        self.assertIn("draw_2d_lines", artifacts.gl_live_sites(fixture.candidate))
+        report = self.clean_report(fixture)
+        result, seen = self.acquire(fixture, report=report, pixels=None)
+        self.assertTrue(result["ok"], result)
+        # An entry the rows do not name is still refused.
+        live = {**artifacts.gl_live_sites(fixture.candidate), "set_scissor": ("other", 1)}
+        with mock.patch.object(artifacts, "gl_live_sites", return_value=live):
+            self.assertIn("compiled replacement inventory", " ".join(
+                all_problems(capture.verify(seen["raw"]))))
 
     def test_shadow_verified_coverage_and_owned_effects(self):
         fixture = self.fixture()

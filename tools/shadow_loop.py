@@ -104,6 +104,9 @@ def settle(document: dict) -> Path:
     if (assignments.git(candidate, "rev-parse", "HEAD").strip() != document["head"]
             or assignments.git(candidate, "status", "--porcelain").strip()):
         raise RuntimeError("the candidate changed during the assignment")
+    if {name: sha256_file(view / name) for name in document["editable"]} \
+            != receipt["source"]["editable"]:
+        raise RuntimeError("the view changed after its check")
     changed = [name for name in document["editable"]
                if (view / name).read_bytes() != (candidate / name).read_bytes()]
     for name in changed:

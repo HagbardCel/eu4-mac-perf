@@ -290,8 +290,9 @@ class ResearchRetrievalTests(unittest.TestCase):
 
         def objdump(command, **_):
             commands.append(command)
-            return subprocess.CompletedProcess(command, 0, "eu4:\tfile format\n"
-                                               "100001000:\tpushq\t%rbp\n", "")
+            return subprocess.CompletedProcess(command, 0, "eu4:\tfile format\n" + "".join(
+                f"{BASE + rva:x}:\tpushq\t%rbp\n" for rva in (0x1000, 0x1004, 0x100b, 0x100d)
+                if f"--start-address={BASE + rva:#x}" >= command[-3]), "")
 
         with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(corpus)}), \
                 mock.patch.object(research, "load_target", return_value=target), \
@@ -299,11 +300,14 @@ class ResearchRetrievalTests(unittest.TestCase):
             whole = self._q("disassemble", "Exact::Name()", limit=4096)
             # The next function entry ends the range, whatever was asked for.
             self.assertEqual((whole["result"]["start_rva"], whole["result"]["end_rva"],
-                              whole["result"]["instructions"]),
+                              whole["result"]["instructions"].splitlines()[0]),
                              ("0x1000", "0x1200", "100001000: pushq %rbp"))
             self.assertIn(f"--stop-address={BASE + 0x1200:#x}", commands[-1])
+            # A page never ends, and the next never starts, inside an instruction.
             inside = self._q("disassemble", "0x1004", limit=8)
-            self.assertEqual((inside["result"]["end_rva"], inside["next_offset"]), ("0x100c", 8))
+            self.assertEqual((inside["result"]["end_rva"], inside["next_offset"],
+                              len(inside["result"]["instructions"].splitlines())),
+                             ("0x100d", 9, 2))
             self.assertEqual(self._q("disassemble", "0x400")["status"], "invalid")
             self.assertEqual(self._q("disassemble", "0x1000", limit=4097)["status"], "invalid")
             executable.write_bytes(b"patched")

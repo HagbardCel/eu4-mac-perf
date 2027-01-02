@@ -110,10 +110,7 @@ def _bounded(command: list, deadline: float, **options):
     remaining = deadline - time.time()
     if remaining <= 0:
         raise Blocked("the assignment deadline has passed")
-    try:
-        return process.run(command, timeout=min(remaining, 900), **options)
-    except TimeoutError as error:
-        raise Blocked(str(error)) from None
+    return process.run(command, timeout=min(remaining, 900), **options)
 
 
 def build(source: Path, work: Path, deadline: float) -> str | None:
@@ -151,8 +148,11 @@ def controls(work: Path, deadline: float) -> list[str] | None:
     scratch = work / "controls"
     scratch.mkdir(exist_ok=True)
     confine = confinement(scratch, (work / "build",), execute=True)
-    completed = _bounded([*confine, work / "build/eu4-live-host"], deadline,
-                         cwd=scratch, env={**os.environ, "TMPDIR": str(scratch)})
+    try:
+        completed = _bounded([*confine, work / "build/eu4-live-host"], deadline,
+                             cwd=scratch, env={**os.environ, "TMPDIR": str(scratch)})
+    except TimeoutError as error:
+        return [f"the native controls do not end: {error}"]
     if completed.returncode == 0:
         return None
     lines = (completed.stdout + completed.stderr).splitlines()
@@ -171,6 +171,8 @@ def replayed(acquisition: Path, work: Path, name: str, deadline: float) -> dict:
             binary=work / "build/eu4-scenario-host",
             timeout=max(1.0, min(600.0, deadline - time.time())),
             confine=lambda inputs: confinement(scratch, (inputs,), execute=True))
+    except TimeoutError:
+        raise
     except (EvidenceError, OSError) as error:
         raise Blocked(f"the scenario cannot be replayed: {error}") from None
 
@@ -216,12 +218,16 @@ def evaluate(document: dict, work: Path, deadline: float) -> tuple[str, dict, di
     for name, required in [("active", document["active"]),
                            *((f"regression-{index}", item)
                              for index, item in enumerate(document["regressions"]))]:
-        report = replayed(Path(required["acquisition"]), work, name, deadline)
+        stage = name.partition("-")[0]
+        try:
+            report = replayed(Path(required["acquisition"]), work, name, deadline)
+        except TimeoutError as error:
+            return stage, {"scenario": required["acquisition"], "result": "incomplete",
+                           "reached": {"reason": f"the replay does not end: {error}"}}, None
         if report["scenario_sha256"] != required["scenario_sha256"]:
             raise Blocked(f"the retained scenario changed: {required['acquisition']}")
         if report["result"] != "passed":
-            return (name.partition("-")[0],
-                    {"scenario": required["acquisition"], **difference(report)}, None)
+            return stage, {"scenario": required["acquisition"], **difference(report)}, None
         results[name] = report
     return "passed", {}, results
 

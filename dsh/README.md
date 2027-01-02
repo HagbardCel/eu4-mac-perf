@@ -212,7 +212,7 @@ runs [`dsh.inner`](inner.py), commits a passing change to the candidate and
 repeats the situation. The correction counts only if that run presents and
 matches the frame of the former failure and dispatches the former function.
 
-The agent works in `<candidate>/.build/inner/<assignment>/view`, which holds
+The agent works in `<candidate>/.build/inner/<assignment>`, which holds
 the editable G bodies and the declarations they compile against. It has file
 tools confined to that view, static research, scenario inspection, the check
 and escalation; no shell, live tools, goals or project instructions

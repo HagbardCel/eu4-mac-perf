@@ -453,21 +453,27 @@ sharing one drawable setup between the fixtures pays for most of the controls.
 The fifth review's fix (an observation left unused by the issue call): census
 **103,450**, +3 (acquisition +1, qualification +2), **at** the ceiling.
 
-### Phase 2 autonomous inner loop (2027-01-02, ceiling approval requested)
+### Phase 2 autonomous inner loop (2027-01-02, approved with the merge of PR #400)
 
 The operator requested [phase 2](plans/autonomous-inner-loop.md) with its
-estimate of 900 to 1,750 net lines. Census: **104,904**, +1,454 over 103,450.
-The approved ceiling is 103,450, so this needs one of **105,000**.
+estimate of 900 to 1,750 net lines. Census: **104,960**, +1,510 over 103,450.
+PR #400 asked for a ceiling of **105,000** and for the trust boundary change below;
+the operator then ordered its review and merge. **40 below** that ceiling.
 
 | Responsibility | Before | After | Net |
 | --- | ---: | ---: | ---: |
-| Acquisition (assignment, checker, scenario views, handoff) | 14,322 | 14,974 | +652 |
-| Agent (launcher and plugin of the inner profile) | 3,022 | 3,336 | +314 |
+| Acquisition (assignment, checker, scenario views, handoff) | 14,322 | 14,986 | +664 |
+| Agent (launcher and plugin of the inner profile) | 3,022 | 3,341 | +319 |
 | Build (profile overlay, provisioning) | 343 | 448 | +105 |
 | Live runtime (installer moved to its own file) | 13,829 | 13,849 | +20 |
-| Research (disassembly) | 4,446 | 4,500 | +54 |
+| Research (disassembly) | 4,446 | 4,505 | +59 |
 | Qualification | 14,889 | 14,883 | -6 |
-| Tests | 28,659 | 28,974 | +315 |
+| Tests | 28,659 | 29,008 | +349 |
+
+The review's fixes are +56 of this: admitting a library that implements an
+optional site, disassembly pages that end between instructions, endless candidate
+code as a failed check, stopping a check before DSH is killed at the deadline, and
+refusing a late edit before it is committed.
 
 Retired: the harness file list and its diff in `tools/shadow_loop.py`; the
 checker's composed build makes every other file trusted. The goal-driven session
