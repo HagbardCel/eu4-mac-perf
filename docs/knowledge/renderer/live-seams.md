@@ -93,9 +93,8 @@ when it ends in an issue. The record format is declared in
   private directory, verifies the copies and runs those, so the reported digests
   name what ran. Copies are APFS clones where the volume allows it.
   The library must share the host's replay callback. One built before
-  `13c67084`, such as the `c8ad275e` kept with `dsh-gl-8unrdzup`, reports a
-  missing observation although its recording is intact; replay that recording
-  with a current build.
+  `13c67084` reports a missing observation although the recording is intact;
+  use a current build.
 - **Original observations.** A replay never falls back to its stand-in context.
   A value that an adapter asks for and the recording lacks, one of the wrong
   size, and one that a call left unused each give `incomplete`. This includes
