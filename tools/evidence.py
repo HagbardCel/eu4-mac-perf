@@ -551,71 +551,58 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0,
         raise ValueError("function filter must be non-empty")
     filtered = any(v is not None for v in (kind, mode, fn_query, norm_caller))
     evidence = root()
-    binding = os.environ.get("EU4_AGENT_EVIDENCE")
 
     workloads, functions, rendering, requests = [], [], [], []
-    if not binding:
-        for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
-            name = entry.parent.parent.name
-            record = {"name": name, "tier": None, "tier_source": None,
-                      "reference": False, "import_record": False}
-            import_path = evidence / "import" / f"{name}.json"
-            if import_path.is_file():
-                try:
-                    imported = _read_json(import_path)
-                    record["import_record"] = True
-                    record["tier"] = imported.get("evidence_tier")
-                    record["tier_source"] = "import-record"
-                    record["reference"] = bool(imported.get("reference_members"))
-                except (OSError, ValueError):
-                    record["import_record"] = "invalid"
+    for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
+        name = entry.parent.parent.name
+        record = {"name": name, "tier": None, "tier_source": None,
+                  "reference": False, "import_record": False}
+        import_path = evidence / "import" / f"{name}.json"
+        if import_path.is_file():
             try:
-                record.update(_workload_summary(entry.parent))
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                record["error"] = str(error)
-            workloads.append(record)
-        for section, target in (("functions", functions), ("rendering", rendering)):
-            for manifest in sorted((evidence / "original" / section).glob(
-                    "*/verification.json")):
-                item = {"name": manifest.parent.name,
-                        "manifest": str(manifest.relative_to(evidence))}
-                try:
-                    item.update(_verification(manifest))
-                except (OSError, ValueError) as error:
-                    item["error"] = str(error)
-                target.append(item)
-        for manifest in sorted((evidence / "qualification").glob(
-                "*/qualification.json"), key=lambda path: path.stat().st_mtime,
-                reverse=True):
+                imported = _read_json(import_path)
+                record["import_record"] = True
+                record["tier"] = imported.get("evidence_tier")
+                record["tier_source"] = "import-record"
+                record["reference"] = bool(imported.get("reference_members"))
+            except (OSError, ValueError):
+                record["import_record"] = "invalid"
+        try:
+            record.update(_workload_summary(entry.parent))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            record["error"] = str(error)
+        workloads.append(record)
+    for section, target in (("functions", functions), ("rendering", rendering)):
+        for manifest in sorted((evidence / "original" / section).glob(
+                "*/verification.json")):
+            item = {"name": manifest.parent.name,
+                    "manifest": str(manifest.relative_to(evidence))}
             try:
-                record = _read_json(manifest)
-                requests.append({
-                    "path": str(manifest.relative_to(evidence)),
-                    "verdict": record.get("verdict"),
-                    "candidate_commit": record.get("candidate_commit"),
-                    "validator_commit": record.get("validator_commit"),
-                    "independent": record.get("independent"),
-                    "focused": record.get("focused"),
-                    "cases": len(record.get("cases", [])),
-                    "mandatory": record.get("mandatory"),
-                })
-            except (OSError, ValueError, AttributeError):
-                continue
+                item.update(_verification(manifest))
+            except (OSError, ValueError) as error:
+                item["error"] = str(error)
+            target.append(item)
+    for manifest in sorted((evidence / "qualification").glob(
+            "*/qualification.json"), key=lambda path: path.stat().st_mtime,
+            reverse=True):
+        try:
+            record = _read_json(manifest)
+            requests.append({
+                "path": str(manifest.relative_to(evidence)),
+                "verdict": record.get("verdict"),
+                "candidate_commit": record.get("candidate_commit"),
+                "validator_commit": record.get("validator_commit"),
+                "independent": record.get("independent"),
+                "focused": record.get("focused"),
+                "cases": len(record.get("cases", [])),
+                "mandatory": record.get("mandatory"),
+            })
+        except (OSError, ValueError, AttributeError):
+            continue
     research = evidence / DIAGNOSTIC_TREE
     if research.is_symlink():
         raise EvidenceError("the retained research root is a symlink")
     research_entries = sorted(research.iterdir()) if research.is_dir() else []
-    if binding:
-        pattern, *allowed_collections = json.loads(binding)
-        roots = {name.split("/")[0] for name in allowed_collections}
-        research_entries = [entry for entry in research_entries
-                            if entry.name in roots or re.fullmatch(pattern, entry.name)]
-        def _mtime_key(entry: Path) -> tuple[float, str]:
-            try:
-                return (-entry.lstat().st_mtime, entry.name)
-            except OSError:
-                return (0.0, entry.name)
-        research_entries.sort(key=_mtime_key)
     if filtered:
         need_meta = fn_query is not None or norm_caller is not None or (
             mode is not None and kind in (None, "trace"))
@@ -649,7 +636,7 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0,
         elif not directory.is_symlink() and (found := _capture_summary(directory)):
             item[found[0]] = found[1]
     collections = {
-        name: (False if binding and name != DIAGNOSTIC_TREE else (evidence / name).is_dir())
+        name: (evidence / name).is_dir()
         for name in ("workloads", "import", "original", "qualification",
                      DIAGNOSTIC_TREE)}
     return {
@@ -800,7 +787,6 @@ def main(argv: list[str] | None = None) -> int:
             if any(value is not None for value in
                    (arguments.operation, arguments.resource, arguments.program)):
                 raise ValueError("inspection selectors require input")
-            retained_source = bool(os.environ.get("EU4_AGENT_EVIDENCE"))
             result = inventory(limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
                                offset=arguments.offset, kind=arguments.kind, mode=arguments.mode,
                                function=arguments.function, caller_rva=arguments.caller_rva)
@@ -834,18 +820,13 @@ def main(argv: list[str] | None = None) -> int:
         source_key = "inspector_source" if retained_source else "source"
         payload = json.dumps({**result, "diagnostic": True, source_key: source},
                              indent=2, sort_keys=True)
-        # ASCII JSON and the trailing newline must fit the DSH worker's stdout buffer.
         if len(payload) >= 512_000:
             raise ValueError("inspection exceeds the response limit, request a smaller page")
         print(payload)
         return 0
     except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
             NotADirectoryError) as error:
-        hint = ("; for retained evidence under research/, prefix with evidence: "
-                "(e.g. evidence:dsh-trace-<id>)"
-                if arguments.input is not None and not arguments.input.exists()
-                and arguments.input.name.startswith(("dsh-", "e3b-", "g2")) else "")
-        print(f"evidence: {error}{hint}", file=sys.stderr)
+        print(f"evidence: {error}", file=sys.stderr)
         return 2
     except OSError as error:
         return unavailable(error)

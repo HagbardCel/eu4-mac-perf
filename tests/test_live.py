@@ -1140,6 +1140,9 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 with self.assertRaisesRegex(live_session.SessionError, "settings_malformed"):
                     live_session.prepare_windowed_settings(user, run_dir=root / name)
                 self.assertEqual(settings.read_bytes(), document)
+        settings.unlink()
+        with self.assertRaisesRegex(live_session.SessionError, "settings_missing"):
+            live_session.require_settings(settings)
 
     def _bounded_fixture(self, prefix):
         root = support.scratch(self, prefix=prefix).resolve()
@@ -1544,6 +1547,9 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertEqual(seen["command"],
                          [str(exe.resolve()), "--continuelastsave", "--start_tag=VEN"])
         self.assertEqual(receipt["scenario"], request["scenario"])
+        for refused in (["--a"] * 17, ["a\0b"], [""], ["x" * 513]):
+            with self.assertRaises(original_process.LaunchError):
+                original_process.launch_arguments(refused)
 
     def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
         real_write = live_session._atomic_write

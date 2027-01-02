@@ -16,7 +16,7 @@
 
 - insert:
     - id: eu4-inner
-      name: '@eu4/dsh/inner'
+      name: '@eu4/dsh'
       config: !!js JSON.parse(process.env.EU4_INNER_BINDINGS)
 - id: approval
   config:

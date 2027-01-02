@@ -238,3 +238,21 @@ overlap.
 Name the surviving control for each retired obligation. Confirm checkpoints,
 cancellation, scientific safeguards and restoration still work. Continue G
 until its separate completion review permits M migration.
+
+**Delivered.** `tools/shadow_loop.py` is the only controller and
+`tools/scenario_check.py` the only executor that judges a candidate. The
+goal-driven session (`dsh/run.py`, its plugin, profile, brief and tests) is gone.
+
+| Retired obligation | Surviving control |
+| --- | --- |
+| Reviewed comparator bound to a clean revision | `tools.compare --reviewed-frames`; `function_compare --progress` |
+| Stale proofs after a library or comparator change | `function_compare --progress` for retained traces; `settled_problems` for loop receipts |
+| Effect must match O before the next step | Shadow comparison of every registered effect, then the check's replay of the active and every passed scenario |
+| Paired O/G observation identities | Scenario digest, call sequence and presentation identity in verification and replay |
+| Candidate confined to its workspace | `confinement()` for builds and runs; the view's path checks and the tool allowlist for the agent |
+| Checkpoint scope, symlinks, instruction files | `assignment.access()` and `settle()`: only listed files of a clean candidate at the expected revision are committed |
+| Deadline, cancellation, settlement | Loop deadline, process-group cancellation in `tools/process.py` and `dsh/inner.py` |
+| Live restoration and isolation | Unchanged in `tools/live_session.py` and `tools/original_process.py` |
+| Validator ABI drift warning at launch | `validation.qualify` refuses a drifted candidate; the early warning is gone |
+| G before M gating inside a session | Ends with the session: the loop has G assignments only |
+| Goal ownership, continuation rounds, reserve, native persistence gate | End with the session; one assignment is one bounded run |

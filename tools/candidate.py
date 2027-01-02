@@ -476,10 +476,6 @@ def gl_refusal(record: dict, site: str | None) -> int:
 
 
 def _tool(name: str) -> str:
-    """The launcher-bound toolchain tool, avoiding the /usr/bin xcrun shim."""
-    bound = os.environ.get(f"EU4_{name.upper()}")
-    if isinstance(bound, str) and bound:
-        return bound
     return shutil.which(name) or f"/usr/bin/{name}"
 
 

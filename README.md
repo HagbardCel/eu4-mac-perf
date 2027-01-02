@@ -14,7 +14,7 @@ A compact scientific workbench for faithfully replacing Europa Universalis IV's 
 renderer/       typed workload contract, faithful GL backend, Metal backend, engine semantics
 tools/          evidence, replay CLI, exact comparison and static research
 validation/     independent qualification: trusted build, observation, verdict
-dsh/            bounded native DSH session, scientific tools and Git checkpoint
+dsh/            inner-loop agent: launcher, tools, brief and DSH profile
 tests/          behavioural tests for the maintained implementation
 docs/           architecture, budget, status, evidence and scientific knowledge
 ```
@@ -170,39 +170,21 @@ python3.14 -m tools.research search_text '"glBindFramebuffer"'
 python3.14 -m tools.research decompile 0x15ec36a --limit 4000
 ```
 
-The six operations, FTS5 tokenization and error handling, pagination, response
+The operations, FTS5 tokenization and error handling, pagination, response
 bounds, status semantics and corpus provisioning are documented in the
-[native tool guide](dsh/README.md#scientific-tools). Adopted corpus identity,
+[tool guide](dsh/README.md#scientific-tools). Adopted corpus identity,
 measured coverage, the checkpointed WAL prerequisite and limitations are in
 [docs/evidence.md](docs/evidence.md#static-reverse-engineering-corpus).
 `tools.emulate` and the supplementary function differential retain bounded
 Ghidra emulation; that is not part of routine retrieval.
 
-## Native DSH session
+## Migration loop
 
-Continuous autonomous Metal migration runs through native DSH: provision once
-with `./dsh/provision.sh`. Keep the same isolated candidate and linked worktree
-across authorized windows. Resume its clean checkpoint for 120 minutes or
-longer with the approved validator checkout. Follow the
-[handoff procedure](dsh/README.md#between-windows) when the harness changes. The canonical live-enabled
-invocation, including the pinned executable, observer and evolving candidate
-bindings, is in
-[dsh/README.md](dsh/README.md#canonical-live-enabled-session).
-
-The minimal invocation below is **offline-only** because it provides no live
-bindings:
-
-```
-python3.14 dsh/run.py --workspace <linked-worktree> \
-  --validator <clean-validator> --validator-commit <approved-sha> \
-  --minutes 120 --port 0
-```
-
-The operator sets the time window. The agent chooses the scientific work.
-Only live-enabled windows authorize routine live EU4 execution. DSH owns the model
-and `/goal` continuation; the plugin exposes the scientific tools and checkpoints
-changed rounds. Policy is in [AGENTS.md](AGENTS.md#7-live-execution);
-operational details, deadline and limits are in [dsh/README.md](dsh/README.md).
+`python3.14 -m tools.shadow_loop loop.json` builds the candidate, shadows the
+original with its reconstructed GL in live EU4, and hands each reproducible
+discrepancy to one offline agent assignment. Provisioning, configuration,
+confinement and limits are in [dsh/README.md](dsh/README.md#run-the-loop);
+policy is in [AGENTS.md](AGENTS.md#7-live-execution).
 
 ## Acceptance workflow
 

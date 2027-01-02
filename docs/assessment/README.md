@@ -6,6 +6,14 @@ The operator approved the [migration direction](decision-options.md#final-operat
 
 ## Adoption status
 
+The plans below describe the goal-driven DSH session that the
+[outer loop](../plans/live-shadow-replay-loop.md#phase-4--cut-over-and-remove-redundant-functionality)
+replaced. They are kept as history. Links to `dsh/run.py`, its plugin, profile
+and tests, and to sections of the operating guide and architecture about that
+session, resolve at `f768240d`. The binding rules are now in
+[AGENTS.md](../../AGENTS.md), [architecture](../architecture.md#agent-integration)
+and the [operating guide](../../dsh/README.md).
+
 The [scientific continuation assessment](implementation/08-scientific-continuation.md) specifies how DSH can carry an active question across rounds and windows and evaluate retained evidence before advancing it. It records the implementation scope and estimated allowance for operator review.
 
 Implementation plans **1 (mission and architecture)** and **2 (authority and source budget)** are **adopted** by [commit `7b060cb7`](https://github.com/HagbardCel/eu4-mac-perf/commit/7b060cb7b3376ebb54cbe715b612970280314576) with corrective revisions [commit `8c9caa6c`](https://github.com/HagbardCel/eu4-mac-perf/commit/8c9caa6c48f353cf94d22b429f7fcb711c68413e) and [commit `d1e554b9`](https://github.com/HagbardCel/eu4-mac-perf/commit/d1e554b9f81a153a643beaa7b994fbcd5989627a). The binding rules are self-contained in [AGENTS.md](../../AGENTS.md#1-mission-and-authority) (since condensed into §§1–8), [architecture](../architecture.md#reconstruction-methodology) (reconstruction methodology, owners, layers, native agent integration and qualification), [budget](../budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18), [evidence](../evidence.md#evidence-root-versus-protected-subtrees) and the [DSH operating guide](../../dsh/README.md#normal-operating-mode). The [entry-document corrections](implementation/01-mission-and-architecture.md#correct-the-entry-documents-during-adoption) are applied in [status](../status.md), [texture guide](../workload.md#textures-bindings-and-samplers), [renderer index](../knowledge/renderer/README.md) and [root README](../../README.md#qualify). Plans 3–6 are implemented; plan 7 activates continuous autonomous migration as the normal development environment. Every authorized session pursues the same permanent objective with dynamically determined scientific scope, and the deferred Phase 4–6 operational acceptance is an external evaluation of normal autonomous work. Adoption records policy only: it supplies no launcher, execution or scientific evidence and does not activate new permissions in a running session. Historical decisions below and in the roadmap remain intact.

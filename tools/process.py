@@ -21,13 +21,14 @@ INTERVAL = 0.25
 def run(command, *, timeout: float, cwd=None, env=None,
         stdin_text: str | None = None, handle_sigterm: bool = True,
         pass_fds: tuple[int, ...] = (), cancelled=None,
-        on_spawn=None) -> subprocess.CompletedProcess:
+        on_spawn=None, settle: float = 0) -> subprocess.CompletedProcess:
     """Run one command in its own process group and always clean it up.
 
     Cancellation or the deadline kills the whole group, so descendants of the
     launcher cannot survive it. Raises TimeoutError on the deadline and exits
     with status 143 when the supervisor is terminated or the caller's
-    cancellation callback becomes true.
+    cancellation callback becomes true. A command that runs its own workers
+    through this function needs `settle` seconds to clean up their groups first.
     """
     if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
             or not math.isfinite(timeout) or timeout <= 0):
@@ -70,7 +71,7 @@ def run(command, *, timeout: float, cwd=None, env=None,
                     except subprocess.TimeoutExpired:
                         first = None
             finally:
-                _terminate_group(child)
+                _terminate_group(child, settle)
         if interrupted or (cancelled is not None and cancelled()):
             raise SystemExit(128 + signal.SIGTERM)
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
@@ -79,8 +80,14 @@ def run(command, *, timeout: float, cwd=None, env=None,
             signal.signal(signal.SIGTERM, previous)
 
 
-def _terminate_group(child: subprocess.Popen) -> None:
+def _terminate_group(child: subprocess.Popen, settle: float) -> None:
     try:
+        if settle:
+            os.killpg(child.pid, signal.SIGTERM)
+            end = time.monotonic() + settle
+            while time.monotonic() < end:
+                time.sleep(0.05)
+                os.killpg(child.pid, 0)
         os.killpg(child.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    except (ProcessLookupError, PermissionError):
+        pass  # nothing in the group is running; macOS reports EPERM for an unreaped leader

@@ -17,16 +17,16 @@ import shutil
 import sys
 import time
 
-from dsh.run import DSH, PLUGIN, ROOT, dump_rows
 from tools import assignment as assignments, evidence, process
 
-PROFILE = "eu4-inner"
+ROOT = Path(__file__).resolve().parent.parent
+DSH, PROFILE, PLUGIN = "0.2.2-rc.5", "eu4-inner", ROOT / "dsh/plugin"
 PATCH = ROOT / "dsh/profile/inner.patch.yml"
 BRIEF = ROOT / "dsh/inner.md"
 TOOL_ROWS = {"tool-fs", "tool-fs-search", "tool-executor-native", "tool-result-pruner"}
 INVOCATIONS = 3
-# A tool's worker ends at the deadline and stops what it runs. Killing DSH with it
-# would leave that process, which has its own session, running.
+# A tool's worker stops what it runs at the deadline and on SIGTERM. Killing DSH
+# with it would leave that process, which has its own session, running.
 SETTLE_SECONDS = 10
 RESUME = ("The assignment is still open: no check has passed and nothing was escalated. "
           "Continue, check again, or escalate.")
@@ -41,6 +41,11 @@ def _output(command: list[str], environment: dict) -> str:
     if completed.returncode != 0:
         raise InnerError(f"{' '.join(command)} failed: {completed.stderr.strip()[-500:]}")
     return completed.stdout
+
+
+def dump_rows(text: str) -> dict[str, str]:
+    """The composed configuration rows by id."""
+    return dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)", text))
 
 
 def compose(home: Path, dsh: str, environment: dict) -> None:
@@ -131,7 +136,8 @@ def run(path: Path, *, invocations: int = INVOCATIONS, dsh: str | None = None,
                    *(["--session-id", session] if session else []), task]
         try:
             completed = process.run(command, cwd=view, env=environment,
-                                    timeout=remaining + SETTLE_SECONDS)
+                                    timeout=remaining + SETTLE_SECONDS,
+                                    settle=SETTLE_SECONDS)
         except TimeoutError:
             stopped = finished(document) or "deadline"
             break

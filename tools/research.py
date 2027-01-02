@@ -497,11 +497,10 @@ def _disassemble(connection: sqlite3.Connection, document: dict, kind: str,
     # Enough for the longest instruction that starts inside the page.
     low, high = start + offset, min(start + offset + limit + 15, end)
     base = int(target["image_base"])
-    tool = os.environ.get("EU4_OBJDUMP")
     try:
         completed = process.run(
-            [*([tool] if tool else ["/usr/bin/xcrun", "llvm-objdump"]), "-d",
-             "--no-show-raw-insn", f"--start-address={base + low:#x}",
+            ["/usr/bin/xcrun", "llvm-objdump", "-d", "--no-show-raw-insn",
+             f"--start-address={base + low:#x}",
              f"--stop-address={base + high:#x}", executable], timeout=60)
     except (OSError, TimeoutError) as error:
         return _status(document, "unavailable", f"disassembly failed: {error}")

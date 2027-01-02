@@ -201,7 +201,9 @@ live equivalence.
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Live execution configurations, replacement tables and patching | `renderer/live/` |
 | Live process ownership and shared launch envelope | `tools/original_process.py` owns process execution, cleanup and its standalone receipts; `tools/live_session.py` is the sole owner of the shared host lease, display isolation and windowed-settings preparation/restoration for envelope-managed launches |
-| Autonomous session, continuation and tool dispatch | DSH runtime; `dsh/` supplies only the bound session and CLI mappings |
+| Live loop: builds, launches, comparison, handoff, commit and stopping | `tools/shadow_loop.py` |
+| Offline assignment, trusted check and receipts | `tools/assignment.py`, `tools/scenario_check.py` |
+| Inner-loop agent session and its tools | DSH runtime; `dsh/` supplies the launcher, tools, brief and confinement |
 | Authentic function observation acquisition and admission | `tools/trace.py`, `tools/capture.py` |
 | Live function semantic contracts and comparison | `validation/function_compare.py` |
 | Rendering, pixel and GPU witness comparison | `tools/compare.py` (pixels and witnesses); `validation/function_compare.py` (GPU effect correspondence and progression admission) |
@@ -576,65 +578,27 @@ describe capabilities and acceptance requirements, not a prescribed migration
 sequence or standing work order. Dynamic shader translation follows demonstrated
 need and does not gate unrelated work.
 
-## Native agent integration
+## Agent integration
 
-One persistent isolated candidate accumulates migration work. Its linked
-worktree, linear Git history, dossiers and external evidence references survive
-session boundaries and independent harness changes. Follow the
-[between-window procedure](../dsh/README.md#between-windows) for reconciliation.
-Every authorized session pursues the same permanent objective
-defined in [AGENTS.md](../AGENTS.md#1-mission-and-authority) within its bounded envelope;
-the agent determines scientific scope dynamically, and session expiry is an
-operational interruption rather than scientific completion. DSH owns model
-interaction, the continuous autonomous migration loop, goal
-continuation, session persistence, retained history and the standard tools. The
-normal autonomous model is one interactive native DSH goal per authorized
-session: the operator supplies the bounded envelope and submits the standing
-goal once in a fresh browser session, and DSH owns continuation thereafter.
-Retries, reconnects, submissions or new goals never renew the deadline. The
-browser route is canonical and retains native history. Continue across
-individual successes, failed experiments,
-guards, reconstructions, rendering milestones, tooling fixes and completed
-consolidations. Only envelope exhaustion, explicit operator cancellation, a
-genuine mission-wide blocker or actual mission completion ends work normally;
-report operational interruptions separately. Live execution is an
-agent-selected scientific operation that needs no approval, within the tools'
-technical checks and isolation
-([AGENTS.md](../AGENTS.md#7-live-execution)). `dsh/` owns only
-the bounded session and the scientific tool definitions; those definitions map
-arguments to the existing Python CLIs instead of reimplementing them. Scientific
-operations remain usable without DSH. The integration is not a second agent
-runtime, scheduler, campaign framework or tool dispatcher. Adopting repository
-policy does not change running bindings or activate permissions in an existing
-session.
+The outer loop is a program and needs no agent runtime. An agent works only on
+one offline assignment ([inner loop](#live-discovery-and-offline-correction)).
+DSH owns that agent's model, turns and session record. `dsh/` owns its tool
+definitions, brief, confinement and launcher; the tools map arguments to the
+trusted Python entry points and reimplement none of them. Every scientific
+operation is usable without DSH.
 
-One linked candidate worktree, one approved validator revision, the trusted
-integration checkout, the Python interpreter and the evidence root are bound at
-launch. The candidate must not overlap the integration checkout, and trusted
-locations must not sit inside candidate-writable temporary storage. A
-nonblocking lock on the dedicated home and on the candidate's Git worktree
-metadata is held for the process lifetime. An absolute deadline is fixed at the
-same point and cannot be refreshed by a round, retry, reconnect or tool call.
+One linked candidate worktree accumulates the corrections as ordinary commits
+made by the loop after a trusted check. Its history, the dossiers and external
+evidence survive independent harness changes. The candidate must be a checkout
+distinct from the trusted one, and may change only its editable files.
+Promotion, review and integration into `redevelopment` are separate decisions,
+and a passing check is never a qualification decision.
 
-The only automatic Git mutation is the end-of-round checkpoint. It can
-preserve experimental or partial work. Differential testing accompanies the
-reconstruction. Independent qualification addresses scientific milestones.
-Review and integration into `redevelopment` address coherent bodies of work.
-None of these follows automatically from expiry or a commit. Qualification
-consumes the last settled commit; it never creates one. Git owns checkpoints and
-recovery; the qualifier owns scientific acceptance, and an agent declaring its
-goal complete is not a qualification decision. Qualification is invoked from the
-approved clean validator checkout with a fresh trusted output directory; the
-candidate's workspace-write confinement never governs that fixed invocation.
-Model-supplied filesystem paths are always relative to the bound candidate.
+### Live-shadow to replay loop
 
-### Intended live-shadow to replay loop
-
-**Target design only.** The current [reconstruction procedure](#reconstruction-methodology)
-and [native agent integration](#native-agent-integration) remain in force.
-The [phased roadmap](plans/live-shadow-replay-loop.md) requires separate
-[operator approvals](../AGENTS.md#4-budget-and-approval) for implementation and
-cutover.
+The [roadmap](plans/live-shadow-replay-loop.md) records what each phase
+delivered. The [reconstruction procedure](#reconstruction-methodology) applies
+to every correction.
 
 #### Complete G before resuming Metal migration
 
@@ -670,8 +634,7 @@ before resuming. Each session has one fixed mode.
 The outer loop is a deterministic program in the trusted checkout. It owns
 builds, live launches, comparison, retries and stopping, and needs no agent
 runtime. DSH runs only the inner loop, offline, against one verified scenario,
-without live bindings. Until that cutover, [native agent integration](#native-agent-integration)
-describes the current migration sessions.
+without live bindings.
 
 The [Outer Loop](plans/live-shadow-outer-loop.md) starts at authentic EU4
 initialization with the entire registered G implementation enabled. The
@@ -733,11 +696,10 @@ Static analysis, emulated original execution, authentic original EU4 execution, 
 ## Reference-corpus limitations (accepted)
 
 Routine development runs under the same user identity as the trusted validator.
-The [bounded migration profile](../dsh/README.md#launch-one-bounded-session)
-restricts the agent to an independent shallow candidate store and explicit
-diagnostic and toolchain reads. Trusted operator and validator processes retain
-their normal read access. The restricted profile does not make the reference
-corpus a blinded holdout.
+The [inner-loop profile](../dsh/README.md#the-assignment) restricts the agent to
+its assignment's view, static research and the recorded scenario. Trusted
+operator and validator processes retain their normal read access. The restricted
+profile does not make the reference corpus a blinded holdout.
 
 The operator accepts this limitation for autonomous migration. The qualification
 corpus is a regression and independent-execution reference corpus, not a

@@ -1,9 +1,9 @@
 # Status
 
-## Live shadow outer loop (phase 0 candidate)
+## Autonomous G loop (phases 0 to 4)
 
 [`tools/shadow_loop.py`](../tools/shadow_loop.py) builds the candidate and
-shadows the original with reconstructed GL, without DSH. Design, ownership and
+shadows the original with reconstructed GL. Design, ownership and
 evidence format are in the [live-seams dossier](knowledge/renderer/live-seams.md)
 and [evidence rules](evidence.md); the plan is
 [Phase 0](plans/live-shadow-outer-loop.md).
@@ -118,6 +118,5 @@ and [evidence rules](evidence.md); the plan is
   R06 has local development verification. The independent result applies to
   the earlier revision. Historical: `6590d58` (`val-6590d58-f049bf6a`).
 
-## Phase 7 activation (2026-12-17)
-
-Continuous autonomous migration runs under [`AGENTS.migration.md`](../AGENTS.migration.md); migration LOC is informational only. Archived phase logs: [status-history.md](status-history.md).
+Migration LOC is informational only. Archived phase logs, including the retired
+goal-driven DSH sessions: [status-history.md](status-history.md).

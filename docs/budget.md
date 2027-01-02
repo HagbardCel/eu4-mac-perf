@@ -504,6 +504,30 @@ and merge. **62 below** that ceiling.
   discrepancies end its frame first, at most once per allowed correction.
 - **Recording limit.** 8 GiB instead of 2 GiB.
 
+### Phase 4 cutover to the inner loop (2027-01-02, approved with the merge of PR #403)
+
+Census: **98,919**, -6,319 against phase 3's 105,238. The goal-driven DSH session
+had no use beside the loops, so its launcher, plugin, profile, brief and tests are
+gone. PR #403 asked for the cutover and for a ceiling of **99,500**; the operator
+then ordered its review and merge. **581 below** that ceiling.
+
+| Responsibility | Before | After | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (session-only gate and tool override) | 15,109 | 15,100 | -9 |
+| Agent (launcher, plugin) | 3,341 | 325 | -3,016 |
+| Build (profile overlay, provisioning) | 448 | 348 | -100 |
+| Research (unused tool override) | 4,515 | 4,514 | -1 |
+| Shared (agent evidence mode, cancellation) | 5,077 | 5,065 | -12 |
+| Tests (session, launcher, plugin) | 29,075 | 25,894 | -3,181 |
+
+- **Retired obligations.** The
+  [roadmap](plans/live-shadow-replay-loop.md#phase-4--cut-over-and-remove-redundant-functionality)
+  names the surviving control for each. Three end without one: the early warning
+  about validator ABI drift, the G-before-M gate inside a session, and goal
+  continuation with its reserve.
+- **Cancellation.** `tools/process.py` can give a command time to stop its own
+  workers. The loop uses it for DSH, so cancelling no longer leaves a check running.
+
 ### PR #396 ceiling approval and folding check (2027-01-01, approved)
 
 The operator approved a ceiling of **102,000 maintained LOC** for PR #396. This

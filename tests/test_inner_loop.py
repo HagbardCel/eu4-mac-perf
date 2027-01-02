@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from dsh import inner
-from dsh.run import DSH
+from dsh.inner import DSH
 from tests import support
 from tests.test_scenario import acquisition
 from tools import assignment, scenario, scenario_check, shadow_loop
