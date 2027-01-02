@@ -19,6 +19,7 @@ import tempfile
 import time
 
 from tools import candidate as artifacts, evidence, process
+from tools.evidence import sha256_file
 
 MAX_OFFSET, MAX_ROWS, MAX_TEXT_CHARS = 2**31 - 1, 256, 16_384
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -26,7 +27,9 @@ MAX_EXCERPT_CHARS = 512
 COLLECTION_LIMIT, DECOMPILE_LIMIT, RESOLVE_SEARCH_LIMIT = 100, 8_000, 20
 MAX_EMULATION_BYTES = 8 * 1024 * 1024
 MAX_QUERY_CHARS, MAX_SYMBOL_CHARS = 512, 4096
-OPERATIONS = ("resolve", "search_text", "function", "decompile", "callers", "callees")
+OPERATIONS = ("resolve", "search_text", "function", "decompile", "callers", "callees",
+              "disassemble")
+DISASSEMBLY_BYTES, MAX_DISASSEMBLY_BYTES = 512, 4096
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_DIR = Path(__file__).resolve().parent / "ghidra"
@@ -47,6 +50,8 @@ _COLUMNS = ("f.entry_rva, f.entry_rva_int, f.kind, f.name_mangled, "
             "EXISTS(SELECT 1 FROM pseudocode p WHERE p.entry_rva = f.entry_rva) "
             "AS has_pseudocode")
 _RVA = re.compile(r"0[xX][0-9a-fA-F]+")
+# An instruction or symbol line of llvm-objdump output.
+_LISTING = re.compile(r"\s*[0-9a-f]{6,}(:| <)")
 _EMULATION_RVA = re.compile(r"0[xX][0-9a-fA-F]{1,12}")
 _ADDRESS_TEXT = re.compile(r"0[xX][0-9a-fA-F]{1,16}")
 _REGISTER_TEXT = re.compile(r"0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20}")
@@ -465,6 +470,55 @@ def _edges(connection: sqlite3.Connection, document: dict, kind: str,
     return document
 
 
+def _disassemble(connection: sqlite3.Connection, document: dict, kind: str,
+                 value: str, offset: int, limit: int, target: dict) -> dict:
+    """Instructions of the pinned executable: one function, or from an address.
+
+    `offset` and `limit` are bytes from the function entry or the address. A page
+    ends before the first instruction past `limit`, where the next one continues.
+    """
+    row, state, count = _one(connection, kind, value)
+    if row is None and (kind != "rva" or state == "ambiguous"):
+        return _missing(document, state, kind, value, count)
+    text_end = int(target["text_rva"]["end"], 16)
+    start = row["entry_rva_int"] if row is not None else int(value, 16)
+    end = text_end
+    if row is not None:
+        following = connection.execute(
+            "SELECT MIN(entry_rva_int) FROM functions WHERE entry_rva_int > ?",
+            (start,)).fetchone()[0]
+        end = min(end, following or end)
+    if not int(target["text_rva"]["start"], 16) <= start + offset < end:
+        return _status(document, "invalid", "the address is outside the code of this target")
+    executable = Path(target["default_executable"])
+    if not executable.is_file() or sha256_file(executable) != target["sha256"]:
+        return _status(document, "unavailable", "the pinned executable is not installed")
+    # Enough for the longest instruction that starts inside the page.
+    low, high = start + offset, min(start + offset + limit + 15, end)
+    base = int(target["image_base"])
+    tool = os.environ.get("EU4_OBJDUMP")
+    try:
+        completed = process.run(
+            [*([tool] if tool else ["/usr/bin/xcrun", "llvm-objdump"]), "-d",
+             "--no-show-raw-insn", f"--start-address={base + low:#x}",
+             f"--stop-address={base + high:#x}", executable], timeout=60)
+    except (OSError, TimeoutError) as error:
+        return _status(document, "unavailable", f"disassembly failed: {error}")
+    if completed.returncode != 0:
+        return _status(document, "unavailable",
+                       f"disassembly failed: {completed.stderr.strip()[:MAX_EXCERPT_CHARS]}")
+    lines = [line for line in completed.stdout.splitlines() if _LISTING.match(line)]
+    addresses = [int(line.split()[0].rstrip(":"), 16) - base for line in lines]
+    high = next((rva for rva in addresses if rva >= low + limit), high)
+    lines = [line for rva, line in zip(addresses, lines) if rva < high]
+    document.update(status="present", result={
+        "start_rva": _rva(low), "end_rva": _rva(high),
+        "name": (row["name_demangled"] or row["name_mangled"]) if row is not None else None,
+        "instructions": "\n".join(" ".join(line.split()) for line in lines)})
+    _set_page(document, offset, limit, high - low, high < end, end - start)
+    return document
+
+
 def _target() -> tuple[dict, int]:
     try:
         target = load_target()
@@ -507,10 +561,12 @@ def _query(operation: str, target: str, *, offset: int = 0,
     if type(offset) is not int or not 0 <= offset <= MAX_OFFSET:
         return _status(document, "invalid", f"offset must be an integer from 0 to {MAX_OFFSET}")
     if limit is None:
-        limit = (DECOMPILE_LIMIT if operation == "decompile" else
+        limit = (DISASSEMBLY_BYTES if operation == "disassemble" else
+                 DECOMPILE_LIMIT if operation == "decompile" else
                  RESOLVE_SEARCH_LIMIT if operation in ("resolve", "search_text")
                  else COLLECTION_LIMIT)
-    maximum = MAX_TEXT_CHARS if operation == "decompile" else MAX_ROWS
+    maximum = (MAX_DISASSEMBLY_BYTES if operation == "disassemble" else
+               MAX_TEXT_CHARS if operation == "decompile" else MAX_ROWS)
     if type(limit) is not int or not 0 < limit <= maximum:
         return _status(document, "invalid", f"limit must be from 1 to {maximum} for {operation}")
     try:
@@ -529,6 +585,9 @@ def _query(operation: str, target: str, *, offset: int = 0,
             document = _function(connection, document, kind, value)
         elif operation == "decompile":
             document = _decompile(connection, document, kind, value, offset, limit)
+        elif operation == "disassemble":
+            document = _disassemble(connection, document, kind, value, offset, limit,
+                                    target_document)
         else:
             document = _edges(connection, document, kind, value, offset, limit,
                               operation == "callees")

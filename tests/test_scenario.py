@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import capture, process, replay, scenario
+from tools import capture, process, replay, scenario, scenario_check
 from tools.evidence import EvidenceError
 
 
@@ -163,6 +163,23 @@ class ScenarioReplayTests(unittest.TestCase):
         self.assertEqual((report["result"], report["replay"]["reason"]),
                          ("incomplete", "a recorded draw target is malformed"))
 
+    def test_recorded_calls_are_inspected_in_bounded_views(self):
+        sites = scenario_check.sites()
+        calls = scenario.view(self.calls, sites, {"view": "calls", "limit": 2})
+        self.assertEqual((calls["total"], len(calls["calls"])), (len(self.calls), 2))
+        issue = scenario.view(self.calls, sites, {
+            "view": "call", "invocation": self.issue["invocation"], "bytes": 4})["call"]
+        self.assertEqual(issue["selector"], self.issue["selector"])
+        self.assertTrue(issue["pre"])
+        self.assertTrue(all(len(item["hex"]) <= 8 for item in issue["pre"] if "hex" in item))
+        handle = issue["args"][0]
+        users = scenario.view(self.calls, sites, {"view": "object", "address": handle})["calls"]
+        self.assertIn(issue["invocation"], [call["invocation"] for call in users])
+        for request in ({"view": "calls", "limit": 51}, {"view": "call", "invocation": -1},
+                        {"view": "object", "address": "handle"}, {"view": "memory"}):
+            with self.subTest(request), self.assertRaises(ValueError):
+                scenario.view(self.calls, sites, request)
+
     def test_damaged_or_unplaceable_input_is_not_a_result(self):
         self.assertEqual(self.calls[-1].invocation, self.issue["invocation"])
         flipped = bytearray(self.stream)
@@ -223,7 +240,7 @@ class ScenarioReplayTests(unittest.TestCase):
                   record("C", 0xFFFFFFFF, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0) +
                   record("m", 0, 0x1000) + record("E", 0xFFFFFFFF, 1))
         source = self.acquired("occupied", stream, dict(self.issue, invocation=1),
-                               [scenario.Call(1, 0)])
+                               scenario.parse(stream))
         report = self.run_replay("occupied-out", source, self.library)
         self.assertEqual((report["result"], report["placements"]), ("incomplete", 8))
         self.assertIn("occupied", report["replay"]["reason"])

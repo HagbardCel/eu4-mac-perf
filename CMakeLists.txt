@@ -118,7 +118,8 @@ target_link_options(eu4-metal-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
 
 add_executable(eu4-live-host validation/live_host.mm validation/shadow_controls.mm ${EU4_LIVE_SOURCES}
-  renderer/live/eu4_gl_live.cpp renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
+  renderer/live/eu4_gl_live.cpp renderer/live/gl_live_install.cpp
+  renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
   renderer/live/shadow_core.cpp
   renderer/gl/drawable.mm
   tools/capture/gl_observation.c tools/capture/gl_serialize.mm
@@ -153,7 +154,7 @@ set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
 
 # Live reconstructed OpenGL entries, the shared patcher and state helpers.
 set(EU4_GL_LIVE_SOURCES
-  renderer/live/eu4_gl_live.cpp
+  renderer/live/eu4_gl_live.cpp renderer/live/gl_live_install.cpp
   renderer/live/eu4_gl_shadow.cpp renderer/live/gl_shadow_sites.cpp
   renderer/live/shadow_core.cpp
   renderer/live/live_patch.cpp

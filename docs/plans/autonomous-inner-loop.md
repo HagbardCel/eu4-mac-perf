@@ -12,8 +12,7 @@ previously failing boundary.
 
 **Precondition.** Before the outer loop accepts an agent-edited candidate
 without review, move hook installation and installation reporting out of
-`eu4_gl_live.cpp` into sources covered by the
-[harness guard](../../tools/shadow_loop.py).
+`eu4_gl_live.cpp` into sources the candidate cannot change.
 
 ## 1. Bind one offline assignment
 
@@ -159,3 +158,28 @@ failure and has no harness LOC limit. Take no advance credit for retiring
 `eu4_progress`. At cutover, preserve its applicable effect, correspondence
 and stale-evidence checks before removing superseded orchestration. Refresh
 estimates under the [shared budget rules](live-shadow-replay-loop.md#implementation-and-source-accounting).
+
+## Delivered
+
+| Requirement | Owner |
+| --- | --- |
+| Installer outside candidate content | `renderer/live/gl_live_install.cpp` |
+| Assignment, editable and readable files | `tools/assignment.py` |
+| Snapshot, confined build and replay, controls, regressions, receipt, settlement check | `tools/scenario_check.py` |
+| Agent tools and admission | `dsh/plugin/inner.js`, `dsh/profile/inner.patch.yml` |
+| One session and its continuation | `dsh/inner.py` on DSH's headless profile |
+| Handoff, commit, live verification | `tools/shadow_loop.py` |
+
+Choices that differ from the text above:
+
+- The agent's working directory is a view holding only the listed files: the
+  candidate's editable bodies and the trusted declarations. The checker builds
+  everything else from the trusted checkout, which replaces the harness diff.
+- The inner session is a separate DSH profile with its own small launcher and
+  plugin. It does not extend the goal-driven session, so Phase 4 can remove that
+  session without touching the inner loop.
+- The controller commits the checked view after DSH has exited. Process exit
+  closes editing; no in-session checkpoint is needed.
+- No live tools are mounted. The plan permits them; the outer loop performs
+  every live run, and no assignment has yet needed another observation.
+- Only G assignments exist.

@@ -270,6 +270,13 @@ constexpr std::uint64_t kRvaGetOpenGLContextDepthStencilState = 0x15e9e8e;
 constexpr std::uint64_t kRvaGetOpenGLContextBlendState = 0x15e9f78;
 constexpr std::uint64_t kRvaGlewGetCompressedTexImage = 0x2251ed0;
 
+// Engine globals the installed bodies read and write.
+constexpr std::uint64_t kRvaGlMasterSlot = 0x2238570;
+constexpr std::uint64_t kRvaGlVbCount = 0x223857c;
+constexpr std::uint64_t kRvaGlIbCount = 0x2238584;
+constexpr std::uint64_t kRvaGlIbCacheTop = 0x2238588;
+constexpr std::uint64_t kRvaGlIbCache = 0x2238590;
+
 // Observed startup ranges and the parent-owned delegation routes. The native
 // interposer and the trusted Python reader both expand these declarations.
 #define EU4_GL_SHADOW_APPKIT_STARTUP "appkit_independent_context"

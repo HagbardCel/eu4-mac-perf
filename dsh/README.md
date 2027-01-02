@@ -190,6 +190,47 @@ credentials remain native DSH responsibilities; `EU4_DSH_PROVIDER` and
 Start a fresh session in the selected workspace and submit a native `/goal`.
 Model rounds are DSH rounds; nothing in this directory drives continuation.
 
+## Inner loop
+
+The [outer loop](../tools/shadow_loop.py) hands one recorded discrepancy to one
+offline agent assignment when its configuration has an `inner` block:
+
+```json
+"inner": {"corrections": 3, "checks": 8, "minutes": 60}
+```
+
+`candidate` must be a clean checkout on its own branch. `./dsh/provision.sh`
+also creates the `eu4-inner` profile from DSH's `headless` template; provider
+credentials are the same as above. The loop runs from the trusted checkout:
+
+```sh
+python3.14 -m tools.shadow_loop loop.json
+```
+
+At a discrepancy it reproduces the recording offline, creates the assignment,
+runs [`dsh.inner`](inner.py), commits a passing change to the candidate and
+repeats the situation. The correction counts only if that run presents and
+matches the frame of the former failure and dispatches the former function.
+
+The agent works in `<candidate>/.build/inner/<assignment>`, which holds
+the editable G bodies and the declarations they compile against. It has file
+tools confined to that view, static research, scenario inspection, the check
+and escalation; no shell, live tools, goals or project instructions
+([brief](inner.md)). `eu4_check_scenario` builds the view's files with
+everything else taken from the trusted checkout, inside a Seatbelt profile
+without network, then runs the native controls, the active scenario and every
+previously passed one.
+
+Records are under `<evidence root>/loop/g/<assignment>/`: `assignment.json`,
+`checks/`, `receipt.json` or `escalation.json`, and `session-<n>.jsonl`.
+The trusted parts also run by hand:
+
+```sh
+python3.14 -m tools.scenario_check inspect <assignment.json> '{"view":"issue"}'
+python3.14 -m tools.scenario_check check <assignment.json>
+python3.14 -m dsh.inner <assignment.json>
+```
+
 ## Background isolation
 
 Every live acquisition uses the operator-bound executable, libraries, scope,

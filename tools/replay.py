@@ -218,8 +218,12 @@ def _scenario_result(recorded: dict, host: dict, calls: int) -> str:
 
 
 def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
-                    binary: Path | None = None, *, timeout: float = 120) -> dict:
-    """Run one recorded first issue against a candidate library."""
+                    binary: Path | None = None, *, timeout: float = 120,
+                    confine=lambda _inputs: ()) -> dict:
+    """Run one recorded first issue against a candidate library.
+
+    `confine` maps the directory of everything the host reads to a sandbox prefix.
+    """
     out_dir = admit_output(out_dir)
     source = artifacts.source(str(REPO_ROOT))
     with tempfile.TemporaryDirectory(prefix="eu4-scenario-") as scratch:
@@ -256,7 +260,8 @@ def replay_scenario(acquisition: Path, library: Path, out_dir: Path,
         out_dir.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + timeout
         for placement in range(1, _PLACEMENTS + 1):
-            completed = process.run([ran[0], recording, ran[1], executable],
+            completed = process.run([*confine(Path(scratch)), ran[0], recording, ran[1],
+                                     executable],
                                     timeout=max(deadline - time.monotonic(), 0.001))
             if completed.returncode != _OCCUPIED:
                 break

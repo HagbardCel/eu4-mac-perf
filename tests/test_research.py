@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -277,6 +278,41 @@ class ResearchRetrievalTests(unittest.TestCase):
             self.assertEqual((fragment["status"], fragment["result"]["match"],
                               self._rvas(fragment)),
                              ("ambiguous", "partial", ["0x7400"]))
+
+    def test_disassembly_stays_inside_the_function_of_the_pinned_executable(self):
+        executable = self.root / "eu4"
+        executable.write_bytes(b"pinned")
+        target = {**TARGET, "default_executable": str(executable),
+                  "sha256": hashlib.sha256(b"pinned").hexdigest(),
+                  "text_rva": {"start": "0x1000", "end": "0x9800"}}
+        corpus = _write_corpus(self.root / "pinned", executable_sha=target["sha256"])
+        commands = []
+
+        def objdump(command, **_):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, "eu4:\tfile format\n" + "".join(
+                f"{BASE + rva:x}:\tpushq\t%rbp\n" for rva in (0x1000, 0x1004, 0x100b, 0x100d)
+                if f"--start-address={BASE + rva:#x}" >= command[-3]), "")
+
+        with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(corpus)}), \
+                mock.patch.object(research, "load_target", return_value=target), \
+                mock.patch.object(research.process, "run", objdump):
+            whole = self._q("disassemble", "Exact::Name()", limit=4096)
+            # The next function entry ends the range, whatever was asked for.
+            self.assertEqual((whole["result"]["start_rva"], whole["result"]["end_rva"],
+                              whole["result"]["instructions"].splitlines()[0]),
+                             ("0x1000", "0x1200", "100001000: pushq %rbp"))
+            self.assertIn(f"--stop-address={BASE + 0x1200:#x}", commands[-1])
+            # A page never ends, and the next never starts, inside an instruction.
+            inside = self._q("disassemble", "0x1004", limit=8)
+            self.assertEqual((inside["result"]["end_rva"], inside["next_offset"],
+                              len(inside["result"]["instructions"].splitlines())),
+                             ("0x100d", 9, 2))
+            self.assertEqual(self._q("disassemble", "0x400")["status"], "invalid")
+            self.assertEqual(self._q("disassemble", "0x1000", limit=4097)["status"], "invalid")
+            executable.write_bytes(b"patched")
+            self.assertEqual(self._q("disassemble", "0x1000")["status"], "unavailable")
+            self.assertEqual(len(commands), 2)
 
     def test_call_edges_preserve_callsites_and_resolution(self):
         callers = self._q("callers", "Target::Run()")
