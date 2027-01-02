@@ -454,8 +454,8 @@ def find_mods(names) -> dict[str, Path]:
             found.setdefault(fields.get("name", ""), []).append(path)
     for name in names:
         if len(found.get(name, [])) != 1:
-            raise SessionError(f"mod_unavailable: {name!r} names "
-                               f"{len(found.get(name, []))} installed mods with an absolute content directory")
+            raise SessionError(f"mod_unavailable: {name!r} names {len(found.get(name, []))} "
+                               "installed mods with an absolute content directory")
     return {name: found[name][0] for name in names}
 
 
